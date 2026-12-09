@@ -63,7 +63,9 @@ build.cmd nocheck    build only
 `src\rt`, `core`, `game`, `gfx`, `ui` and `app`, links
 `build\Quake4Reborn.exe` and runs [`tools/check_xp.py`](tools/check_xp.py). A
 failed XP check fails the build. GitHub Actions runs the same script on every
-push and pull request.
+push and pull request. [CodeQL](.github/workflows/codeql.yml) scans the code
+from that build too, with the Python tools and the workflows; its findings are
+under the repository's **Security** tab.
 
 ## The rules that keep Windows XP working
 
