@@ -1,0 +1,11 @@
+# Sources, docs and tools use LF. cmd.exe needs CRLF in batch files.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# binaries
+*.ico binary
+*.ttf binary
+*.png binary
+*.jpg binary
+*.gif binary

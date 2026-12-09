@@ -1,0 +1,79 @@
+name: Bug report
+description: Something doesn't work the way it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. The more of this you fill in, the faster it can be fixed.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect to happen instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How do you make it happen?
+      description: The steps, if you know them.
+      placeholder: |
+        1. Open the Display page
+        2. Set Window Mode to Borderless
+        3. Press Play
+  - type: input
+    id: version
+    attributes:
+      label: Launcher version
+      description: It's in the title bar, next to the name.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version
+      options:
+        - Windows 11
+        - Windows 10
+        - Windows 8.1
+        - Windows 8
+        - Windows 7
+        - Windows Vista
+        - Windows XP
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: bits
+    attributes:
+      label: 32-bit or 64-bit Windows?
+      options:
+        - 64-bit
+        - 32-bit
+        - Not sure
+  - type: dropdown
+    id: game
+    attributes:
+      label: Which Quake 4?
+      options:
+        - GOG (1.4.3)
+        - Steam
+        - Disc, patched to 1.4.2 or later
+        - Disc, older patch
+        - Something else
+  - type: textarea
+    id: log
+    attributes:
+      label: launcher.log
+      description: |
+        Paste it from `%APPDATA%\Quake 4 Reborn`, or from the `Q4R-Data` folder next to the exe in portable mode. Paths in it can show your Windows user name; edit them out if you like.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked through the existing issues and this isn't one of them.
+          required: true

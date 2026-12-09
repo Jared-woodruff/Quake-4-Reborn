@@ -1,0 +1,221 @@
+#include "game/q4launch.h"
+#include "core/fs.h"
+#include "core/log.h"
+#include "core/sys.h"
+#include <shellapi.h>
+
+// ------------------------------------------------------------ borderless
+struct FindCtx { DWORD pid; HWND found; };
+
+static BOOL CALLBACK find_game_window(HWND h, LPARAM lp) {
+    FindCtx* c = (FindCtx*)lp;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != c->pid || !IsWindowVisible(h)) return TRUE;
+    wchar_t cls[64];
+    GetClassNameW(h, cls, COUNTOF(cls));
+    if (lstrcmpiW(cls, L"QUAKE4") == 0) { c->found = h; return FALSE; }
+    RECT r;
+    if (!c->found && GetWindowRect(h, &r) && r.right - r.left >= 640 && r.bottom - r.top >= 400) c->found = h;
+    return TRUE;
+}
+
+static void make_borderless(GameSession* s) {
+    FindCtx c = { s->pid, 0 };
+    EnumWindows(find_game_window, (LPARAM)&c);
+    if (!c.found) return;
+    HWND h = c.found;
+    LONG style = GetWindowLongW(h, GWL_STYLE);
+    HMONITOR mon = MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi;
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) return;
+    RECT want = mi.rcMonitor, cur;
+    GetWindowRect(h, &cur);
+    const LONG frame = WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    bool styled = (style & frame) == 0;
+    bool placed = cur.left == want.left && cur.top == want.top && cur.right == want.right && cur.bottom == want.bottom;
+    if (styled && placed) return;
+    SetWindowLongW(h, GWL_STYLE, (style & ~frame) | WS_POPUP);
+    LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
+    SetWindowLongW(h, GWL_EXSTYLE, ex & ~(WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_WINDOWEDGE));
+    SetWindowPos(h, HWND_TOP, want.left, want.top, want.right - want.left, want.bottom - want.top,
+                 SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+    InterlockedIncrement(&s->windowFixes);
+}
+
+static DWORD WINAPI monitor_thread(LPVOID arg) {
+    GameSession* s = (GameSession*)arg;
+    for (;;) {
+        DWORD w = WaitForSingleObject(s->process, 200);
+        if (w == WAIT_OBJECT_0 || w == WAIT_FAILED) break;
+        if (s->stop) return 0;
+        if (s->borderless) make_borderless(s);
+    }
+    DWORD code = 0;
+    GetExitCodeProcess(s->process, &code);
+    InterlockedExchange(&s->exitCode, (LONG)code);
+    InterlockedExchange(&s->running, 0);
+    return 0;
+}
+
+// ------------------------------------------------------------ launch
+static const DWORD ELEVATION_REQUIRED = 740;   // ERROR_ELEVATION_REQUIRED (Vista+)
+
+static void add_layers(Str& out, const char* list) {
+    Str l(list);
+    int i = 0;
+    while (i < l.len()) {
+        while (i < l.len() && (l[i] == ' ' || l[i] == '\t')) i++;
+        int s = i;
+        while (i < l.len() && l[i] != ' ' && l[i] != '\t') i++;
+        if (i == s) break;
+        Str t = l.sub(s, i - s);
+        // "~" marks layers set on the Compatibility tab; RunAs* would undo RunAsInvoker
+        if (t.eq("~") || t.lower().starts_with("runas")) continue;
+        bool dup = false;
+        for (int k = 0, n = out.len(); k < n && !dup;) {
+            int e = k;
+            while (e < n && out[e] != ' ') e++;
+            if (out.sub(k, e - k).ieq(t.c())) dup = true;
+            k = e + 1;
+        }
+        if (dup) continue;
+        if (!out.empty()) out += " ";
+        out += t;
+    }
+}
+
+Str q4_invoker_layers(const char* current, const char* user) {
+    Str out("RunAsInvoker");
+    add_layers(out, current ? current : "");
+    add_layers(out, user ? user : "");
+    return out;
+}
+
+static BOOL start_process(const Str& cmdline, const Str& dir, DWORD flags, PROCESS_INFORMATION& pi) {
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&pi, 0, sizeof(pi));
+    WBuf wcmd(cmdline), wdir(dir);
+    int cl = wstr_len(wcmd.c());
+    wchar_t* cmdbuf = (wchar_t*)mem_alloc((cl + 1) * sizeof(wchar_t));   // CreateProcessW may write to it
+    memcpy(cmdbuf, wcmd.c(), (cl + 1) * sizeof(wchar_t));
+    BOOL ok = CreateProcessW(0, cmdbuf, 0, 0, FALSE, flags, 0, wdir, &si, &pi);
+    DWORD le = ok ? 0 : GetLastError();
+    mem_free(cmdbuf);
+    SetLastError(le);
+    return ok;
+}
+
+bool q4_create_process(const Q4Install& in, const Str& cmdline, bool dpiFix, DWORD flags,
+                       PROCESS_INFORMATION& pi, DWORD& le, bool* asInvoker) {
+    if (asInvoker) *asInvoker = false;
+    // HighDpiAware: on scaled desktops (125%, 150% ...) Windows would otherwise
+    // render the game at a virtual lower resolution and upscale it (blurry).
+    // Respect the user's own compatibility settings on the exe if there are any.
+    wchar_t oldLayer[512];
+    DWORD oldLen = GetEnvironmentVariableW(L"__COMPAT_LAYER", oldLayer, COUNTOF(oldLayer));
+    bool hadOld = oldLen && oldLen < COUNTOF(oldLayer);
+    bool setLayer = dpiFix && sys_os_at_least(6, 0) && in.compatLayers.empty();
+    if (setLayer) SetEnvironmentVariableW(L"__COMPAT_LAYER", L"HighDpiAware");
+    bool changed = setLayer;
+
+    BOOL ok = start_process(cmdline, in.dir, flags, pi);
+    le = ok ? 0 : GetLastError();
+    if (!ok && le == ELEVATION_REQUIRED && !in.runAsAdmin) {
+        // Not the user's choice (that would be RUNASADMIN): Windows' list matches
+        // the exe by name (PunkBuster in pb\ once needed the rights). Start it as
+        // the user, as q4_user_file expects for protected installs.
+        Str cur = setLayer ? Str("HighDpiAware") : (hadOld ? str_from_wide(oldLayer) : Str());
+        Str layers = q4_invoker_layers(cur.c(), in.compatLayers.c());
+        SetEnvironmentVariableW(L"__COMPAT_LAYER", WBuf(layers));
+        changed = true;
+        ok = start_process(cmdline, in.dir, flags, pi);
+        le = ok ? 0 : GetLastError();
+        if (ok) {
+            if (asInvoker) *asInvoker = true;
+            log_write("Windows asked for administrator rights for Quake4.exe; started it without them (__COMPAT_LAYER=%s)", layers.c());
+        }
+    }
+    if (changed) SetEnvironmentVariableW(L"__COMPAT_LAYER", hadOld ? oldLayer : 0);
+    return ok != 0;
+}
+
+bool q4_launch(const Q4Install& in, const Profile& p, const LaunchOptions& o, GameSession& s, Str& err) {
+    if (!in.ok || !fs_exists(in.exe.c())) { err = "Quake4.exe was not found."; return false; }
+    if (q4_session_active(s)) { err = "Quake 4 is already running."; return false; }
+    q4_session_close(s);
+
+    Str args = q4_cmdline_args(p, o.extraArgs.c());
+    if (o.borderless) args += " +set win_xpos 0 +set win_ypos 0";
+    s.cmdline = Str("\"") + in.exe + "\"" + args;
+    log_write("Launching: %s", s.cmdline.c());
+
+    PROCESS_INFORMATION pi;
+    DWORD le = 0;
+    bool ok = q4_create_process(in, s.cmdline, o.dpiFix, 0, pi, le);
+
+    HANDLE proc = 0;
+    DWORD pid = 0;
+    if (ok) {
+        CloseHandle(pi.hThread);
+        proc = pi.hProcess;
+        pid = pi.dwProcessId;
+    } else if (le == ELEVATION_REQUIRED) {
+        // "Run as administrator" is set on the exe, or starting it as the user failed
+        WBuf wexe(in.exe), wargs(args), wdir(in.dir);
+        SHELLEXECUTEINFOW se;
+        memset(&se, 0, sizeof(se));
+        se.cbSize = sizeof(se);
+        se.fMask = SEE_MASK_NOCLOSEPROCESS;
+        se.lpVerb = L"runas";
+        se.lpFile = wexe;
+        se.lpParameters = wargs;
+        se.lpDirectory = wdir;
+        se.nShow = SW_SHOWNORMAL;
+        if (ShellExecuteExW(&se) && se.hProcess) {
+            proc = se.hProcess;
+            typedef DWORD (WINAPI *GetPidFn)(HANDLE);
+            GetPidFn gp = sys_fn<GetPidFn>("kernel32.dll", "GetProcessId");   // XP SP1+
+            pid = gp ? gp(proc) : 0;
+        } else {
+            le = GetLastError();
+        }
+    }
+
+    if (!proc) {
+        wchar_t msg[512];
+        msg[0] = 0;
+        FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, 0, le, 0, msg, COUNTOF(msg), 0);
+        err = Str::fmt("Could not start Quake4.exe: %s (error %u)", str_from_wide(msg).trim().c(), (unsigned)le);
+        log_write("%s", err.c());
+        return false;
+    }
+    s.process = proc;
+    s.pid = pid;
+    s.startTime = sys_time();
+    s.running = 1;
+    s.exitCode = 0;
+    s.windowFixes = 0;
+    s.stop = 0;
+    s.borderless = o.borderless && pid != 0;
+    DWORD tid;
+    s.thread = CreateThread(0, 0, monitor_thread, &s, 0, &tid);
+    log_write("Quake 4 started, pid %u%s", (unsigned)pid, s.borderless ? " (borderless)" : "");
+    return true;
+}
+
+bool q4_session_active(const GameSession& s) { return s.process && s.running; }
+
+void q4_session_close(GameSession& s) {
+    if (s.thread) {
+        if (s.running) InterlockedExchange(&s.stop, 1);
+        WaitForSingleObject(s.thread, 2000);
+        CloseHandle(s.thread);
+        s.thread = 0;
+    }
+    if (s.process) { CloseHandle(s.process); s.process = 0; }
+    s.running = 0;
+}

@@ -1,0 +1,59 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      # build.cmd fails if the exe would not load on Windows XP SP3
+      # (imports, PE header, manifest, SSE2+ instructions: tools/check_xp.py)
+      - name: Build and check Windows XP compatibility
+        shell: cmd
+        run: call build.cmd
+
+      # The runner has no Quake 4, so --selftest can't run here. A headless
+      # render in --docs mode (made-up PC and install) proves the exe starts,
+      # finds its fonts and draws every part of the home page.
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "smoke"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $png = Join-Path $dir "home.png"
+          $p = Start-Process -FilePath "build\Quake4Reborn.exe" -Wait -PassThru -ArgumentList @(
+            "--docs", "--data", "`"$dir`"", "--screenshot", "`"$png`"", "--frames", "20")
+          if ($p.ExitCode -ne 0) { throw "the launcher exited with code $($p.ExitCode)" }
+          if (-not (Test-Path $png)) { throw "no screenshot was written" }
+          Write-Output "Rendered $png ($((Get-Item $png).Length) bytes)"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Quake4Reborn-${{ github.sha }}
+          path: |
+            build/Quake4Reborn.exe
+            build/licenses/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: smoke-test-screenshot
+          path: ${{ runner.temp }}/smoke/home.png

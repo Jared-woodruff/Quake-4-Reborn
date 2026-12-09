@@ -1,0 +1,46 @@
+// Quake 4 Reborn resources
+#include <windows.h>
+#include "resource.h"
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
+
+IDI_APP ICON "app.ico"
+
+// Embedded OFL fonts (loaded with AddFontMemResourceEx) and their licences.
+IDR_FONT_ORBITRON      RCDATA "..\\assets\\fonts\\Orbitron.ttf"
+IDR_FONT_RAJDHANI_BOLD RCDATA "..\\assets\\fonts\\Rajdhani-Bold.ttf"
+IDR_FONT_RAJDHANI_MED  RCDATA "..\\assets\\fonts\\Rajdhani-Medium.ttf"
+IDR_FONT_MONO          RCDATA "..\\assets\\fonts\\ShareTechMono-Regular.ttf"
+IDR_LICENSE_ORBITRON   RCDATA "..\\assets\\fonts\\OFL-Orbitron.txt"
+IDR_LICENSE_RAJDHANI   RCDATA "..\\assets\\fonts\\OFL-Rajdhani.txt"
+IDR_LICENSE_MONO       RCDATA "..\\assets\\fonts\\OFL-ShareTechMono.txt"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION     Q4R_VERSION_MAJOR, Q4R_VERSION_MINOR, Q4R_VERSION_PATCH, 0
+ PRODUCTVERSION  Q4R_VERSION_MAJOR, Q4R_VERSION_MINOR, Q4R_VERSION_PATCH, 0
+ FILEFLAGSMASK   0x3fL
+ FILEFLAGS       0x0L
+ FILEOS          VOS_NT_WINDOWS32
+ FILETYPE        VFT_APP
+ FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName",      "Quake 4 Reborn project"
+            VALUE "FileDescription",  "Quake 4 Reborn - launcher and settings guardian"
+            VALUE "FileVersion",      Q4R_VERSION_STR
+            VALUE "InternalName",     "Quake4Reborn"
+            VALUE "OriginalFilename", "Quake4Reborn.exe"
+            VALUE "ProductName",      "Quake 4 Reborn"
+            VALUE "ProductVersion",   Q4R_VERSION_STR
+            VALUE "LegalCopyright",   "Copyright (C) 2026 Quake 4 Reborn contributors. GNU GPL v3."
+            VALUE "Comments",         "Unofficial fan launcher, free software under the GNU GPL v3. Quake is a trademark of id Software LLC, a ZeniMax Media company."
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

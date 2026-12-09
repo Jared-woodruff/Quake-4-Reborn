@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions
+    url: https://github.com/Jared-woodruff/Quake-4-Reborn#faq
+    about: The FAQ in the README answers the common ones.
+  - name: Security problem
+    url: https://github.com/Jared-woodruff/Quake-4-Reborn/security/advisories/new
+    about: Please report security problems privately, not as an issue.

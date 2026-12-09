@@ -1,0 +1,74 @@
+name: Release
+
+# Push a tag like v1.0.0 to publish a release. The tag must match
+# Q4R_VERSION_STR in res/resource.h, and CHANGELOG.md needs a section for the
+# version: its text becomes the release notes.
+#
+# Run it by hand (Actions > Release > Run workflow) for a dry run: it builds
+# and packages, and uploads the zip as an artifact, but publishes nothing.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Build and check Windows XP compatibility
+        shell: cmd
+        run: call build.cmd
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "smoke"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $png = Join-Path $dir "home.png"
+          $p = Start-Process -FilePath "build\Quake4Reborn.exe" -Wait -PassThru -ArgumentList @(
+            "--docs", "--data", "`"$dir`"", "--screenshot", "`"$png`"", "--frames", "20")
+          if ($p.ExitCode -ne 0) { throw "the launcher exited with code $($p.ExitCode)" }
+          if (-not (Test-Path $png)) { throw "no screenshot was written" }
+
+      - name: Package
+        id: package
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "" }
+          python tools/release/package.py --tag "$tag"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ steps.package.outputs.version }}
+          path: build/release/
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" `
+            "build/release/Quake4Reborn-$env:VERSION.zip" `
+            "build/release/Quake4Reborn-$env:VERSION.zip.sha256" `
+            --title "Quake 4 Reborn $env:VERSION" `
+            --notes-file build/release/notes.md `
+            --verify-tag

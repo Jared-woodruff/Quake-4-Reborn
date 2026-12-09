@@ -1,0 +1,22 @@
+name: Idea or feature request
+description: Something the launcher could do, or a Quake 4 setting it should handle.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What's the problem?
+      description: What gets in your way, or what does Quake 4 get wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like the launcher to do?
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: Cvars, links, other tools that do it, screenshots. (No game files, please.)

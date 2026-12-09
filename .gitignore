@@ -1,0 +1,11 @@
+# build output (portable-mode data lands in build/Q4R-Data too)
+build/
+
+# python
+__pycache__/
+*.pyc
+
+# Claude Code: instructions and settings stay on this machine
+CLAUDE.md
+CLAUDE.local.md
+.claude/

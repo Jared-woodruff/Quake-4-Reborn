@@ -1,0 +1,96 @@
+# Changelog
+
+All notable changes to Quake 4 Reborn are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers
+follow [Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-12-10
+
+The first release.
+
+### Added
+
+- **Play.** Starts Quake 4 with your settings applied. The launcher
+  minimizes, stays open or closes while you play, your choice. It starts
+  the game as you, without the UAC prompt Windows' compatibility list would
+  bring up (unless you set `Quake4.exe` to run as administrator yourself),
+  and keeps the game's compatibility settings, yours and those made for all
+  users.
+- **Settings guard.** Your settings live in the launcher's profile. Before
+  every launch they are merged into `Quake4Config.cfg` (after a dated
+  backup), an empty `config.spec` stops the game's hardware re-detection, and
+  the settings the game forgets (video mode, anti-aliasing, field of view) go
+  on its command line. One line in `autoexec.cfg` loads `q4reborn.cfg`, so
+  your settings also apply when the game is started from GOG Galaxy or a
+  shortcut; turning the guard off removes both.
+- **Session report.** After you play, every setting the game changed is
+  listed with the likely reason, and you keep or restore each one. Or have
+  the launcher always restore or always keep.
+- **Max out.** One click sets the game to the best your PC can show: your
+  display's native resolution, a refresh rate that shows Quake 4's 60 frames
+  per second evenly (120 Hz on a 144 Hz display), the most anti-aliasing your
+  graphics card gives the game's window, 16x filtering, Ultra textures and
+  every light and effect. Field of view, brightness, sound, mouse and keys
+  stay as they are. Ultra textures need 2 GB of video memory: cards with
+  less, or that don't say, get High (Medium below 256 MB), and less
+  anti-aliasing where the screen buffers would crowd it out. The welcome
+  screen offers it on the first run.
+- **Full-size textures.** Quake 4 halves the textures of every first-person
+  weapon and many monsters, even at Ultra. With Ultra textures the launcher
+  also sets `r_skipDownsize 1`, so they load at the size the artists made
+  them, for about a quarter more video memory.
+- **New hardware detection.** Connect a new monitor and the launcher offers
+  to switch the game to its native resolution; fit a new graphics card and
+  it offers to max out again. Each change is offered once, and only if a
+  setting would change.
+- **Optimize page.** Checks your settings against your PC and fixes what
+  Quake 4 gets wrong on modern hardware, one fix at a time or all at once,
+  including anti-aliasing the game's window can't have (Quake 4 would fall
+  back to 640 × 480) and textures too big for your graphics card's memory.
+- **Display, Graphics, Audio, Controls and Gameplay pages** covering the
+  game's settings and every key binding, with an Intel panel that explains
+  each setting.
+- **Asset packs.** The Mods page installs packs of new textures, models and
+  sounds (`.pk4` or `.zip`). Add them with the button or drop them on the
+  window, switch each one on or off, and put them in order: where two packs
+  change the same file, the higher one wins. Packs are kept in the
+  launcher's data folder, never in the game folder, and Quake 4 reads them
+  only when the launcher starts it. A pack with programs in it, one that
+  would replace the game's or the launcher's configs, or one Quake 4 can't
+  read is turned away with the reason. While a pack with `.dds` textures is
+  on, the launcher starts Quake 4 with precompressed textures, which those
+  packs need. Removing a pack puts it in the Recycle Bin.
+- **Remaster Textures.** Pick Weapons, Characters, Levels or Everything and
+  2x or 4x on the Mods page, press Start, and the launcher remasters the
+  game's textures on your own graphics card with Real-ESRGAN (a 45 MB
+  download it offers and checks) and adds the result to your packs,
+  switched on. Each texture is rebuilt the way Quake 4 builds its own:
+  normal maps with their height maps, alpha masks, mip maps and the
+  compressed formats the game loads. A remaster can be stopped and carried
+  on later. It needs 64-bit Windows 7 or later and a graphics driver with
+  Vulkan; the rest of the launcher runs on Windows XP.
+- **Play mods.** Mods in their own folder next to `q4base` are listed on the
+  Mods page by the name in their `description.txt`, each with a Play button
+  that starts it with your settings, your packs and the session report. The
+  launcher puts your settings into the mod's own config first and skips the
+  game's first-run hardware check, which would set the mod to Low quality.
+- **A badge in the game.** The main menu shows R E B O R N under the game's
+  title, and the main menu and loading screens show what the launcher
+  enhances: HD textures or asset packs, the resolution, the refresh rate in
+  fullscreen and anti-aliasing. It loads like an asset pack, so the game
+  folder stays as it is. Switch it off on the Launcher page.
+- **Borderless window mode**, which Quake 4 doesn't have on its own.
+- **High-DPI fix**, so Windows doesn't blur or stretch the game on scaled
+  displays.
+- **Backups** of the game's config before every change, plus the very first
+  config, restorable from the Launcher page.
+- Finds GOG and Steam installs automatically, and follows the game's config
+  into the VirtualStore when Quake 4 is installed under `Program Files`.
+- **Portable mode** with `portable.txt` or a `Q4R-Data` folder next to the
+  exe.
+- Styled after Quake 4's own menus: olive drab and orange, with the game's
+  raised tabs, menu bars and corner brackets.
+- One 32-bit exe with no runtime to install, for Windows XP SP3 to
+  Windows 11.
+
+[1.0.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.0.0
