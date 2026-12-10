@@ -1332,10 +1332,12 @@ static const char* const RM_INTEL_ESRGAN =
     "with its models folder.";
 static const char* const RM_INTEL_WHAT =
     "Weapons: guns, grenades and projectiles, a few minutes' work. Characters: marines, Strogg and vehicles. Levels: "
-    "the walls, floors and machines of every map. Everything: all of it, menus too; about an hour, and several GB.";
+    "the walls, floors and machines of every map. Menus: the main menu and every level's loading screen, a few "
+    "minutes' work. Everything: all of it, menus too; about an hour, and several GB.";
 static const char* const RM_INTEL_DETAIL =
-    "2x makes each texture twice as wide and tall as the image the game builds it from, 4x four times, but never "
-    "over 2048 pixels, which keeps the 32-bit game within its memory. 4x takes longer and makes a bigger pack.";
+    "2x makes each texture twice as wide and tall as the image the game builds it from, up to 2048 pixels; 4x four "
+    "times, up to 4096. Textures live in the graphics card's memory, not the 32-bit game's, so 4x needs about four "
+    "times as much of it. It also takes longer and makes packs about four times the size.";
 static const char* const RM_INTEL_RUN =
     "Rebuilds every texture the way Quake 4 builds its own, from the enlarged images: normal maps, alpha masks, mip "
     "maps and the game's compressed formats. The pack goes into your library; the game's files are only read.";
@@ -1403,7 +1405,7 @@ static void remaster_section(Flow& f, float cw, float nx, float nw) {
     }
     {
         static const char* const SCALES[] = { "2x", "4x" };
-        RectF ctrl = option_row(f, "rm_detail", "Detail", app.rmScale == 4 ? "Four times the size, up to 2048 px"
+        RectF ctrl = option_row(f, "rm_detail", "Detail", app.rmScale == 4 ? "Four times the size, up to 4096 px"
                                                                           : "Twice the size, up to 2048 px", RM_INTEL_DETAIL, cw);
         if (ctrl.w > 0) {
             int sel = app.rmScale == 4 ? 1 : 0;
@@ -1664,8 +1666,17 @@ void page_launcher(const RectF& r) {
             "own menus keeps them.", &app.badge))
             app_save_options();
         ctrl = option_row(f, "set_args", "Extra Arguments", 0,
-            "Added to the game's command line, for example +set com_showFPS 1. Most players leave this empty.", cw);
+            "Added to the game's command line, for example +set com_showFPS 1. Most players leave this empty. Quake 4 "
+            "reads only the first 64 words of its command line, and these come after the launcher's own.", cw);
         if (ctrl.w > 0 && ui_textbox(ui_id("set_args_tb"), ctrl, &app.extraArgs, 240, false, "+set ...")) app_save_options();
+        int lost = app_extra_args_lost();
+        if (lost > 0) {
+            f.y += S(6);
+            note_box(f.x + S(18), f.y, f.w - S(36), IC_WARN, th::warn,
+                     Str::fmt("Too long for Quake 4: it reads only the first 64 words of its command line, and the "
+                              "launcher's own come first, so it won't get the last %d %s here.",
+                              lost, lost == 1 ? "word" : "words").c());
+        }
     }
 
     flow_section(f, "Launcher");

@@ -168,15 +168,38 @@ in-game badge is shown (below). Checked by running GOG 1.4.3:
   `makeIntensity(gfx/lights/squarelight1a)`) always come from the `.tga`,
   even when a pack has a `.dds` of them and `image_ignoreHighQuality` is 1.
   The remaster leaves `gfx/lights/` alone.
+- **Menus and loading screens.** The menus and loading screens are GUIs
+  (`guis/*.gui`) that name their images by path (`background
+  "gfx/guis/mainmenu/load_bar"`), without a material. The game makes a
+  plain material for each, so the image loads as a material's does: from
+  its `.dds` (most ship as one), or built from the `.tga` at load, and a
+  pack's `.dds` replaces either. A level's loading screen is
+  `guis/loading/generic.gui` showing the picture its `mapDef` names
+  (`"loadimage" "gfx/guis/loadscreens/airdefense"` in `def/maps.def`;
+  `"savethumb"` is its picture in the Load Game menu). The pictures are
+  square images of 4:3 art, 512 px (1024 for some multiplayer maps),
+  stretched over the whole 640x480 GUI space, and so over the whole window:
+  at 3840x2160 a 512 px picture is stretched more than four times. 63 of
+  the images only GUIs name ship only as a `.tga` (in `gfx/guis/` and
+  `gfx/mp/`); the 48 of them in the menus and loading screens are mostly
+  multiplayer maps' loading screens and menu pictures (`q4cmp*`, `q4dz*`,
+  `q4x*`), and the rest are in-game screens such as the HUD's. The splash
+  screen (`gfx/guis/mainmenu/splash`) and the loading screens' fallback
+  picture (`gfx/guis/loadscreens/generic`) have materials with
+  `forceHighQuality`, so packs enlarge them with a `.tga`.
 - **Add-on paks** (those with an `addon.conf`) are searched only while one of
   their own maps is loaded, unless `fs_searchAddons` is 1. That is the id
   Tech 4 rule from the Doom 3 source; `Quake4.exe` has both names, but it
   wasn't tried. The Mods page marks such packs "add-on".
 - **Memory.** `Quake4.exe` is large-address-aware: 4 GB of address space on
-  64-bit Windows. On airdefense2 the game's textures took 197 MB, and
-  324 MB with the weapons rebuilt at up to 2048 px (Remaster Textures on
-  the Mods page). That is why the remaster never makes a texture bigger
-  than 2048 px.
+  64-bit Windows. On airdefense2 `listImages` counted 200 MB of textures
+  with precompressed textures, 803 MB at Ultra (every image built from the
+  `.tga`, uncompressed), 740 MB with the Everything packs at 2x and
+  2,810 MB at 4x. Past 2 GB its own total wraps and prints a negative
+  number, so that last figure adds up its rows. The game's address space
+  stayed between 849 and 886 MB in all four, with the largest free block at
+  2 GB: the textures are in the graphics card's memory (measured on an
+  NVIDIA card), so 4x needs room on the card, not in the game.
 
 ## Mods (`fs_game`)
 
@@ -317,6 +340,13 @@ install folder itself, but on a scratch base folder:
   `wait 300`, `screenshot 1600 1200`, `listImages`, `quit`.
   `+set com_skipLevelLoadPause 1` skips "click to continue" after a level
   loads, and `+set logFile 2` writes `qconsole.log` to the save folder.
+- The game keeps only the first 64 words of its command line ("The command
+  line holds 64 words" below). A test that sets more cvars than fit puts
+  them in `set` lines at the top of the `autoexec.cfg` instead, ahead of the
+  first `wait`; checked after a map had loaded, every one of them held.
+- A new save folder has no config, so the game asks about usage statistics
+  over the main menu. `+set net_reportUsageStatistics 0` stops it (1, the
+  default, asks; 2 reports without asking).
 - `listImages` marks the images the game loaded from a `.dds` with a `P`
   after the number (` 709:P  512  512 dflt DXT1A ...`). A pack's textures
   show there at their new size; images the game built from a `.tga` at load
@@ -348,6 +378,19 @@ install folder itself, but on a scratch base folder:
   users*), and Windows applies both. The `HKLM` values are only in the 64-bit
   registry view: a 32-bit program's default view (`WOW6432Node`) has none of
   them, so `read_compat` reads both hives in the 64-bit view.
+- **The command line holds 64 words.** The game keeps the first 64 words of
+  its command line and drops the rest without a message. A quoted path is
+  one word and `+set name value` is three, so a test with 33 `+set`s kept
+  only the first 21: the others stayed at their defaults. That matches
+  `idCmdArgs` in the Doom 3 source (64 words; it also stops at 2048
+  characters), and the game splits the words with its lexer: quotes group
+  words, other punctuation starts a new one (`a+b` is two), bytes above 127
+  count as spaces and `//` starts a comment (`q4_cmdline_words` counts
+  them the same way). The launcher's own arguments come first: 33 words
+  with packs on, and at most 45 with a mod, packs and borderless. The
+  user's extra arguments come last, so they can override, and so the game
+  drops them first: they have 19 words or more, the Launcher page warns
+  when they don't all fit, and the log counts the words of every launch.
 - **Video modes.** `r_mode` indexes a fixed table (`Q4_VIDMODES` in
   `q4data.cpp`); any other size uses `r_mode -1` with `r_customWidth` and
   `r_customHeight`. `r_aspectRatio` is 0 = 4:3, 1 = 16:9, 2 = 16:10.

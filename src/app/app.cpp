@@ -673,7 +673,33 @@ static bool badge_update() {
     return false;
 }
 
+// What a Play passes besides the settings: a mod's arguments and the packs',
+// then the user's own, which q4_launch_args puts last.
+static LaunchOptions launch_options(const char* game, const Str& packArgs) {
+    LaunchOptions o;
+    Str extra = game && *game ? mod_launch_args(game) : Str();
+    extra += packArgs;
+    o.extraArgs = extra.trim();
+    o.userArgs = app.extraArgs;
+    o.borderless = app.borderless && app.profile.ivalue("r_fullscreen") == 0;
+    o.dpiFix = app.dpiFix;
+    return o;
+}
+
+int app_extra_args_lost() {
+    if (app.extraArgs.trim().empty()) return 0;
+    Str packArgs;
+    Vec<Fix> forced;
+    Str err;
+    if (app.docs || !pack_launch_args(app.packs, packArgs, forced, err, 0, app.badge && app.inst.ok)) packArgs.clear();
+    int kept = 0, words = q4_cmdline_words(q4_launch_args(app.profile, launch_options(0, packArgs)).c(), &kept);
+    return words - kept;
+}
+
 void app_launch(const char* game) {
+    // Headless runs (screenshots, recordings, the --docs pictures) never start
+    // the game: their clicks are scripted, and the install may be the real one.
+    if (!app_writes_allowed()) { app_toast("Quake 4 isn't started in a test run.", th::warn); return; }
     if (!app.inst.ok) { app.modal = MODAL_NOTFOUND; return; }
     if (q4_session_active(app.session) || q4_game_running()) { app_toast("Quake 4 is already running", th::warn); return; }
     if (app.copy.thread) { app_toast("A pack is still being added. Play when it is done.", th::warn); return; }
@@ -689,10 +715,9 @@ void app_launch(const char* game) {
     // first), and the badge, which loads the same way
     Str packArgs;
     Vec<Fix> forced;
-    bool badge = false;
-    if (!app.docs && app_writes_allowed()) {
-        app_packs_refresh();
-        badge = badge_update();
+    app_packs_refresh();
+    bool badge = badge_update();
+    {
         Str err;
         if (!pack_launch_args(app.packs, packArgs, forced, err, mod.folder.c(), badge)) {
             if (pack_enabled_count(app.packs)) {
@@ -706,16 +731,7 @@ void app_launch(const char* game) {
             badge = false;
         }
     }
-    LaunchOptions o;
-    Str extra = mod.folder.empty() ? Str() : mod_launch_args(mod.folder.c());
-    extra += packArgs;
-    if (!app.extraArgs.empty()) {   // the user's own arguments last, so they can override
-        extra += " ";
-        extra += app.extraArgs;
-    }
-    o.extraArgs = extra.trim();
-    o.borderless = app.borderless && app.profile.ivalue("r_fullscreen") == 0;
-    o.dpiFix = app.dpiFix;
+    LaunchOptions o = launch_options(mod.folder.c(), packArgs);
     Str err;
     if (!q4_launch(app.inst, app.profile, o, app.session, err)) { app_toast(err.c(), th::bad); return; }
     q4_snapshot_force(forced);
@@ -726,6 +742,10 @@ void app_launch(const char* game) {
     app.sessionTitle = mod.title;
     if (mod.folder.empty()) app_toast("Quake 4 launched. Good hunting, Marine.", th::good);
     else app_toast(Str::fmt("%s launched. Good hunting, Marine.", mod.title.c()).c(), th::good);
+    int lost = app.session.lostWords;
+    if (lost > 0)
+        app_toast(Str::fmt("Quake 4 reads only 64 words of its command line, so it didn't get the last %d %s of your extra arguments.",
+                           lost, lost == 1 ? "word" : "words").c(), th::warn);
     if (app.afterLaunch == AFTER_MINIMIZE) ShowWindow(app.hwnd, SW_MINIMIZE);
     else if (app.afterLaunch == AFTER_CLOSE) PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
 }

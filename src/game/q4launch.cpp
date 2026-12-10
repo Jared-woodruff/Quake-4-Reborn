@@ -143,15 +143,76 @@ bool q4_create_process(const Q4Install& in, const Str& cmdline, bool dpiFix, DWO
     return ok != 0;
 }
 
+// ---------------------------------------------------------------- command line
+// The game splits its command line with its lexer in "only strings" mode
+// (idCmdArgs::TokenizeString and idLexer in the Doom 3 source): bytes up to
+// ' ' are spaces, and so is every byte above 127 (char is signed); "//" and
+// "/*" start comments; a quoted word runs to the same quote, and one that
+// never closes ends the line; an unquoted word is its first byte, then
+// letters, digits and _ - / \ : .
+static bool cmd_name_char(int c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           c == '_' || c == '-' || c == '/' || c == '\\' || c == ':' || c == '.';
+}
+
+int q4_cmdline_words(const char* args, int* keptOut) {
+    const int MAX_WORDS = 64, MAX_BYTES = 2048;   // MAX_COMMAND_ARGS, MAX_COMMAND_STRING
+    const signed char* p = (const signed char*)(args ? args : "");
+    int words = 0, kept = 0, bytes = 0;
+    bool keeping = true;
+    for (;;) {
+        for (;;) {   // spaces and comments
+            while (*p && *p <= ' ') p++;
+            if (p[0] == '/' && p[1] == '/') { while (*p && *p != '\n') p++; continue; }
+            if (p[0] == '/' && p[1] == '*') {
+                p += 2;
+                while (*p && !(p[0] == '*' && p[1] == '/')) p++;
+                if (*p) p += 2;
+                continue;
+            }
+            break;
+        }
+        if (!*p) break;
+        int len = 0;
+        bool open = false;
+        if (*p == '"' || *p == '\'') {
+            signed char q = *p++;
+            while (*p && *p != q && *p != '\n') { p++; len++; }
+            if (*p == q) p++;
+            else open = true;
+        } else {
+            do { p++; len++; } while (cmd_name_char(*p));
+        }
+        words++;
+        // the game stops at the first word that doesn't fit, or at a quote that never closes
+        if (keeping && !open && kept < MAX_WORDS && bytes + len + 1 <= MAX_BYTES) { kept++; bytes += len + 1; }
+        else keeping = false;
+        if (open) break;
+    }
+    if (keptOut) *keptOut = kept;
+    return words;
+}
+
+Str q4_launch_args(const Profile& p, const LaunchOptions& o) {
+    Str a = q4_cmdline_args(p, o.extraArgs.c());
+    if (o.borderless) a += " +set win_xpos 0 +set win_ypos 0";
+    Str user = o.userArgs.trim();
+    if (!user.empty()) { a += " "; a += user; }
+    return a;
+}
+
 bool q4_launch(const Q4Install& in, const Profile& p, const LaunchOptions& o, GameSession& s, Str& err) {
     if (!in.ok || !fs_exists(in.exe.c())) { err = "Quake4.exe was not found."; return false; }
     if (q4_session_active(s)) { err = "Quake 4 is already running."; return false; }
     q4_session_close(s);
 
-    Str args = q4_cmdline_args(p, o.extraArgs.c());
-    if (o.borderless) args += " +set win_xpos 0 +set win_ypos 0";
+    Str args = q4_launch_args(p, o);
     s.cmdline = Str("\"") + in.exe + "\"" + args;
-    log_write("Launching: %s", s.cmdline.c());
+    int kept = 0, words = q4_cmdline_words(args.c(), &kept);
+    s.lostWords = words - kept;
+    log_write("Launching (%d words): %s", words, s.cmdline.c());
+    if (s.lostWords > 0)
+        log_write("Quake 4 keeps the first %d words of its command line: the last %d don't reach it", kept, s.lostWords);
 
     PROCESS_INFORMATION pi;
     DWORD le = 0;

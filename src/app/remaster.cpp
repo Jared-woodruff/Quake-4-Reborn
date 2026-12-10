@@ -132,10 +132,10 @@ bool app_remaster_status(RemasterStatus& st) {
         st = RemasterStatus();
         float t = (float)(sys_time() - app.rmDocsStart);
         st.phase = RM_WORKING;
-        st.textures = 9050;   // Everything at 2x, part way
-        st.texturesDone = rt_min(9050, 3814 + f_itrunc(t * 6.0f));
-        st.aiMp = 1238;
-        st.aiMpDone = rt_min(1238.0f, 516.0f + t);
+        st.textures = 9113;   // Everything at 2x, part way
+        st.texturesDone = rt_min(9113, 3814 + f_itrunc(t * 6.0f));
+        st.aiMp = 1295;
+        st.aiMpDone = rt_min(1295.0f, 516.0f + t);
         st.seconds = 1353 + t;
         st.eta = rt_max(0.0f, 1786 - t);
         return true;
@@ -180,7 +180,7 @@ void app_remaster_start(bool carryOn) {
     bool resume = carryOn && app.rmHasSaved;
     o.preset = resume ? app.rmSaved.preset : app.rmPreset;
     o.scale = resume ? app.rmSaved.scale : app.rmScale;
-    o.maxSize = resume ? app.rmSaved.maxSize : 2048;
+    o.maxSize = resume ? app.rmSaved.maxSize : rm_max_size(o.scale);
     app.rmRunPreset = o.preset;
     app.remaster = remaster_start(o);
     log_write("remaster: %s %s at %dx", resume ? "carrying on with" : "starting", rm_preset(o.preset).key, o.scale);

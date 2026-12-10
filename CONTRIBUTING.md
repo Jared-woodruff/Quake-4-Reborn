@@ -101,14 +101,16 @@ most C++ projects:
 
 **Self-test.** `build\Quake4Reborn.exe --selftest <dir>` runs the built-in
 checks: config parsing and writing, import, apply, the guard, the
+launch's command line counted the way the game reads it (64 words), the
 after-play comparison, max out on made-up hardware, the asset pack
 library with made-up packs, mod folders made in the fake install, and the
 texture remaster: PNG, TGA, inflate, SHA-256, resizing and DXT compression
 against known results and the game's own files, materials and their
 templates read the way the game reads them, the weapons' recipes rebuilt
-at the game's size and compared with its textures, and a small remaster
-(plain resizing instead of Real-ESRGAN) stopped, carried on and packed in
-several parts, and the in-game badge: the game's menus patched and packed.
+at the game's size and compared with its textures, the menus' and loading
+screens' images planned at 4x, and a small remaster (plain resizing
+instead of Real-ESRGAN) stopped, carried on and packed in several parts,
+and the in-game badge: the game's menus patched and packed.
 It needs Quake 4 installed, copies your game config into a fake
 install inside `<dir>` and never writes to the real one; the game's paks
 are only read.
@@ -125,16 +127,18 @@ remaster against the first Quake 4 install found and logs to
 build\Quake4Reborn.exe --remaster <dir> --preset weapons --esrgan <path to realesrgan-ncnn-vulkan.exe>
 ```
 
-`--preset` is `weapons`, `characters`, `levels` or `everything`;
+`--preset` is `weapons`, `characters`, `levels`, `menus` or `everything`;
 `--include "<globs>"` picks textures instead (`;` between them),
-`--rscale 2|4` and `--rmax <pixels>` set the size, and `--workers N` the
-threads. Without `--esrgan` the images are only resized, which is quick and
+`--rscale 2|4` sets the size and `--rmax <pixels>` the largest side
+(2048 at 2x and 4096 at 4x, as the Mods page picks them), and
+`--workers N` the threads. Without `--esrgan` the images are only resized, which is quick and
 tests everything else. `--plan` writes what would be made to `<dir>\plan.txt`:
 one line per texture and source image. The textures the game ships as `.dds`
 are the same as in the Python kit's `jobs.json`; the lines with `-` for the
 game's format are images the game builds from `.tga` files as a level loads
 (found in its materials, leaving out the unused `test.mtr` and
-`shaderdemo.mtr`), which the kit leaves out, and `TGA` marks the high
+`shaderdemo.mtr`, and in `gfx/guis/` and `gfx/mp/` for the images only the
+menus name), which the kit leaves out, and `TGA` marks the high
 quality ones, which the game builds from the `.tga` unless
 `image_ignoreHighQuality` is 1 (Low and Medium). `--verify N` rebuilds N of
 the game's `.dds` textures made by an image program (or cube faces) at its
@@ -157,8 +161,9 @@ test. Give it a scratch base folder of hard-linked paks instead, as
 [docs/quake4-notes.md](docs/quake4-notes.md#running-the-game-for-tests)
 describes. That is also how to try an asset pack.
 
-**Screenshots.** Headless runs render without a window and never write to the
-game, the profile or `launcher.ini`:
+**Screenshots.** Headless runs render without a window, never write to the
+game, the profile or `launcher.ini`, and never start the game (Play only
+shows a message):
 
 ```
 build\Quake4Reborn.exe --data <dir> --screenshot shot.png --page graphics --frames 40

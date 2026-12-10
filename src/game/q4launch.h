@@ -5,7 +5,8 @@
 #include "game/q4profile.h"
 
 struct LaunchOptions {
-    Str extraArgs;              // user-supplied extra command line
+    Str extraArgs;              // the launcher's own extra arguments: a mod's, the packs'
+    Str userArgs;               // the user's own (Launcher page), last so they can override
     bool borderless = false;    // strip the window frame and cover the monitor
     bool dpiFix = true;         // run the game with the HighDpiAware compatibility layer
 };
@@ -21,10 +22,22 @@ struct GameSession {
     volatile LONG stop = 0;
     bool borderless = false;
     Str cmdline;
+    int lostWords = 0;          // words at the end of the command line the game didn't keep
 };
 
 // Starts the game. On failure returns false and sets err.
 bool q4_launch(const Q4Install& in, const Profile& p, const LaunchOptions& o, GameSession& s, Str& err);
+
+// The arguments q4_launch passes: the settings, the launcher's extra
+// arguments and borderless's window position, then the user's own, which
+// the game drops first when the line is too long (q4_cmdline_words).
+Str q4_launch_args(const Profile& p, const LaunchOptions& o);
+
+// Quake 4 keeps the first 64 words of its command line, in at most 2048
+// bytes, and drops the rest without a message (idCmdArgs in the Doom 3
+// source; quake4-notes.md). Counts the words of args the way the game
+// splits them; *kept gets how many it keeps.
+int q4_cmdline_words(const char* args, int* kept = 0);
 
 // CreateProcess for Quake4.exe, without a UAC prompt. Windows' own
 // compatibility list asks for administrator rights for any exe named

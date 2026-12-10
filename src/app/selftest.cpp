@@ -785,6 +785,33 @@ static void remaster_checks(const Str& root, const Q4Install& in) {
           "images the game builds from .tga files at load are planned: a .dds each, a .tga for high quality ones",
           Str::fmt("%d of the textures, %d of them .tga%s%s", pi.built, pi.tgas, napalm ? "" : "; the napalm gun's are missing",
                    flare ? "" : "; the flare is missing").c());
+    {   // menus at 4x: the level pictures the game ships as .dds, the ones only the GUIs name (the
+        // multiplayer maps'), 1024 px ones at 4096, the high quality splash as a .tga, and nothing else
+        RemasterOptions m = o;
+        m.preset = RM_MENUS;
+        m.scale = 4;
+        m.maxSize = rm_max_size(4);
+        RemasterPlanInfo mi;
+        Str planMenus;
+        bool ok = remaster_plan(m, mi, err, &planMenus);
+        bool shippedLs = planMenus.find("job gfx/guis/loadscreens/airdefense.dds DXT1 DXT1 512x512 2048x2048 ") >= 0;
+        bool guiOnly = planMenus.find("job gfx/guis/loadscreens/q4dm10.dds DXT1 - 512x512 2048x2048 ") >= 0;
+        bool big = planMenus.find(" 1024x1024 4096x4096 image(gfx/guis/loadscreens/") >= 0;
+        bool splash = planMenus.find("job gfx/guis/mainmenu/splash.tga TGA - 512x512 2048x2048 ") >= 0;
+        int jobs = 0, stray = 0;   // a menu image's mask is progimg/makealpha/gfx/guis/...
+        for (int at = planMenus.find("job "); at >= 0; at = planMenus.find("\njob ", at + 1)) {
+            int s = at + (planMenus[at] == '\n' ? 5 : 4), e = planMenus.find(" ", s);
+            Str target = planMenus.sub(s, (e < 0 ? planMenus.len() : e) - s);
+            jobs++;
+            if (target.find("gfx/guis/") < 0 && target.find("gfx/mp/") < 0) stray++;
+        }
+        check(ok && shippedLs && guiOnly && big && splash && mi.guis >= 30 && stray == 0,
+              "menus: every level's loading screen and the menus' pictures at 4x, those only GUIs name too",
+              ok ? Str::fmt("%d textures, %d named only by GUIs, %d outside the menus%s%s%s%s", jobs, mi.guis, stray,
+                            shippedLs ? "" : "; airdefense's is missing", guiOnly ? "" : "; q4dm10's is missing",
+                            big ? "" : "; no 1024 px one at 4096", splash ? "" : "; the splash .tga is missing").c()
+                 : err.c());
+    }
     Str report;
     int bad = remaster_verify(o, 30, report);
     check(bad == 0, "rebuilt at the game's own size, they match the game's files", bad ? report.c() : "30 checked");
@@ -1096,7 +1123,7 @@ int remaster_cli_main(const Vec<Str>& args) {
     RemasterOptions o;
     Str work;
     bool plan = false;
-    int verify = 0;
+    int verify = 0, maxSize = 0;
     for (int i = 0; i < args.n; i++) {
         const Str& a = args[i];
         bool more = i + 1 < args.n;
@@ -1105,11 +1132,12 @@ int remaster_cli_main(const Vec<Str>& args) {
         else if (a.ieq("--include") && more) o.include = args[++i];
         else if (a.ieq("--esrgan") && more) o.esrganExe = args[++i];
         else if (a.ieq("--rscale") && more) o.scale = args[++i].to_int();
-        else if (a.ieq("--rmax") && more) o.maxSize = args[++i].to_int();
+        else if (a.ieq("--rmax") && more) maxSize = args[++i].to_int();
         else if (a.ieq("--workers") && more) o.workers = args[++i].to_int();
         else if (a.ieq("--plan")) plan = true;
         else if (a.ieq("--verify") && more) verify = args[++i].to_int();
     }
+    o.maxSize = maxSize > 0 ? maxSize : rm_max_size(o.scale);   // as the Mods page picks it
     if (work.empty()) return 100;
     work = fs_full_path(work.c());
     Vec<Q4Install> found;
@@ -1131,7 +1159,8 @@ int remaster_cli_main(const Vec<Str>& args) {
         fs_write_text(path_join(work.c(), "plan.txt").c(), dump);
         log_write("plan: %d textures from %d images (%d for Real-ESRGAN, %.1f MP), %d rebuilt from the game's .dds, %d cube faces",
                   pi.textures, pi.sources, pi.aiSources, (double)pi.aiMp, pi.fallback, pi.cubes);
-        log_write("plan: %d of the textures the game builds at load from .tga files (%d of them as .tga)", pi.built, pi.tgas);
+        log_write("plan: %d of the textures the game builds at load from .tga files (%d of them as .tga, %d named only by GUIs)",
+                  pi.built, pi.tgas, pi.guis);
         log_write("plan: recipes image %d, downsize %d, makealpha %d, heightmap %d, addnormals %d; %u MB in the game, %u MB remastered",
                   pi.ops[0], pi.ops[1], pi.ops[2], pi.ops[3], pi.ops[4], (unsigned)(u32)(pi.bytesGame >> 20), (unsigned)(u32)(pi.bytesOut >> 20));
         return 0;
@@ -1274,6 +1303,36 @@ int selftest_main(const char* dir) {
     check(fs_read_text(path_join(base.c(), "q4reborn.cfg").c(), hook) && hook.find("g_fov") >= 0, "guard file carries g_fov");
     Str args = q4_cmdline_args(p, "");
     check(args.find("+set g_fov 105") >= 0 || args.find("+set g_fov \"105\"") >= 0, "command line carries g_fov", args.c());
+    {   // the game keeps the first 64 words of its command line, in at most 2048 bytes,
+        // split by its lexer (docs/quake4-notes.md, "The command line holds 64 words")
+        int openKept = 0;
+        bool split = q4_cmdline_words("+set fs_devpath \"C:\\My Packs\" +set r_mode -1 +set g_fov 100.5") == 9 &&
+                     q4_cmdline_words("+set fs_game a+b") == 4 && q4_cmdline_words("+set fs_game Caf\xC3\xA9s") == 4 &&
+                     q4_cmdline_words("+set g_fov 100 // +set r_mode 5") == 3 &&
+                     q4_cmdline_words("+set a \"b c +set d 1", &openKept) == 3 && openKept == 2;
+        check(split, "the command line's words are counted the way the game splits them");
+        Str line, longWord;
+        for (int i = 0; i < 23; i++) line += " +set com_a 1";   // 69 words
+        line += " x";
+        for (int i = 0; i < 1000; i++) longWord.append_char('x');
+        Str longLine = longWord + " " + longWord + " " + longWord;
+        int k1 = 0, k2 = 0, w1 = q4_cmdline_words(line.c(), &k1), w2 = q4_cmdline_words(longLine.c(), &k2);
+        check(w1 == 70 && k1 == 64 && w2 == 3 && k2 == 2, "the game keeps 64 words of its command line, in 2048 bytes",
+              Str::fmt("%d of %d words; %d of %d long ones", k1, w1, k2, w2).c());
+        // a mod, packs with .dds files and borderless: the most the launcher adds itself
+        LaunchOptions lo;
+        lo.extraArgs = mod_launch_args("testmod") + " +set fs_devpath \"C:\\Quake 4 Reborn\\mods\""
+                       " +set image_usePrecompressedTextures 1 +set image_useNormalCompression 2";
+        lo.borderless = true;
+        Str own = q4_launch_args(p, lo);
+        for (int i = 0; i < 30; i++) lo.userArgs += Str::fmt(" +set com_test%d %d", i, i);   // 90 words: too many
+        Str all = q4_launch_args(p, lo);
+        int ownWords = q4_cmdline_words(own.c()), kept = 0, allWords = q4_cmdline_words(all.c(), &kept);
+        check(all.starts_with(own.c()) && own.find("+set win_ypos 0") >= 0 && allWords == ownWords + 90 && kept == 64 &&
+              64 - ownWords >= 19,
+              "the launcher's own arguments come first and leave the user 19 words or more",
+              Str::fmt("%d words of its own, %d kept of %d", ownWords, kept, allWords).c());
+    }
     ApplyResult ar2 = q4_apply(in, p, ao);
     check(ar2.ok && ar2.backupPath.empty(), "applying twice makes no new backup");
     // Ultra builds textures from the .tga files, so r_skipDownsize can keep what
@@ -1495,6 +1554,21 @@ int selftest_main(const char* dir) {
                 : Str(invoker ? "Windows asked for administrator rights; started as the user" : "no rights asked for");
         check(started, "Quake4.exe starts without a UAC prompt", how.c());
         fs_delete(li.exe.c());
+    }
+    {   // Play in a headless run (screenshots, recordings, the --docs pictures) starts nothing.
+        // This install's Quake4.exe isn't there, so a Play that went on could only fail.
+        bool wasHeadless = app.headless;
+        Q4Install wasInst = app.inst;
+        app.headless = true;
+        app.inst = found[0];
+        app.inst.dir = path_join(root.c(), "noexe");
+        app.inst.exe = path_join(app.inst.dir.c(), "Quake4.exe");
+        app_launch();
+        Str said = app.toasts.n ? app.toasts[app.toasts.n - 1].text : Str();
+        check(!q4_session_active(app.session) && said.find("test run") >= 0, "Play doesn't start the game in a headless run",
+              said.c());
+        app.inst = wasInst;
+        app.headless = wasHeadless;
     }
 
     // ---- 10. full mods in folders next to q4base (fs_game)
