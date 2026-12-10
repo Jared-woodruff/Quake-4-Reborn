@@ -98,7 +98,8 @@ static const float CUT_SHIFT = 0.58578644f;   // 2 - sqrt(2): moving a 45 degree
 
 struct PlateSpec { float cap, top; bool full, grid; };
 
-// Small plates get a bigger 4, a one-pixel rim and no grid or glow (make_icon.py's spec()).
+// What shows on a plate this many pixels across (logo.py's detail(), which the icon follows too):
+// small plates get a bigger 4, a one-pixel rim and no grid or glow on the edge.
 static PlateSpec plate_spec(float size) {
     PlateSpec s;
     if (size >= 128) { s.cap = 62; s.top = 19; s.full = true; s.grid = true; return s; }
@@ -362,7 +363,7 @@ RectF draw_wordmark(Canvas& c, float x, float y, float scale, float time) {
     Font* sub = font_get(FACE_DISPLAY, f_iround(19 * s), FW_BOLD);
     const char* sb = "REBORN";
     float spread = 13 * s;
-    float rw = text_width(sub, sb, spread) - spread;
+    float rw = text_width(sub, sb, spread);
     float sx = x + w.w - rw;
     float ty = y + 1.3f * cap - (sub->ascent - sub->capHeight);   // REBORN's cap line
     float ly = ty + sub->ascent - sub->capHeight * 0.5f;

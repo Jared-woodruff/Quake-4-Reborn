@@ -331,18 +331,29 @@ def _stops(stops):
 
 
 def emblem(x, y, size, uid="em"):
-    """The Plate with its plate at (x, y), size wide (the edge and its glow reach a little past)."""
+    """The Plate with its plate at (x, y), size pixels wide (the edge and its glow reach a little
+    past), with what the launcher shows at that size (logo.detail()). The README's plates are 48 px
+    and up, which have the full design."""
+    cap, top, full, grid = logo.detail(size)
+    if not full:
+        raise ValueError("emblem(): a plate under 48 px has the small design, which this doesn't draw")
+    px = 100.0 / size                  # one pixel, in units
     plate = _d(logo.plate())
     shade_out, shade_in = logo.shade_ring()
-    fx, ftop, fk = logo.four_placement()
+    fx, ftop, fk = logo.four_placement(cap, top)
     four, _ = logo.svg_paths("4", fx, ftop, fk)
     band_c, band_a, (bcx, bcy), br = logo.BAND
     grid_c, grid_a, _, arm, gw = logo.GRID
     crosses = "".join("M%g,%g H%g M%g,%g V%g" % (u - arm, v, u + arm, u, v - arm, v + arm)
                       for u, v in logo.grid_crosses())
+    grid_path = (f'\n      <path d="{crosses}" fill="none" stroke="{grid_c}" stroke-width="{gw}" opacity="{grid_a}"/>'
+                 if grid else "")
+    # as in the launcher, the dark edge is at least 1.5 px wide and the rim at least one
     edge_c, edge_w = logo.EDGE
+    edge_w = round(max(edge_w, 1.5 * px), 3)
     halo_c, halo_a, halo_w, halo_s = logo.HALO
     rim_c, rim_w = logo.RIM
+    rim_w = round(max(rim_w, px), 3)
     hl_c, hl_a, hl_w, hl_x0, hl_x1, hl_y = logo.HILITE
     glow_c, glow_a, glow_s = logo.GLOW
     return f'''
@@ -362,8 +373,7 @@ def emblem(x, y, size, uid="em"):
   </defs>
   <g transform="translate({x:.2f} {y:.2f}) scale({size / 100.0:.5f})">
     <path d="{plate}" fill="url(#{uid}Plate)"/>
-    <g clip-path="url(#{uid}Clip)"><rect width="100" height="100" fill="url(#{uid}Band)"/>
-      <path d="{crosses}" fill="none" stroke="{grid_c}" stroke-width="{gw}" opacity="{grid_a}"/></g>
+    <g clip-path="url(#{uid}Clip)"><rect width="100" height="100" fill="url(#{uid}Band)"/>{grid_path}</g>
     <path d="{_d(shade_out)} {_d(shade_in)}" fill="#000" fill-rule="evenodd" opacity="{logo.SHADE[0]}"/>
     <path d="{plate}" fill="none" stroke="{edge_c}" stroke-width="{edge_w}"/>
     <path d="{plate}" fill="none" stroke="{halo_c}" stroke-width="{halo_w}" opacity="{halo_a}" filter="url(#{uid}Halo)"/>

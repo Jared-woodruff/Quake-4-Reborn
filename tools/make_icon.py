@@ -1,7 +1,8 @@
 """Generate res/app.ico - the Quake 4 Reborn emblem, the Plate (original artwork).
 
 The design is in tools/logo.py; src/app/emblem.cpp draws the same plate in the launcher, so keep
-them in step. Small sizes get a simpler plate: a bigger 4, a one-pixel rim, no grid or glow.
+them in step. What shows depends on the plate's size in pixels (logo.detail()): small plates get
+a bigger 4, a one-pixel rim and no grid or edge glow.
 
 ICO entries up to 128 px are stored as classic 32-bit DIBs (Windows XP cannot decode
 PNG-compressed icon entries); only the 256 px entry is PNG, which Vista+ uses and XP ignores.
@@ -10,6 +11,7 @@ Usage: python tools/make_icon.py [preview.png]
        (the optional preview is a 256 px PNG for checking the design; keep it out of the repo)
 """
 import io
+import math
 import os
 import struct
 import sys
@@ -25,19 +27,25 @@ SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 
 
 def spec(size):
-    """Margin in pixels, the 4's cap height and cap line, and which details show at a size
-    (emblem.cpp's plate_spec() picks the same by the plate's size)."""
-    if size >= 128:
-        return dict(pad=size * 0.04, cap=logo.FOUR_CAP, top=logo.FOUR_TOP, full=True, grid=True)
-    if size >= 48:
-        return dict(pad=size * 0.04, cap=64, top=18, full=True, grid=size >= 64)
-    cap = 66 if size >= 40 else 68 if size >= 32 else 70 if size > 16 else 72
-    return dict(pad=0.0 if size <= 16 else 0.5 if size <= 24 else 1.0, cap=cap, top=(100 - cap) / 2 - 2,
-                full=False, grid=False)
+    """The margin, in whole pixels so the plate's edges stay sharp (the launcher snaps it the same
+    way), and what shows on the plate that leaves (logo.detail()). From 64 px the margin leaves
+    room for the edge's glow."""
+    pad = 0 if size <= 24 else 1 if size < 64 else round(size * 0.04)
+    cap, top, full, grid = logo.detail(size - 2 * pad)
+    return dict(pad=pad, cap=cap, top=top, full=full, grid=grid)
 
 
 def rgb(h):
     return tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def falloff(n=256):
+    """An n x n mask fading linearly from 255 at the centre to 0 at n / 2 pixels away."""
+    h = n / 2
+    im = Image.new("L", (n, n))
+    im.putdata([max(0, round(255 * (1 - math.hypot(x + 0.5 - h, y + 0.5 - h) / h)))
+                for y in range(n) for x in range(n)])
+    return im
 
 
 class Plate:
@@ -48,6 +56,9 @@ class Plate:
         self.S = size * self.ss
         self.u = (size - 2 * self.sp["pad"]) * self.ss / 100.0     # pixels per design unit
         self.o = self.sp["pad"] * self.ss
+        # ImageDraw fills every pixel a shape touches, which makes a shape about a pixel too wide;
+        # straight-sided outlines are drawn half a pixel in, so they cover what they really cover
+        self.h = 0.5 / self.u
         self.img = Image.new("RGBA", (self.S, self.S), (0, 0, 0, 0))
 
     def pts(self, poly):
@@ -60,6 +71,19 @@ class Plate:
         if inner:
             d.polygon(self.pts(inner), fill=0)
         return m
+
+    def plate(self, d=0.0):
+        """The plate's outline moved in by d units, for a mask."""
+        return logo.plate(d + self.h)
+
+    def ring(self, d0, d1):
+        """A mask of the band between the outline moved in by d0 and by d1."""
+        return self.mask(self.plate(d0), self.plate(d1))
+
+    def box(self, x0, y0, x1, y1):
+        """A rectangle's corners, for a mask."""
+        h = self.h
+        return [(x0 + h, y0 + h), (x1 - h, y0 + h), (x1 - h, y1 - h), (x0 + h, y1 - h)]
 
     def put(self, colour, mask, alpha=1.0):
         """Composite a flat colour, or a vertical gradient (stops, y0, y1 in units), through a mask."""
@@ -87,15 +111,14 @@ class Plate:
 
     def draw(self):
         sp, u = self.sp, self.u
-        plate = self.mask(logo.plate())
+        plate = self.mask(self.plate())
         self.put((logo.PLATE_STOPS, 0, 100), plate)
-        # olive light behind the 4, clipped to the plate
+        # olive light behind the 4, fading out r units away, clipped to the plate
         col, a, (cx, cy), r = logo.BAND
-        rad = Image.radial_gradient("L").point(lambda v: 255 - v)       # 255 at the centre, 0 at 128 px
-        d = max(2, int(2 * r * u))
-        rad = rad.resize((d, d), Image.Resampling.BILINEAR)
+        d = max(2, round(2 * r * u))
+        rad = falloff().resize((d, d), Image.Resampling.BILINEAR)
         band = Image.new("L", (self.S, self.S), 0)
-        band.paste(rad, (int(self.o + cx * u - d / 2), int(self.o + cy * u - d / 2)))
+        band.paste(rad, (round(self.o + cx * u - d / 2), round(self.o + cy * u - d / 2)))
         band = Image.composite(band, Image.new("L", (self.S, self.S), 0), plate)
         self.put(col, band, a)
         if sp["grid"]:
@@ -103,28 +126,26 @@ class Plate:
             g = Image.new("L", (self.S, self.S), 0)
             gd = ImageDraw.Draw(g)
             for x, y in logo.grid_crosses():
-                for px0, py0, px1, py1 in ((x - arm, y - w / 2, x + arm, y + w / 2), (x - w / 2, y - arm, x + w / 2, y + arm)):
-                    (ax, ay), (bx, by) = self.pts([(px0, py0), (px1, py1)])
-                    gd.rectangle([ax, ay, bx, by], fill=255)
+                gd.polygon(self.pts(self.box(x - arm, y - w / 2, x + arm, y + w / 2)), fill=255)
+                gd.polygon(self.pts(self.box(x - w / 2, y - arm, x + w / 2, y + arm)), fill=255)
             self.put(col, g, a)
         outer, inner = logo.shade_ring()
         self.put("#000000", self.mask(outer, inner), logo.SHADE[0])
+        px1 = self.ss / u                 # one output pixel in units
         if sp["full"]:
-            px1 = 1.0 / (u / self.ss)         # one output pixel in units
             col, w = logo.EDGE
             w = max(w, 1.5 * px1)
-            self.put(col, self.mask(logo.plate(-w / 2), logo.plate(w / 2)))
+            self.put(col, self.ring(-w / 2, w / 2))
             col, a, w, sigma = logo.HALO
-            self.put(col, self.blur(self.mask(logo.plate(-w / 2), logo.plate(w / 2)), sigma), a)
+            self.put(col, self.blur(self.ring(-w / 2, w / 2), sigma), a)
             col, w = logo.RIM
             w = max(w, px1)
-            self.put(col, self.mask(logo.plate(-w / 2), logo.plate(w / 2)))
+            self.put(col, self.ring(-w / 2, w / 2))
             col, a, w, x0, x1, y = logo.HILITE
-            self.put(col, self.mask([(x0, y - w / 2), (x1, y - w / 2), (x1, y + w / 2), (x0, y + w / 2)]), a)
+            self.put(col, self.mask(self.box(x0, y - w / 2, x1, y + w / 2)), a)
         else:
             # one bright pixel of rim just inside the edge, the plate's own edge dark under it
-            px1 = 1.0 / (u / self.ss)
-            self.put(logo.RIM[0], self.mask(logo.plate(), logo.plate(px1)), 0.9)
+            self.put(logo.RIM[0], self.ring(0, px1), 0.9)
         # the 4: glow, then each piece with its own gradient
         x0, top, k = logo.four_placement(sp["cap"], sp["top"])
         shapes, _ = logo.pieces("4", x0, top, k)
@@ -137,7 +158,8 @@ class Plate:
         for conts in shapes:
             ys = [p[1] for p in conts[0]]
             self.put((logo.WARM_STOPS, min(ys), max(ys)), self.mask(conts[0]))
-        return self.img.resize((self.size, self.size), Image.Resampling.LANCZOS)
+        # each pixel the average of what covers it, as the launcher's canvas draws
+        return self.img.resize((self.size, self.size), Image.Resampling.BOX)
 
 
 def render(size):

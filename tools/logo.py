@@ -34,7 +34,7 @@ WORD = "QUAKE 4"
 WORD_TRACK, WORD_SPACE = 40.0, 60.0            # in letter units
 WORD_STOPS = (("#fffaf0", 0.0), ("#f4dcae", 0.55), ("#d48c45", 1.0))  # across the whole word
 WORD_GLOW = ("#ff7418", 0.8, 0.06)             # colour, alpha, blur as a share of the cap height
-REBORN = "#ff8a24"                             # R E B O R N under the 4, in Orbitron
+REBORN = "#ff8a1e"                             # R E B O R N under the 4, in Orbitron: the launcher's accent
 
 
 def chamfer(x0, y0, x1, y1, c):
@@ -72,6 +72,19 @@ def grid_crosses():
             u += step
         v += step
     return out
+
+
+def detail(px):
+    """What shows on a plate px pixels across: (cap height of the 4, its cap line, the full design,
+    the grid). The full design adds the dark edge, the edge's glow, the fine rim and the light along
+    the top; small plates get a bigger 4 and a plain one-pixel rim instead. make_icon.py and
+    svgkit.py pick with this, and emblem.cpp's plate_spec() is the same."""
+    if px >= 128:
+        return FOUR_CAP, FOUR_TOP, True, True
+    if px >= 48:
+        return 64.0, 18.0, True, px >= 64
+    cap = 66.0 if px >= 40 else 68.0 if px >= 32 else 70.0 if px > 16 else 72.0
+    return cap, (100 - cap) / 2 - 2, False, False
 
 
 # ------------------------------------------------------------------ letters
