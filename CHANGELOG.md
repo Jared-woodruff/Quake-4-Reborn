@@ -18,6 +18,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **A new logo: the Plate.** The icon, the launcher's emblem and the
+  QUAKE 4 letters on the home page are redrawn in the style of Quake 4's
+  menus: a black plate with an olive rim, a faint cross grid and a warm,
+  glowing 4, and chiseled, flared letters. The in-game badge, the README
+  pictures and the social preview use it too.
 - **4x goes up to 4096 px.** At 4x, remastered textures can now be up to
   4096 px (2048 at 2x, as before), so 1024 px images get the whole
   enlargement too. On an NVIDIA card, textures live in the graphics card's

@@ -70,6 +70,10 @@ struct Canvas {
     void fill_poly_grad_v(const V2* p, int n, u32 top, u32 bottom, float y0, float y1);
     void stroke_poly(const V2* p, int n, float th, u32 c, bool closed = true);
     void line(float x0, float y0, float x1, float y1, float th, u32 c);
+    // several contours as one shape: p holds them one after another, counts[i] points each.
+    // Contours wound the same way merge where they overlap; one wound the other way cuts a hole.
+    void fill_path(const V2* p, const int* counts, int ncont, u32 c);
+    void fill_path_grad_v(const V2* p, const int* counts, int ncont, u32 top, u32 bottom, float y0, float y1);
 
     void fill_rrect(const RectF& r, float rad, u32 c);
     void fill_rrect_grad_v(const RectF& r, float rad, u32 top, u32 bottom);

@@ -8,11 +8,14 @@ Inkscape call, measured, and then placed.
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 FONTS = os.path.join(ROOT, "assets", "fonts")
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import logo  # noqa: E402
 
 INKSCAPE_CANDIDATES = [
     os.environ.get("INKSCAPE", ""),
@@ -318,37 +321,90 @@ def icon(name, x, y, size, color, width=2.0, opacity=1.0):
             f'opacity="{opacity}"/>')
 
 
-# The launcher's emblem (tools/make_icon.py, src/app/emblem.cpp): 100 x 100 design space
-OCTAGON = [(14, 0), (86, 0), (100, 14), (100, 86), (86, 100), (14, 100), (0, 86), (0, 14)]
-FOUR = [
-    [(52, 17), (68, 17), (37, 57), (21, 57)],
-    [(55, 17), (70, 17), (70, 84), (55, 84)],
-    [(21, 57), (81, 57), (81, 69), (21, 69)],
-]
+# The logo (tools/logo.py): the Plate emblem and the chiseled QUAKE 4, as the launcher draws them
+def _d(poly):
+    return "M" + " L".join("%.3f,%.3f" % p for p in poly) + " Z"
 
 
-def _inset(poly, d):
-    out = []
-    for px, py in poly:
-        vx, vy = px - 50.0, py - 50.0
-        ln = (vx * vx + vy * vy) ** 0.5 or 1.0
-        out.append((px - vx / ln * d * 1.08, py - vy / ln * d * 1.08))
-    return out
+def _stops(stops):
+    return "".join('<stop offset="%g" stop-color="%s"/>' % (o, c) for c, o in stops)
 
 
 def emblem(x, y, size, uid="em"):
-    k = size / 100.0
-    pts = lambda poly: " ".join("%.2f,%.2f" % (x + px * k, y + py * k) for px, py in poly)
-    four = "".join(f'<polygon points="{pts(p)}"/>' for p in FOUR)
+    """The Plate with its plate at (x, y), size wide (the edge and its glow reach a little past)."""
+    plate = _d(logo.plate())
+    shade_out, shade_in = logo.shade_ring()
+    fx, ftop, fk = logo.four_placement()
+    four, _ = logo.svg_paths("4", fx, ftop, fk)
+    band_c, band_a, (bcx, bcy), br = logo.BAND
+    grid_c, grid_a, _, arm, gw = logo.GRID
+    crosses = "".join("M%g,%g H%g M%g,%g V%g" % (u - arm, v, u + arm, u, v - arm, v + arm)
+                      for u, v in logo.grid_crosses())
+    edge_c, edge_w = logo.EDGE
+    halo_c, halo_a, halo_w, halo_s = logo.HALO
+    rim_c, rim_w = logo.RIM
+    hl_c, hl_a, hl_w, hl_x0, hl_x1, hl_y = logo.HILITE
+    glow_c, glow_a, glow_s = logo.GLOW
     return f'''
   <defs>
-    <linearGradient id="{uid}Plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E341C"/><stop offset="1" stop-color="#0D0F08"/></linearGradient>
-    <filter id="{uid}Glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="{size * 0.05:.2f}"/></filter>
+    <linearGradient id="{uid}Plate" x1="0" y1="0" x2="0" y2="1">{_stops(logo.PLATE_STOPS)}</linearGradient>
+    <radialGradient id="{uid}Band" gradientUnits="userSpaceOnUse" cx="{bcx}" cy="{bcy}" r="{br}">
+      <stop offset="0" stop-color="{band_c}" stop-opacity="{band_a}"/><stop offset="1" stop-color="{band_c}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="{uid}Warm" x1="0" y1="0" x2="0" y2="1">{_stops(logo.WARM_STOPS)}</linearGradient>
+    <filter id="{uid}Glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="{glow_s}" result="b"/>
+      <feFlood flood-color="{glow_c}" flood-opacity="{glow_a}"/><feComposite in2="b" operator="in" result="g"/>
+      <feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="{uid}Halo" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="{halo_s}"/></filter>
+    <clipPath id="{uid}Clip"><path d="{plate}"/></clipPath>
   </defs>
-  <polygon points="{pts(OCTAGON)}" fill="#FF8A1E"/>
-  <polygon points="{pts(_inset(OCTAGON, 5.5))}" fill="url(#{uid}Plate)"/>
-  <g fill="#FF7814" opacity="0.8" filter="url(#{uid}Glow)">{four}</g>
-  <g fill="#FFAA3C">{four}</g>'''
+  <g transform="translate({x:.2f} {y:.2f}) scale({size / 100.0:.5f})">
+    <path d="{plate}" fill="url(#{uid}Plate)"/>
+    <g clip-path="url(#{uid}Clip)"><rect width="100" height="100" fill="url(#{uid}Band)"/>
+      <path d="{crosses}" fill="none" stroke="{grid_c}" stroke-width="{gw}" opacity="{grid_a}"/></g>
+    <path d="{_d(shade_out)} {_d(shade_in)}" fill="#000" fill-rule="evenodd" opacity="{logo.SHADE[0]}"/>
+    <path d="{plate}" fill="none" stroke="{edge_c}" stroke-width="{edge_w}"/>
+    <path d="{plate}" fill="none" stroke="{halo_c}" stroke-width="{halo_w}" opacity="{halo_a}" filter="url(#{uid}Halo)"/>
+    <path d="{plate}" fill="none" stroke="{rim_c}" stroke-width="{rim_w}"/>
+    <path d="M{hl_x0},{hl_y} H{hl_x1}" stroke="{hl_c}" stroke-width="{hl_w}" opacity="{hl_a}"/>
+    <g filter="url(#{uid}Glow)" fill="url(#{uid}Warm)">{four}</g>
+  </g>'''
+
+
+class LogoWord:
+    """QUAKE 4 in the logo's own letters, placed like a Text (baseline at y, ink left edge at x)."""
+
+    def __init__(self, cap, s=logo.WORD):
+        self.s, self.cap = s, cap
+        shapes, _ = logo.pieces(s, 0, -cap, cap / 100.0, logo.WORD_TRACK, logo.WORD_SPACE)
+        conts = [c for piece in shapes for c in piece]
+        self.d = " ".join(_d(c) for c in conts)     # outlines one way, counters the other: nonzero fill
+        xs = [p[0] for c in conts for p in c]
+        ys = [p[1] for c in conts for p in c]
+        self.bbox = (min(xs), min(ys), max(xs), max(ys))
+
+    @property
+    def width(self):
+        return self.bbox[2] - self.bbox[0]
+
+    def gradient(self, uid):
+        """The title's warm fill from its cap line to its baseline, in the path's own space."""
+        return (f'<linearGradient id="{uid}" gradientUnits="userSpaceOnUse" x1="0" y1="{-self.cap:.1f}" x2="0" y2="0">'
+                f'{_stops(logo.WORD_STOPS)}</linearGradient>')
+
+    def glow(self, uid):
+        """A filter for the orange glow behind it (logo.WORD_GLOW)."""
+        return (f'<filter id="{uid}" x="-10%" y="-40%" width="120%" height="180%">'
+                f'<feGaussianBlur stdDeviation="{logo.WORD_GLOW[2] * self.cap:.2f}"/></filter>')
+
+    def place(self, x, y, anchor="start", fill="#fff", extra="", title=True):
+        x0, _, x1, _ = self.bbox
+        dx = x - ((x0 + x1) / 2 if anchor == "middle" else x1 if anchor == "end" else x0)
+        tt = f"<title>{esc(self.s)}</title>" if title else ""
+        return (f'<path transform="translate({dx:.1f} {y:.1f})" fill="{fill}" {extra} '
+                f'd="{self.d}">{tt}</path>')
 
 
 REDUCED_MOTION = "@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }"
