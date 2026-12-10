@@ -233,6 +233,12 @@ python tools/docs/make_media.py social   the repository's social preview
   `docs/media/social-preview.jpg` (1280 × 640), the hero's look around the
   home page. GitHub has no API for it: upload it in the repository's
   **Settings > General > Social preview**.
+- The logo, the Plate emblem and the QUAKE 4 letters, is designed in
+  [`tools/logo.py`](tools/logo.py).
+  [`tools/make_icon.py`](tools/make_icon.py) draws `res/app.ico` from it,
+  `svgkit.py` the README art, and `src/app/emblem.cpp` holds the launcher's
+  own copy. Change them together, then run `make_icon.py`, rebuild and
+  regenerate the pictures.
 
 Never add game art to the repository. That's what `--docs` mode is for.
 

@@ -611,9 +611,9 @@ The pictures in this README come from the launcher's `--docs` mode, which
 draws its own background on a made-up PC, so they contain no game art either.
 
 The fonts Orbitron, Rajdhani and Share Tech Mono are used under the SIL Open
-Font License 1.1 (licence texts in [assets/fonts](assets/fonts)). The emblem
-and icon are original artwork made by
-[tools/make_icon.py](tools/make_icon.py).
+Font License 1.1 (licence texts in [assets/fonts](assets/fonts)). The logo
+and icon are original artwork: [tools/logo.py](tools/logo.py) holds the
+design and [tools/make_icon.py](tools/make_icon.py) draws the icon.
 
 <br>
 

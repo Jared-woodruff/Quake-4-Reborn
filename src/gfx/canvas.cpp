@@ -267,6 +267,14 @@ void Canvas::fill_poly_grad_v(const V2* p, int n, u32 top, u32 bottom, float y0,
     path_fill(*this, p, &n, 1, top, bottom, y0, y1, true, false);
 }
 
+void Canvas::fill_path(const V2* p, const int* counts, int ncont, u32 c) {
+    if (col_a(c)) path_fill(*this, p, counts, ncont, c, c, 0, 1, false, false);
+}
+
+void Canvas::fill_path_grad_v(const V2* p, const int* counts, int ncont, u32 top, u32 bottom, float y0, float y1) {
+    path_fill(*this, p, counts, ncont, top, bottom, y0, y1, true, false);
+}
+
 void Canvas::line(float x0, float y0, float x1, float y1, float th, u32 c) {
     float dx = x1 - x0, dy = y1 - y0;
     float len = f_sqrt(dx * dx + dy * dy);

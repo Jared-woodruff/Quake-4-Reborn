@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from svgkit import C, ROOT, TextBank, chamfer, emblem, esc, icon, inkscape, svg_doc  # noqa: E402
+from svgkit import C, ROOT, LogoWord, TextBank, chamfer, emblem, esc, icon, inkscape, svg_doc  # noqa: E402
 
 MEDIA = os.path.join(ROOT, "docs", "media")
 
@@ -202,7 +202,7 @@ def skyline_svg(rng, W, base, min_h, max_h, min_w, max_w, fill, sun_x, lights=0.
 
 def build_hero(T):
     W, H = 1200, 440
-    t_title = T.t("QUAKE 4", "display", 900, 104, 24)
+    t_title = LogoWord(86)
     t_reborn = T.t("REBORN", "display", 700, 34, 26)
     t_tag = T.t("Your settings, locked in. Your game, at its best.", "body", 500, 31, 0.3)
     t_sub = T.t("LAUNCHER  //  SETTINGS GUARD  //  WINDOWS XP TO 11", "mono", 400, 16, 3)
@@ -233,14 +233,12 @@ def build_hero(T):
     <radialGradient id="vig" cx="600" cy="220" r="760" gradientUnits="userSpaceOnUse">
       <stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".75"/>
     </radialGradient>
-    <linearGradient id="titleFill" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#CACDB9"/>
-    </linearGradient>
+    {t_title.gradient("titleFill")}
+    {t_title.glow("titleGlow")}
     <linearGradient id="sw" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity=".06"/>
       <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
-    <filter id="soft" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="10"/></filter>
     <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
       <path d="M11 14.5h7M14.5 11v7" fill="none" stroke="{C['olive']}" stroke-opacity=".2"/>
     </pattern>
@@ -291,7 +289,7 @@ def build_hero(T):
         tx = 262
         body += emblem(60, 112, 168, "hero")
         body += f'''
-  <g filter="url(#soft)" opacity=".5">{t_title.place(tx, 206, "start", C['accent'])}</g>
+  {t_title.place(tx, 206, "start", "#FF7418", 'filter="url(#titleGlow)" opacity=".8"', title=False)}
   {t_title.place(tx, 206, "start", "url(#titleFill)")}'''
         # R E B O R N ends under the 4, as in the launcher and on the game's menu
         rx1 = tx + t_title.width
@@ -636,7 +634,7 @@ def build_social(T, shot):
     preview): 1280 x 640 and still. The hero's dusk, backlighting the home page
     from --docs mode. The text keeps clear of a 1.91:1 crop."""
     W, H = 1280, 640
-    t_title = T.t("QUAKE 4", "display", 900, 72, 15)
+    t_title = LogoWord(60)
     t_reborn = T.t("REBORN", "display", 700, 24, 19)
     t_tags = [T.t(s, "body", 600, 36, 0.3) for s in ("Your settings, locked in.", "Your game, at its best.")]
     t_sub = T.t("GOG + STEAM  //  WINDOWS XP TO 11", "mono", 400, 17, 3)
@@ -675,13 +673,11 @@ def build_social(T, shot):
     <radialGradient id="vig" cx="640" cy="300" r="820" gradientUnits="userSpaceOnUse">
       <stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".7"/>
     </radialGradient>
-    <linearGradient id="titleFill" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#CACDB9"/>
-    </linearGradient>
+    {t_title.gradient("titleFill")}
+    {t_title.glow("titleGlow")}
     <linearGradient id="rule" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="{C['olive']}" stop-opacity="0"/><stop offset="1" stop-color="{C['olive']}" stop-opacity=".9"/>
     </linearGradient>
-    <filter id="soft" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="10"/></filter>
     <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="16"/></filter>
     <filter id="glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="12"/></filter>
     <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
@@ -719,7 +715,7 @@ def build_social(T, shot):
         tx, ty = 72, 310
         body += emblem(tx, 120, 96, "soc")
         body += f'''
-  <g filter="url(#soft)" opacity=".5">{t_title.place(tx, ty, "start", C['accent'])}</g>
+  {t_title.place(tx, ty, "start", "#FF7418", 'filter="url(#titleGlow)" opacity=".8"', title=False)}
   {t_title.place(tx, ty, "start", "url(#titleFill)")}'''
         rx1 = tx + t_title.width
         rx0 = rx1 - t_reborn.width
