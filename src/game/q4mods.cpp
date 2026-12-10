@@ -86,6 +86,11 @@ bool pack_any_dds(const PackLibrary& lib) {
     return false;
 }
 
+bool pack_any_normals(const PackLibrary& lib) {
+    for (int i = 0; i < lib.packs.n; i++) if (lib.packs[i].enabled && lib.packs[i].normals) return true;
+    return false;
+}
+
 // ---------------------------------------------------------------- inspection
 // Files that would replace the user's settings or the launcher's guard hook
 // (every .cfg in fs_devpath overrides the install's) or the CD key.
@@ -106,7 +111,7 @@ static Str clean_field(const char* s, int maxLen) {
 }
 
 bool pack_inspect(const char* path, PackInfo& p) {
-    p.readable = p.addon = p.dds = false;
+    p.readable = p.addon = p.dds = p.normals = false;
     p.files = p.textures = p.sounds = p.models = p.materials = p.guis = p.maps = p.gameplay = 0;
     p.name.clear(); p.version.clear(); p.author.clear(); p.description.clear(); p.problem.clear();
     u64 size = 0;
@@ -144,7 +149,14 @@ bool pack_inspect(const char* path, PackInfo& p) {
             if (n.eq("addon.conf")) p.addon = true;
         }
         Str ext = path_ext(n.c());
-        if (ext_is(ext, TEX, COUNTOF(TEX))) { p.textures++; if (ext.eq(".dds")) p.dds = true; }
+        if (ext_is(ext, TEX, COUNTOF(TEX))) {
+            p.textures++;
+            if (ext.eq(".dds")) {
+                p.dds = true;
+                // the game's names for bump maps: x_local, and the programs that build them
+                if (n.find("_local") >= 0 || n.find("progimg/heightmap") >= 0 || n.find("progimg/addnormals") >= 0) p.normals = true;
+            }
+        }
         else if (ext_is(ext, SND, COUNTOF(SND))) p.sounds++;
         else if (ext_is(ext, MDL, COUNTOF(MDL))) p.models++;
         else if (ext.eq(".mtr")) p.materials++;
@@ -500,9 +512,11 @@ bool pack_launch_args(const PackLibrary& lib, Str& args, Vec<Fix>& forced, Str& 
     args += q4_quote(root.c());
     if (pack_any_dds(lib)) {
         // overlay .dds files load only with precompressed textures on; bump maps
-        // (RXGB) only with normal compression 2 (docs/quake4-notes.md)
+        // (RXGB) only with normal compression 2 (docs/quake4-notes.md), which a
+        // pack without them (Menus HD) leaves as Texture Quality has it
         static const char* const CV[][2] = { { "image_usePrecompressedTextures", "1" }, { "image_useNormalCompression", "2" } };
-        for (int i = 0; i < COUNTOF(CV); i++) {
+        int n = pack_any_normals(lib) ? 2 : 1;
+        for (int i = 0; i < n; i++) {
             args += Str::fmt(" +set %s %s", CV[i][0], CV[i][1]);
             Fix f;
             f.cvar = CV[i][0];

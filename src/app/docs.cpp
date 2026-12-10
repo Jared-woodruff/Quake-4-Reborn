@@ -133,6 +133,7 @@ void docs_packs(PackLibrary& lib) {
         p.enabled = d.on;
         p.addon = d.addon;
         p.dds = d.dds;
+        p.normals = d.dds;   // both texture packs have normal maps
         p.readable = true;
         p.textures = d.tex;
         p.materials = d.mtr;

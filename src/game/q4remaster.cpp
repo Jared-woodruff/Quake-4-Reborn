@@ -20,16 +20,34 @@ static const RmPreset PRESETS[RM_PRESET_COUNT] = {
       "models/characters/*;models/monsters/*;models/vehicles/*" },
     { "levels", "Levels", "levels_hd", "Levels HD", "Walls, floors and machines",
       "textures/*;models/mapobjects/*" },
+    // what the menus' GUIs draw (guis/mainmenu.gui, mpmain.gui, the settings and loading screens):
+    // their own folders, the level pictures the loading screen shows, the 4 pictures they take
+    // from gfx/guis/common (whose other 256 are the levels' screens), the mouse pointer and the
+    // scroll bars' arrows (EXCLUDE keeps the bars and thumbs the GUI code sizes by their pixels)
+    { "menus", "Menus", "menus_hd", "Menus HD", "Menus and loading screens",
+      "gfx/guis/mainmenu/*;gfx/guis/loadscreens/*;gfx/guis/common/32_sqsolid;gfx/guis/common/arrow6;"
+      "gfx/guis/common/gradient3;gfx/guis/common/static1;gfx/guis/guicursor_*;gfx/guis/scrollbar*;gfx/mp/awards/*" },
     { "everything", "Everything", "quake4_hd", "Quake 4 HD", "Every texture in the game",
       "*" },
 };
 // gfx/lights/: the game keeps light images uncompressed and builds the first ones from
 // the .tga whatever a pack holds (quake4-notes.md); soft light shapes gain little.
 // fonts/: glyph pages pair with metrics files; leave them alone.
-static const char* const EXCLUDE = "gfx/lights/*;fonts/*";
+// The GUI code sizes a few images by their pixels: a list's or edit box's
+// scroll bar is as wide as scrollbarv (as tall as scrollbarh), and its thumb
+// and every slider's thumbShader (slider_bar, in all the menus' sliders) as
+// big as the image (InitScroller and idSliderWindow in the Doom 3 source; the
+// same in Quake4.exe). Enlarged, they would draw 2x or 4x as big. The code
+// only loads the arrows (scrollbar_up and the rest), so those can be.
+static const char* const EXCLUDE = "gfx/lights/*;fonts/*;gfx/guis/scrollbarv;gfx/guis/scrollbarh;"
+                                   "gfx/guis/scrollbar_thumb;gfx/guis/mainmenu/slider_bar";
+// Where the GUIs' own images are: they name them by path, without a material.
+static const char* const GUI_IMAGES = "gfx/guis/*;gfx/mp/*";
 static const int PIPELINE_VERSION = 1;   // bump when the textures it makes change (not for new ones)
 
 const RmPreset& rm_preset(int i) { return PRESETS[rt_clamp(i, 0, RM_PRESET_COUNT - 1)]; }
+
+int rm_max_size(int scale) { return scale >= 4 ? 4096 : 2048; }
 
 int rm_preset_find(const char* key) {
     for (int i = 0; i < RM_PRESET_COUNT; i++) if (str_ieq(PRESETS[i].key, key)) return i;
@@ -536,6 +554,7 @@ struct Plan {
     StrMap srcMap;                       // "role|file" -> source
     int fallback = 0, cubes = 0;
     int built = 0, tgas = 0;             // textures the game builds at load; of those, .tga files
+    int guis = 0;                        // of those, images only the GUIs name
 };
 
 static int add_node(Plan& p, const Node& n) { p.nodes.push(n); return p.nodes.n - 1; }
@@ -965,6 +984,36 @@ static bool scan(Game& g, const RemasterOptions& o, const char* include, Plan& p
         add_job(p, o, st, job);
         p.built++;
         if (tga) p.tgas++;
+    }
+    // Images only the GUIs name (the multiplayer and add-on maps' loading screens and menu
+    // pictures): a GUI names an image by its path, and the game makes a plain material for it,
+    // so it builds the image from the .tga as it does a material's and uses a pack's .dds in its
+    // place (quake4-notes.md, "Menus and loading screens"). Those it ships as .dds are covered
+    // above, with the rest.
+    for (int i = 0; i < keys.n; i++) {
+        if (stop && *stop) return false;
+        const Str& name = keys[i];
+        if (!name.ends_with(".tga") || !glob_any(GUI_IMAGES, name.c(), name.c())) continue;
+        Str stem = name.sub(0, name.len() - 4);
+        Str target = stem + ".dds";
+        if (g.has(target) || seen.find(target.c()) >= 0 || seen.find(name.c()) >= 0) continue;
+        // an image program's input (the HUD's makealpha masks): the game builds the
+        // program from it, and none of its GUIs draws the plain image
+        if (ms.inputs.find(stem.c()) >= 0) continue;
+        if (!glob_any(inc.c(), stem.c(), target.c()) || glob_any(EXCLUDE, stem.c(), target.c())) continue;
+        int root = image_node(g, p, stem, true);
+        if (root < 0) continue;
+        seen.put(target.c(), 1, false);
+        Job job;
+        job.target = target;
+        job.subject = stem;
+        job.gameFmt = DDS_UNKNOWN;
+        built_size(p, root, job.gw, job.gh);
+        job.fmt = DDS_DXT1;   // DXT5 when it has alpha, as the game picks
+        job.root = root;
+        add_job(p, o, st, job);
+        p.built++;
+        p.guis++;
     }
     if (done) InterlockedExchange(done, targets.n + mtrFiles.n);
     if (!p.jobs.n) { err = "None of the game's textures matched."; return false; }
@@ -1583,10 +1632,16 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
     {
         Ini ini;
         Str iniPath = path_join(o.workDir.c(), "remaster.ini");
-        bool same = ini.load(iniPath.c()) && ini.get_int("run", "scale") == o.scale && ini.get_int("run", "max") == o.maxSize &&
+        bool had = ini.load(iniPath.c());
+        bool same = had && ini.get_int("run", "scale") == o.scale && ini.get_int("run", "max") == o.maxSize &&
                     ini.get_int("run", "pipeline") == PIPELINE_VERSION && path_ieq(ini.get("run", "game"), o.gameDir.c()) &&
                     ini.get_bool("run", "ai") == !o.esrganExe.empty();   // plain resizing (a test) isn't kept for an AI run
-        if (!same && fs_dir_exists(o.workDir.c())) wipe_dir(o.workDir.c());
+        if (!same && fs_dir_exists(o.workDir.c())) {
+            if (had)
+                log_write("remaster: starting over: the work folder held a run at %dx (max %d)%s", ini.get_int("run", "scale"),
+                          ini.get_int("run", "max"), ini.get_bool("run", "ai") == !o.esrganExe.empty() ? "" : " with another upscaler");
+            wipe_dir(o.workDir.c());
+        }
     }
     r->workHd = path_join(o.workDir.c(), "hd");
     r->workOut = path_join(o.workDir.c(), "out");
@@ -1603,8 +1658,9 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
     r->loader.p = &r->plan;
     if (!r->stop) {
         Plan& p = r->plan;
-        log_write("remaster: %d textures (%d the game builds at load, %d of them .tga files), %d source images (%d from the game's own .dds)",
-                  p.jobs.n, p.built, p.tgas, p.sources.n, p.fallback);
+        log_write("remaster: %d textures (%d the game builds at load, %d of them .tga files and %d named only by GUIs), "
+                  "%d source images (%d from the game's own .dds)",
+                  p.jobs.n, p.built, p.tgas, p.guis, p.sources.n, p.fallback);
         // what an earlier run already made
         for (int i = 0; i < p.sources.n; i++) {
             Source& s = p.sources[i];
@@ -1927,6 +1983,7 @@ bool remaster_plan(const RemasterOptions& o, RemasterPlanInfo& out, Str& err, St
     out.cubes = p.cubes;
     out.built = p.built;
     out.tgas = p.tgas;
+    out.guis = p.guis;
     for (int i = 0; i < 5; i++) out.ops[i] = st.ops[i];
     for (int i = 0; i < p.sources.n; i++)
         if (p.sources[i].ai) { out.aiSources++; out.aiMp += mp_of(p.sources[i].w, p.sources[i].h); }

@@ -143,15 +143,174 @@ bool q4_create_process(const Q4Install& in, const Str& cmdline, bool dpiFix, DWO
     return ok != 0;
 }
 
+// ---------------------------------------------------------------- command line
+// The game splits its command line with its lexer in "only strings" mode
+// (idCmdArgs::TokenizeString and idLexer in the Doom 3 source): bytes up to
+// ' ' are spaces, and so is every byte above 127 (char is signed); "//" and
+// "/*" start comments; a quoted word runs to the same quote, and one that
+// never closes ends the line; an unquoted word is its first byte, then
+// letters, digits and _ - / \ : .
+static bool cmd_name_char(int c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           c == '_' || c == '-' || c == '/' || c == '\\' || c == ':' || c == '.';
+}
+
+// Spaces and comments, as idLexer::ReadWhiteSpace skips them; false at the end.
+static bool cmd_skip_space(const signed char*& p) {
+    for (;;) {
+        while (*p && *p <= ' ') p++;
+        if (!*p) return false;
+        if (p[0] == '/' && p[1] == '/') {
+            p++;
+            do { p++; if (!*p) return false; } while (*p != '\n');
+            continue;
+        }
+        if (p[0] == '/' && p[1] == '*') {
+            p++;   // on the '*': a '/' right after it closes the comment ("/*/")
+            for (;;) {
+                p++;
+                if (!*p) return false;
+                if (*p == '/' && p[-1] == '*') break;
+            }
+            p++;
+            if (!*p) return false;
+            p++;   // the lexer steps over the byte after "*/" too
+            if (!*p) return false;
+            continue;
+        }
+        return true;
+    }
+}
+
+// One token: its text (without quotes) in text/len; open when its quote
+// never closes. False at the end.
+static bool cmd_token(const signed char*& p, const signed char*& text, int& len, bool& open) {
+    if (!cmd_skip_space(p)) return false;
+    len = 0;
+    open = false;
+    if (*p == '"' || *p == '\'') {
+        signed char q = *p++;
+        text = p;
+        while (*p && *p != q && *p != '\n') { p++; len++; }
+        if (*p == q) p++;
+        else open = true;
+    } else {
+        text = p;
+        do { p++; len++; } while (cmd_name_char(*p));
+    }
+    return true;
+}
+
+int q4_cmdline_words(const char* args, int* keptOut, bool* openOut) {
+    const int MAX_WORDS = 64, MAX_BYTES = 2048;   // MAX_COMMAND_ARGS, MAX_COMMAND_STRING
+    const signed char* p = (const signed char*)(args ? args : "");
+    int words = 0, kept = 0, bytes = 0;
+    bool keeping = true, open = false;
+    for (;;) {
+        const signed char* text = 0;
+        int len = 0;
+        if (!cmd_token(p, text, len, open)) break;
+        if (!open && len == 1 && text[0] == '$') {
+            // "$ name" is one word: the value of the cvar name, which is empty
+            // while the game reads its command line (no cvar exists yet); a
+            // "$" at the end is dropped
+            if (!cmd_token(p, text, len, open)) break;
+            if (!open) len = 0;
+        }
+        words++;
+        // the game stops at the first word that doesn't fit, or at a quote that never closes
+        if (keeping && !open && kept < MAX_WORDS && bytes + len + 1 <= MAX_BYTES) { kept++; bytes += len + 1; }
+        else keeping = false;
+        if (open) break;
+    }
+    if (keptOut) *keptOut = kept;
+    if (openOut) *openOut = open;
+    return words;
+}
+
+int q4_launch_words(const char* args, int* kept, bool* openQuote) {
+    return q4_cmdline_words(str_to_acp(args ? args : "").c(), kept, openQuote);
+}
+
+// Where the commands of args start: the game begins a console command at
+// each word that starts with '+' and gives it the words up to the next
+// (idCommonLocal::ParseCommandLine). Offsets of those words, quote included.
+// '+', quotes and comment marks are ASCII, so they sit at the same places in
+// the UTF-8 line and in the game's ANSI copy.
+static void cmd_starts(const char* args, Vec<int>& out) {
+    const signed char* base = (const signed char*)args;
+    const signed char* p = base;
+    for (;;) {
+        if (!cmd_skip_space(p)) break;
+        const signed char* start = p;
+        const signed char* text = 0;
+        int len = 0;
+        bool open = false;
+        if (!cmd_token(p, text, len, open)) break;
+        if (!open && len == 1 && text[0] == '$') {   // "$ name": one word, the (empty) value
+            if (!cmd_token(p, text, len, open)) break;
+            continue;
+        }
+        if (len > 0 && text[0] == '+') out.push((int)(start - base));
+        if (open) break;
+    }
+}
+
+Str q4_launch_args(const Profile& p, const LaunchOptions& o, int* lostOut, bool* openOut) {
+    Str a = q4_cmdline_args(p, o.extraArgs.c());
+    if (o.borderless) a += " +set win_xpos 0 +set win_ypos 0";
+    Str user = o.userArgs.trim();
+    int lost = 0;
+    bool open = false;
+    if (!user.empty()) {
+        Str all = a + " " + user;
+        int kept = 0;
+        int words = q4_launch_words(all.c(), &kept, &open);
+        if (kept == words && !open) {
+            a = all;
+        } else {
+            // The game would keep part of a command and still run it ("+set name"
+            // without its value empties the cvar), so the user's words go only up
+            // to the last command that reaches it whole.
+            Vec<int> starts;
+            cmd_starts(user.c(), starts);
+            Str best = a;
+            int bestWords = q4_launch_words(a.c());
+            for (int i = 0; i < starts.n; i++) {
+                if (starts[i] == 0) continue;
+                Str t = a + " " + user.sub(0, starts[i]).trim();
+                int k = 0;
+                bool op = false;
+                int w = q4_launch_words(t.c(), &k, &op);
+                if (k < w || op) break;
+                best = t;
+                bestWords = w;
+            }
+            lost = rt_max(0, words - bestWords);
+            a = best;
+        }
+    }
+    if (lostOut) *lostOut = lost;
+    if (openOut) *openOut = open;
+    return a;
+}
+
 bool q4_launch(const Q4Install& in, const Profile& p, const LaunchOptions& o, GameSession& s, Str& err) {
     if (!in.ok || !fs_exists(in.exe.c())) { err = "Quake4.exe was not found."; return false; }
     if (q4_session_active(s)) { err = "Quake 4 is already running."; return false; }
     q4_session_close(s);
 
-    Str args = q4_cmdline_args(p, o.extraArgs.c());
-    if (o.borderless) args += " +set win_xpos 0 +set win_ypos 0";
+    int lost = 0;
+    bool open = false;
+    Str args = q4_launch_args(p, o, &lost, &open);
     s.cmdline = Str("\"") + in.exe + "\"" + args;
-    log_write("Launching: %s", s.cmdline.c());
+    s.lostWords = lost;
+    s.openQuote = open;
+    log_write("Launching (%d words): %s", q4_launch_words(args.c()), s.cmdline.c());
+    if (open)
+        log_write("Left out the extra arguments from the command with a quote that isn't closed: Quake 4 stops reading there");
+    else if (lost > 0)
+        log_write("Left out the last %d words of the extra arguments: Quake 4 keeps the first 64 words of its command line", lost);
 
     PROCESS_INFORMATION pi;
     DWORD le = 0;

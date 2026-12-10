@@ -77,6 +77,7 @@ struct App {
     int policy = POLICY_ASK, afterLaunch = AFTER_MINIMIZE;
     bool guardHook = true, dpiFix = true, animations = true, showAdvanced = false, borderless = false;
     bool badge = true;                // the Reborn badge on the game's menus (q4badge.h)
+    bool badgeBuilt = true;           // the last Play could write it (assumed until a Play tries)
     Str extraArgs;
 
     // dirty / autosave
@@ -183,7 +184,16 @@ void app_toast(const char* text, u32 col = 0);
 void app_mark_dirty();
 void app_save_now();
 void app_refresh_issues();
-void app_launch(const char* game = 0);     // game: a mod folder to start with fs_game
+void app_launch(const char* game = 0);     // game: a mod folder to start with fs_game; never in headless runs
+// What a Play now would leave out of the extra arguments (q4_launch_args): the
+// game keeps 64 words of its command line and stops at a quote that isn't
+// closed. Refreshed at most twice a second, or at once with argsChanged.
+struct ArgsFit {
+    int lost = 0;                          // words a Play leaves out
+    int lostMod = 0;                       // the same for a mod's Play (3 more words: +set fs_game <folder>)
+    bool open = false;                     // a quote isn't closed
+};
+const ArgsFit& app_extra_args_fit(bool argsChanged = false);
 void app_set_install(const Q4Install& in, bool import);
 void app_select_folder();
 void app_import_from_game();

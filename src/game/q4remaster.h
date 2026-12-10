@@ -17,7 +17,7 @@
 #include "rt/rt.h"
 
 // What the Mods page offers.
-enum { RM_WEAPONS, RM_CHARACTERS, RM_LEVELS, RM_EVERYTHING, RM_PRESET_COUNT };
+enum { RM_WEAPONS, RM_CHARACTERS, RM_LEVELS, RM_MENUS, RM_EVERYTHING, RM_PRESET_COUNT };
 struct RmPreset {
     const char* key;        // launcher.ini and remaster.ini
     const char* label;      // on the Mods page
@@ -28,6 +28,12 @@ struct RmPreset {
 };
 const RmPreset& rm_preset(int i);
 int rm_preset_find(const char* key);   // -1 when unknown
+// The largest side a detail makes: 2048 px at 2x, 4096 at 4x, so a 1024 px
+// image still gets the whole enlargement. With NVIDIA's driver, textures live
+// in the graphics card's memory, not the 32-bit game's (quake4-notes.md,
+// "Memory"); other drivers weren't measured, so the Mods page says to use 2x
+// if the game runs out of memory.
+int rm_max_size(int scale);
 
 struct RemasterOptions {
     Str gameDir;            // the install (contains q4base); only read
@@ -37,7 +43,7 @@ struct RemasterOptions {
     int preset = RM_WEAPONS;
     Str include;            // replaces the preset's paths when set (tests)
     int scale = 2;          // 2 or 4
-    int maxSize = 2048;     // largest side of a remastered texture
+    int maxSize = 2048;     // largest side of a remastered texture: rm_max_size(scale) from the Mods page
     int workers = 0;        // 0: one per processor core but one, at most 8
     u64 packLimit = 1900ull << 20;   // the launcher refuses packs of 2 GB and more
     int batchMp = 16;       // megapixels per Real-ESRGAN run
@@ -92,6 +98,7 @@ bool esrgan_install_zip(const char* zipPath, const char* dir, Str& err);
 struct RemasterPlanInfo {
     int textures = 0, sources = 0, aiSources = 0, fallback = 0, cubes = 0;
     int built = 0, tgas = 0;        // textures the game builds at load; of those, .tga files
+    int guis = 0;                   // of those, images only the GUIs name (menus, loading screens)
     int ops[5] = {};                // by recipe: image, downsize, makealpha, heightmap, addnormals
     float aiMp = 0;
     u64 bytesGame = 0, bytesOut = 0;

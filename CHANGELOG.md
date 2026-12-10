@@ -4,6 +4,45 @@ All notable changes to Quake 4 Reborn are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Remaster the menus and loading screens.** A new **Menus** choice on
+  the Mods page remasters the main menu, the settings screens and the
+  picture of every level on its loading screen, which the game stretches
+  over the whole screen, in a few minutes. Everything now covers them too,
+  including the 54 images that only the game's GUIs name, which it ships
+  only as `.tga` files (mostly multiplayer maps' loading screens and menu
+  pictures).
+
+### Changed
+
+- **4x goes up to 4096 px.** At 4x, remastered textures can now be up to
+  4096 px (2048 at 2x, as before), so 1024 px images get the whole
+  enlargement too. On an NVIDIA card, textures live in the graphics card's
+  memory, not in the 32-bit game's address space: on airdefense2 the 4x
+  packs came to 2.8 GB of textures, and the game still used under 900 MB
+  of address space, as without them. Other cards weren't measured: if the
+  game runs out of memory with 4x packs, use 2x.
+- **Compressed normal maps only for packs that have normal maps.** A pack
+  with `.dds` textures still starts Quake 4 with precompressed textures,
+  but only one with normal maps also turns on compressed normal maps. So
+  with Menus HD alone, High looks as it did, and Ultra as High.
+
+### Fixed
+
+- **Extra arguments can't crowd out the launcher's own.** Quake 4 reads
+  only the first 64 words of its command line and drops the rest without
+  a message. Borderless's window position came after your extra
+  arguments, so a long line lost it first; now the launcher's own
+  arguments always come first, and the Launcher page says when the end of
+  yours won't reach the game. The game would still run a command it got
+  only part of (a `+set` without its value empties the setting), so the
+  launcher leaves out whole commands instead.
+- **Play does nothing in a test run.** A screenshot or recording run that
+  clicked Play could start the game; it now shows a message instead.
+
 ## [1.0.0] - 2026-12-10
 
 The first release.
@@ -93,4 +132,5 @@ The first release.
 - One 32-bit exe with no runtime to install, for Windows XP SP3 to
   Windows 11.
 
+[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.0.0
