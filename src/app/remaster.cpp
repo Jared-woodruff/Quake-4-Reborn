@@ -132,8 +132,8 @@ bool app_remaster_status(RemasterStatus& st) {
         st = RemasterStatus();
         float t = (float)(sys_time() - app.rmDocsStart);
         st.phase = RM_WORKING;
-        st.textures = 9113;   // Everything at 2x, part way
-        st.texturesDone = rt_min(9113, 3814 + f_itrunc(t * 6.0f));
+        st.textures = 9100;   // Everything at 2x, part way
+        st.texturesDone = rt_min(9100, 3814 + f_itrunc(t * 6.0f));
         st.aiMp = 1295;
         st.aiMpDone = rt_min(1295.0f, 516.0f + t);
         st.seconds = 1353 + t;

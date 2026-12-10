@@ -210,7 +210,7 @@ Also on board:
 ### Asset packs
 
 <p align="center">
-<img src="docs/media/screens/mods.jpg" width="80%" alt="The Mods page with four asset packs in load order, three on and one off. The Intel panel shows the first, Weapon Textures x4: on, version 1.0, 412 MB, 1,204 textures, with .dds textures.">
+<img src="docs/media/screens/mods.jpg" width="80%" alt="The Mods page with four asset packs in load order, three on and one off. The Intel panel shows the first, Weapon Textures x4: on, version 1.0, 412 MB, 1,204 textures, with .dds normal maps.">
 </p>
 
 New textures, models and sounds go on the **Mods** page as `.pk4` or `.zip`
@@ -233,7 +233,7 @@ the packs on the same page.
 ### Remaster Textures
 
 <p align="center">
-<img src="docs/media/screens/remaster.jpg" width="80%" alt="The top of the Mods page: Remaster Textures with Real-ESRGAN ready, Everything chosen at 2x, and a remaster in progress at 3,815 of 9,113 textures with 30 minutes left.">
+<img src="docs/media/screens/remaster.jpg" width="80%" alt="The top of the Mods page: Remaster Textures with Real-ESRGAN ready, Everything chosen at 2x, and a remaster in progress at 3,814 of 9,100 textures with 30 minutes left.">
 </p>
 
 The **Mods** page remasters Quake 4's own textures for you. Choose what:
@@ -259,8 +259,10 @@ done the new pack is in your list, switched on.
   the game has only as `.tga` files for its menus to show. **Menus** does
   just those, in a few minutes.
 - **2x or 4x.** 2x makes each texture twice as wide and tall, up to 2048
-  pixels; 4x four times, up to 4096. Textures live in the graphics card's
-  memory, not the game's, so 4x needs about four times as much of it.
+  pixels; 4x four times, up to 4096. On an NVIDIA card the textures live in
+  the graphics card's memory, not the game's, so 4x needs about four times
+  as much of it there. Other cards weren't measured: if the game runs out
+  of memory with 4x packs, use 2x.
 - **Stop any time.** A remaster carries on where it was, even after the
   launcher was closed. Weapons take a few minutes; Everything takes about
   45 minutes on a fast graphics card and makes about 3.6 GB of packs at 2x,

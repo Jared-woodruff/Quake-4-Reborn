@@ -128,9 +128,13 @@ in-game badge is shown (below). Checked by running GOG 1.4.3:
   halving described under "Half-size weapons and monsters".
 - **With precompressed textures off** (the launcher's Ultra) the game ignores
   every `.dds` and builds images from the `.tga` files. So while a pack with
-  `.dds` files is on, the launcher adds `+set image_usePrecompressedTextures 1
-  +set image_useNormalCompression 2`, and the after-play report doesn't
-  count those as changes.
+  `.dds` files is on, the launcher adds `+set image_usePrecompressedTextures 1`,
+  and `+set image_useNormalCompression 2` when one has normal maps (`.dds`
+  files named `_local`, or under `progimg/heightmap/` or
+  `progimg/addnormals/`). The after-play report doesn't count those as
+  changes. Without normal maps in a pack (Menus HD), High is unchanged and
+  Ultra loads the colour textures precompressed, as High does; with them,
+  normal maps are compressed too, as at Medium.
 - **A `.dds` older than its source is ignored**, so packs need fresh
   timestamps.
 - **Images built at load time.** Many images ship only as a `.tga` (all of
@@ -179,11 +183,19 @@ in-game badge is shown (below). Checked by running GOG 1.4.3:
   `"savethumb"` is its picture in the Load Game menu). The pictures are
   square images of 4:3 art, 512 px (1024 for some multiplayer maps),
   stretched over the whole 640x480 GUI space, and so over the whole window:
-  at 3840x2160 a 512 px picture is stretched more than four times. 63 of
+  at 3840x2160 a 512 px picture is stretched more than four times. 54 of
   the images only GUIs name ship only as a `.tga` (in `gfx/guis/` and
   `gfx/mp/`); the 48 of them in the menus and loading screens are mostly
   multiplayer maps' loading screens and menu pictures (`q4cmp*`, `q4dz*`,
-  `q4x*`), and the rest are in-game screens such as the HUD's. The splash
+  `q4x*`), and the rest are in-game screens such as the HUD's. Nine more
+  `.tga` files there are only masks the materials make with `makealpha`,
+  never loaded as they are. Of `gfx/guis/common/` the menus use four
+  pictures; its other 256 are the levels' screens. The GUI code sizes a
+  few images by their pixels: a list's or edit box's scroll bar is as wide
+  as `scrollbarv` (as tall as `scrollbarh`), and its thumb
+  (`scrollbar_thumb`) and a slider's `thumbShader`
+  (`gfx/guis/mainmenu/slider_bar`, in every menu slider) as big as the
+  image, so packs leave those four at their size. The splash
   screen (`gfx/guis/mainmenu/splash`) and the loading screens' fallback
   picture (`gfx/guis/loadscreens/generic`) have materials with
   `forceHighQuality`, so packs enlarge them with a `.tga`.
@@ -383,14 +395,26 @@ install folder itself, but on a scratch base folder:
   one word and `+set name value` is three, so a test with 33 `+set`s kept
   only the first 21: the others stayed at their defaults. That matches
   `idCmdArgs` in the Doom 3 source (64 words; it also stops at 2048
-  characters), and the game splits the words with its lexer: quotes group
-  words, other punctuation starts a new one (`a+b` is two), bytes above 127
-  count as spaces and `//` starts a comment (`q4_cmdline_words` counts
-  them the same way). The launcher's own arguments come first: 33 words
-  with packs on, and at most 45 with a mod, packs and borderless. The
-  user's extra arguments come last, so they can override, and so the game
-  drops them first: they have 19 words or more, the Launcher page warns
-  when they don't all fit, and the log counts the words of every launch.
+  characters, and at a quote that isn't closed), and the game splits the
+  words with its lexer: quotes group words, other punctuation starts a new
+  one (`a+b` is two), bytes above 127 count as spaces, `//` and `/* */`
+  are comments (the byte right after `*/` is skipped too, and `/*/` is a
+  whole comment), and `$ name` is one word, the cvar's value, which is
+  empty that early. It reads the line in the ANSI code page, so a
+  character that code page lacks is a `?`, a word of its own.
+  `q4_cmdline_words` counts the words the same way.
+- **A command cut in two still runs.** Each word that starts with `+`
+  begins a console command, which gets the words up to the next one
+  (`ParseCommandLine`), and `set` lines take their value from the third
+  word. When the 64th word is a `+set`'s name, the game runs `set name`
+  without a value and the cvar ends up empty, which overrides the config.
+  So the launcher's own arguments come first (33 words with packs on, at
+  most 45 with every setting it passes, a mod, packs and borderless), and
+  the user's extra arguments come last, so they can override: they have 19
+  words or more, and the launcher leaves out the ones from the first
+  command that wouldn't reach the game whole (or from the command with a
+  quote that isn't closed) on. The Launcher page warns when that happens,
+  and the log counts the words of every launch.
 - **Video modes.** `r_mode` indexes a fixed table (`Q4_VIDMODES` in
   `q4data.cpp`); any other size uses `r_mode -1` with `r_customWidth` and
   `r_customHeight`. `r_aspectRatio` is 0 = 4:3, 1 = 16:9, 2 = 16:10.

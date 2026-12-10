@@ -12,7 +12,7 @@ follow [Semantic Versioning](https://semver.org/).
   the Mods page remasters the main menu, the settings screens and the
   picture of every level on its loading screen, which the game stretches
   over the whole screen, in a few minutes. Everything now covers them too,
-  including the 63 images that only the game's GUIs name, which it ships
+  including the 54 images that only the game's GUIs name, which it ships
   only as `.tga` files (mostly multiplayer maps' loading screens and menu
   pictures).
 
@@ -20,10 +20,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 - **4x goes up to 4096 px.** At 4x, remastered textures can now be up to
   4096 px (2048 at 2x, as before), so 1024 px images get the whole
-  enlargement too. Textures live in the graphics card's memory, not in the
-  32-bit game's address space: on airdefense2 the 4x packs came to 2.8 GB
-  of textures, and the game still used under 900 MB of address space, as
-  without them.
+  enlargement too. On an NVIDIA card, textures live in the graphics card's
+  memory, not in the 32-bit game's address space: on airdefense2 the 4x
+  packs came to 2.8 GB of textures, and the game still used under 900 MB
+  of address space, as without them. Other cards weren't measured: if the
+  game runs out of memory with 4x packs, use 2x.
+- **Compressed normal maps only for packs that have normal maps.** A pack
+  with `.dds` textures still starts Quake 4 with precompressed textures,
+  but only one with normal maps also turns on compressed normal maps. So
+  with Menus HD alone, High looks as it did, and Ultra as High.
 
 ### Fixed
 
@@ -32,7 +37,9 @@ follow [Semantic Versioning](https://semver.org/).
   a message. Borderless's window position came after your extra
   arguments, so a long line lost it first; now the launcher's own
   arguments always come first, and the Launcher page says when the end of
-  yours won't reach the game.
+  yours won't reach the game. The game would still run a command it got
+  only part of (a `+set` without its value empties the setting), so the
+  launcher leaves out whole commands instead.
 - **Play does nothing in a test run.** A screenshot or recording run that
   clicked Play could start the game; it now shows a message instead.
 

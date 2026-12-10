@@ -686,14 +686,30 @@ static LaunchOptions launch_options(const char* game, const Str& packArgs) {
     return o;
 }
 
-int app_extra_args_lost() {
-    if (app.extraArgs.trim().empty()) return 0;
+const ArgsFit& app_extra_args_fit(bool argsChanged) {
+    static ArgsFit fit;
+    static double last = -1;
+    double now = sys_time();
+    if (!argsChanged && last >= 0 && now - last < 0.5) return fit;
+    last = now;
+    fit = ArgsFit();
+    if (app.extraArgs.trim().empty()) return fit;
     Str packArgs;
-    Vec<Fix> forced;
-    Str err;
-    if (app.docs || !pack_launch_args(app.packs, packArgs, forced, err, 0, app.badge && app.inst.ok)) packArgs.clear();
-    int kept = 0, words = q4_cmdline_words(q4_launch_args(app.profile, launch_options(0, packArgs)).c(), &kept);
-    return words - kept;
+    if (!app.docs) {   // docs runs have made-up packs and no real folder
+        // the packs as a Play finds them: it scans the folder first
+        if (!app.packs.scanned) app_packs_refresh();
+        Vec<Fix> forced;
+        Str err;
+        if (!pack_launch_args(app.packs, packArgs, forced, err, 0, app.badge && app.inst.ok && app.badgeBuilt)) packArgs.clear();
+    }
+    for (int mod = 0; mod < 2; mod++) {   // a plain Play, then one with a mod's 3 words
+        int lost = 0;
+        bool open = false;
+        q4_launch_args(app.profile, launch_options(mod ? "mod" : 0, packArgs), &lost, &open);
+        if (mod) fit.lostMod = lost;
+        else { fit.lost = lost; fit.open = open; }
+    }
+    return fit;
 }
 
 void app_launch(const char* game) {
@@ -717,6 +733,7 @@ void app_launch(const char* game) {
     Vec<Fix> forced;
     app_packs_refresh();
     bool badge = badge_update();
+    app.badgeBuilt = badge || !app.badge || !app.inst.ok;
     {
         Str err;
         if (!pack_launch_args(app.packs, packArgs, forced, err, mod.folder.c(), badge)) {
@@ -743,10 +760,15 @@ void app_launch(const char* game) {
     if (mod.folder.empty()) app_toast("Quake 4 launched. Good hunting, Marine.", th::good);
     else app_toast(Str::fmt("%s launched. Good hunting, Marine.", mod.title.c()).c(), th::good);
     int lost = app.session.lostWords;
-    if (lost > 0)
-        app_toast(Str::fmt("Quake 4 reads only 64 words of its command line, so it didn't get the last %d %s of your extra arguments.",
-                           lost, lost == 1 ? "word" : "words").c(), th::warn);
-    if (app.afterLaunch == AFTER_MINIMIZE) ShowWindow(app.hwnd, SW_MINIMIZE);
+    bool warned = app.session.openQuote || lost > 0;
+    if (app.session.openQuote)
+        app_toast("A quote in your extra arguments isn't closed, and Quake 4 stops reading there, so that command and "
+                  "the rest were left out.", th::warn);
+    else if (lost > 0)
+        app_toast(Str::fmt("Quake 4 reads only 64 words of its command line, so the last %d %s of your extra arguments "
+                           "were left out.", lost, lost == 1 ? "word" : "words").c(), th::warn);
+    // with a warning to show, Close only minimizes, so it is there when the player comes back
+    if (app.afterLaunch == AFTER_MINIMIZE || (app.afterLaunch == AFTER_CLOSE && warned)) ShowWindow(app.hwnd, SW_MINIMIZE);
     else if (app.afterLaunch == AFTER_CLOSE) PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
 }
 

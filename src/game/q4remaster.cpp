@@ -20,18 +20,27 @@ static const RmPreset PRESETS[RM_PRESET_COUNT] = {
       "models/characters/*;models/monsters/*;models/vehicles/*" },
     { "levels", "Levels", "levels_hd", "Levels HD", "Walls, floors and machines",
       "textures/*;models/mapobjects/*" },
-    // what the menus' GUIs draw (guis/mainmenu.gui, mpmain.gui, the settings and loading screens),
-    // the level pictures the loading screen shows, and the mouse pointer and scroll bars
+    // what the menus' GUIs draw (guis/mainmenu.gui, mpmain.gui, the settings and loading screens):
+    // their own folders, the level pictures the loading screen shows, the 4 pictures they take
+    // from gfx/guis/common (whose other 256 are the levels' screens), the mouse pointer and the
+    // scroll bars' arrows (EXCLUDE keeps the bars and thumbs the GUI code sizes by their pixels)
     { "menus", "Menus", "menus_hd", "Menus HD", "Menus and loading screens",
-      "gfx/guis/mainmenu/*;gfx/guis/loadscreens/*;gfx/guis/common/*;gfx/guis/soundmeter/*;"
-      "gfx/guis/guicursor_*;gfx/guis/scrollbar*;gfx/mp/awards/*" },
+      "gfx/guis/mainmenu/*;gfx/guis/loadscreens/*;gfx/guis/common/32_sqsolid;gfx/guis/common/arrow6;"
+      "gfx/guis/common/gradient3;gfx/guis/common/static1;gfx/guis/guicursor_*;gfx/guis/scrollbar*;gfx/mp/awards/*" },
     { "everything", "Everything", "quake4_hd", "Quake 4 HD", "Every texture in the game",
       "*" },
 };
 // gfx/lights/: the game keeps light images uncompressed and builds the first ones from
 // the .tga whatever a pack holds (quake4-notes.md); soft light shapes gain little.
 // fonts/: glyph pages pair with metrics files; leave them alone.
-static const char* const EXCLUDE = "gfx/lights/*;fonts/*";
+// The GUI code sizes a few images by their pixels: a list's or edit box's
+// scroll bar is as wide as scrollbarv (as tall as scrollbarh), and its thumb
+// and every slider's thumbShader (slider_bar, in all the menus' sliders) as
+// big as the image (InitScroller and idSliderWindow in the Doom 3 source; the
+// same in Quake4.exe). Enlarged, they would draw 2x or 4x as big. The code
+// only loads the arrows (scrollbar_up and the rest), so those can be.
+static const char* const EXCLUDE = "gfx/lights/*;fonts/*;gfx/guis/scrollbarv;gfx/guis/scrollbarh;"
+                                   "gfx/guis/scrollbar_thumb;gfx/guis/mainmenu/slider_bar";
 // Where the GUIs' own images are: they name them by path, without a material.
 static const char* const GUI_IMAGES = "gfx/guis/*;gfx/mp/*";
 static const int PIPELINE_VERSION = 1;   // bump when the textures it makes change (not for new ones)
@@ -988,6 +997,9 @@ static bool scan(Game& g, const RemasterOptions& o, const char* include, Plan& p
         Str stem = name.sub(0, name.len() - 4);
         Str target = stem + ".dds";
         if (g.has(target) || seen.find(target.c()) >= 0 || seen.find(name.c()) >= 0) continue;
+        // an image program's input (the HUD's makealpha masks): the game builds the
+        // program from it, and none of its GUIs draws the plain image
+        if (ms.inputs.find(stem.c()) >= 0) continue;
         if (!glob_any(inc.c(), stem.c(), target.c()) || glob_any(EXCLUDE, stem.c(), target.c())) continue;
         int root = image_node(g, p, stem, true);
         if (root < 0) continue;
@@ -1620,10 +1632,16 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
     {
         Ini ini;
         Str iniPath = path_join(o.workDir.c(), "remaster.ini");
-        bool same = ini.load(iniPath.c()) && ini.get_int("run", "scale") == o.scale && ini.get_int("run", "max") == o.maxSize &&
+        bool had = ini.load(iniPath.c());
+        bool same = had && ini.get_int("run", "scale") == o.scale && ini.get_int("run", "max") == o.maxSize &&
                     ini.get_int("run", "pipeline") == PIPELINE_VERSION && path_ieq(ini.get("run", "game"), o.gameDir.c()) &&
                     ini.get_bool("run", "ai") == !o.esrganExe.empty();   // plain resizing (a test) isn't kept for an AI run
-        if (!same && fs_dir_exists(o.workDir.c())) wipe_dir(o.workDir.c());
+        if (!same && fs_dir_exists(o.workDir.c())) {
+            if (had)
+                log_write("remaster: starting over: the work folder held a run at %dx (max %d)%s", ini.get_int("run", "scale"),
+                          ini.get_int("run", "max"), ini.get_bool("run", "ai") == !o.esrganExe.empty() ? "" : " with another upscaler");
+            wipe_dir(o.workDir.c());
+        }
     }
     r->workHd = path_join(o.workDir.c(), "hd");
     r->workOut = path_join(o.workDir.c(), "out");

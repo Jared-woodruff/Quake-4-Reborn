@@ -138,7 +138,7 @@ are the same as in the Python kit's `jobs.json`; the lines with `-` for the
 game's format are images the game builds from `.tga` files as a level loads
 (found in its materials, leaving out the unused `test.mtr` and
 `shaderdemo.mtr`, and in `gfx/guis/` and `gfx/mp/` for the images only the
-menus name), which the kit leaves out, and `TGA` marks the high
+GUIs name), which the kit leaves out, and `TGA` marks the high
 quality ones, which the game builds from the `.tga` unless
 `image_ignoreHighQuality` is 1 (Low and Medium). `--verify N` rebuilds N of
 the game's `.dds` textures made by an image program (or cube faces) at its

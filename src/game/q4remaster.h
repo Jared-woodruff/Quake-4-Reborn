@@ -29,8 +29,10 @@ struct RmPreset {
 const RmPreset& rm_preset(int i);
 int rm_preset_find(const char* key);   // -1 when unknown
 // The largest side a detail makes: 2048 px at 2x, 4096 at 4x, so a 1024 px
-// image still gets the whole enlargement. Textures live in the graphics
-// card's memory, not the 32-bit game's (quake4-notes.md, "Memory").
+// image still gets the whole enlargement. With NVIDIA's driver, textures live
+// in the graphics card's memory, not the 32-bit game's (quake4-notes.md,
+// "Memory"); other drivers weren't measured, so the Mods page says to use 2x
+// if the game runs out of memory.
 int rm_max_size(int scale);
 
 struct RemasterOptions {

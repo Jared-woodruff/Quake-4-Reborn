@@ -92,10 +92,13 @@ desktop graphics card: 52 megapixels for the weapons, 1,200 for the whole
 game. Building the weapons' `.dds` files took another 14 seconds.
 
 Quake 4 is a 32-bit program. `Quake4.exe` is large-address-aware, so it gets
-4 GB of address space on 64-bit Windows, but a level only loads part of the
-game's textures: on airdefense2 the game's own took 176 MB, and 289 MB with
-the weapons rebuilt. Try a level before remastering everything, and use
-`--max 1024` or a narrower `--include` if it runs out of memory.
+4 GB of address space on 64-bit Windows, and with NVIDIA's driver its
+textures live in the graphics card's memory, not in that address space
+([docs/quake4-notes.md](../../docs/quake4-notes.md), "Memory"); other
+drivers weren't measured. A level only loads part of the game's textures:
+on airdefense2 the game's own took 176 MB, and 289 MB with the weapons
+rebuilt. Try a level before remastering everything, and use `--max 1024`
+or a narrower `--include` if it runs out of memory.
 
 ## Good to know
 
@@ -103,7 +106,8 @@ the weapons rebuilt. Try a level before remastering everything, and use
   overdo fine scratches and noise; check the `compare` sheets.
 - Texture Quality Low shrinks every texture (`image_downSize`), a pack's too.
 - While a pack with `.dds` files is on, the launcher starts Quake 4 with
-  precompressed textures on, or the pack's textures wouldn't load.
+  precompressed textures on, or the pack's textures wouldn't load, and with
+  compressed normal maps when the pack has normal maps.
 - How the game finds these files is in
   [docs/quake4-notes.md](../../docs/quake4-notes.md#asset-packs-fs_devpath),
   and so is how to try a pack in the game without touching the install.

@@ -192,8 +192,32 @@ static void pack_checks(const Str& root, const Q4Install& in, Profile& p) {
     args.clear();
     forced.clear();
     pack_launch_args(lib, args, forced, err);
-    check(forced.n == 2 && args.find("+set image_usePrecompressedTextures 1") >= 0 && args.find("+set image_useNormalCompression 2") >= 0,
+    check(forced.n == 1 && args.find("+set image_usePrecompressedTextures 1") >= 0 && args.find("image_useNormalCompression") < 0,
           "a pack with .dds files turns precompressed textures on", args.c());
+    {   // normal maps (x_local, and the heightmap and addnormals programs' images) need normal
+        // compression 2 too; a pack without them (the menus) leaves it as Texture Quality has it
+        Vec<Pk4File> nv, mv2;
+        add_file(nv, "models/test/b_local.dds", "DDS ");
+        add_file(mv2, "gfx/guis/mainmenu/test.dds", "DDS ");
+        add_file(mv2, "progimg/makealpha/gfx/guis/test_mask.dds", "DDS ");
+        Str normalsPk = path_join(src.c(), "normals.pk4"), menusPk = path_join(src.c(), "menus.pk4");
+        pk4_write_stored(normalsPk.c(), nv);
+        pk4_write_stored(menusPk.c(), mv2);
+        PackInfo ni, mi;
+        pack_inspect(normalsPk.c(), ni);
+        pack_inspect(menusPk.c(), mi);
+        int g = pack_index(lib, "good");
+        lib.packs[g].normals = true;   // as if it had them
+        Str nargs;
+        Vec<Fix> nforced;
+        pack_launch_args(lib, nargs, nforced, err);
+        lib.packs[g].normals = false;
+        check(ni.dds && ni.normals && mi.dds && !mi.normals && nforced.n == 2 && nargs.find("+set image_useNormalCompression 2") >= 0,
+              "a pack with normal maps turns normal compression 2 on too; one with only menus doesn't",
+              Str::fmt("%s; normals %d/%d", nargs.c(), (int)ni.normals, (int)mi.normals).c());
+        fs_delete(normalsPk.c());
+        fs_delete(menusPk.c());
+    }
     // with fs_game Quake 4 also searches <fs_devpath>\<mod>: "disabled" holds the switched-off packs
     fs_mkdirs(lib.offDir.c());
     Str modArgs, clashErr;
@@ -798,19 +822,54 @@ static void remaster_checks(const Str& root, const Q4Install& in) {
         bool guiOnly = planMenus.find("job gfx/guis/loadscreens/q4dm10.dds DXT1 - 512x512 2048x2048 ") >= 0;
         bool big = planMenus.find(" 1024x1024 4096x4096 image(gfx/guis/loadscreens/") >= 0;
         bool splash = planMenus.find("job gfx/guis/mainmenu/splash.tga TGA - 512x512 2048x2048 ") >= 0;
-        int jobs = 0, stray = 0;   // a menu image's mask is progimg/makealpha/gfx/guis/...
+        // what the menus' GUIs name: their folders, the 4 pictures they take from guis/common (the
+        // other 256 are in-level screens'), and what the game's code loads; a mask of one of them is
+        // progimg/makealpha/<image>
+        static const char* const MENU_IMAGES[] = { "gfx/guis/mainmenu/", "gfx/guis/loadscreens/", "gfx/guis/guicursor_",
+            "gfx/guis/scrollbar", "gfx/mp/awards/", "gfx/guis/common/32_sqsolid.", "gfx/guis/common/arrow6.",
+            "gfx/guis/common/gradient3.", "gfx/guis/common/static1." };
+        int jobs = 0, stray = 0;
+        Str firstStray;
         for (int at = planMenus.find("job "); at >= 0; at = planMenus.find("\njob ", at + 1)) {
             int s = at + (planMenus[at] == '\n' ? 5 : 4), e = planMenus.find(" ", s);
             Str target = planMenus.sub(s, (e < 0 ? planMenus.len() : e) - s);
             jobs++;
-            if (target.find("gfx/guis/") < 0 && target.find("gfx/mp/") < 0) stray++;
+            bool menu = false;
+            for (int k = 0; k < COUNTOF(MENU_IMAGES); k++) {
+                int f = target.find(MENU_IMAGES[k]);
+                if (f == 0 || (f > 0 && target.starts_with("progimg/"))) menu = true;
+            }
+            if (!menu && stray++ == 0) firstStray = target;
         }
         check(ok && shippedLs && guiOnly && big && splash && mi.guis >= 30 && stray == 0,
               "menus: every level's loading screen and the menus' pictures at 4x, those only GUIs name too",
-              ok ? Str::fmt("%d textures, %d named only by GUIs, %d outside the menus%s%s%s%s", jobs, mi.guis, stray,
+              ok ? Str::fmt("%d textures, %d named only by GUIs, %d outside the menus%s%s%s%s%s", jobs, mi.guis, stray,
+                            stray ? (Str(" (") + firstStray + ")").c() : "",
                             shippedLs ? "" : "; airdefense's is missing", guiOnly ? "" : "; q4dm10's is missing",
                             big ? "" : "; no 1024 px one at 4096", splash ? "" : "; the splash .tga is missing").c()
                  : err.c());
+        // every GUI image: the GUI code sizes scroll bars, their thumbs and the sliders' thumbs by
+        // their pixels, so they keep their size (the arrows it only loads); a HUD's makealpha mask
+        // the game never loads as a plain image, only the mask made from it
+        RemasterOptions ga = m;
+        ga.scale = 2;
+        ga.maxSize = rm_max_size(2);
+        ga.include = "gfx/guis/*;gfx/mp/*";
+        RemasterPlanInfo gai;
+        Str planGuis;
+        bool gok = remaster_plan(ga, gai, err, &planGuis);
+        static const char* const KEEP[] = { "gfx/guis/scrollbarv.", "gfx/guis/scrollbarh.", "gfx/guis/scrollbar_thumb.",
+                                            "gfx/guis/mainmenu/slider_bar.", "job gfx/guis/hud/ekg_mask.",
+                                            "job gfx/mp/ctf_mask_flag." };
+        Str planned;
+        for (int i = 0; i < COUNTOF(KEEP); i++)
+            if (planMenus.find(KEEP[i]) >= 0 || planGuis.find(KEEP[i]) >= 0) { planned += " "; planned += KEEP[i]; }
+        bool arrows = planMenus.find("job gfx/guis/scrollbar_up.dds ") >= 0 && planGuis.find("job gfx/guis/scrollbar_up.dds ") >= 0;
+        bool masks = planGuis.find("job progimg/makealpha/gfx/guis/hud/ekg_mask.dds ") >= 0;
+        check(ok && gok && arrows && masks && planned.empty(), "images the GUIs size by their pixels, and masks, aren't enlarged",
+              gok ? Str::fmt("%d GUI textures%s%s%s", gai.textures, arrows ? "" : "; the arrows are missing",
+                             masks ? "" : "; the HUD's mask is missing", planned.empty() ? "" : (Str("; planned:") + planned).c()).c()
+                  : err.c());
     }
     Str report;
     int bad = remaster_verify(o, 30, report);
@@ -1152,6 +1211,14 @@ int remaster_cli_main(const Vec<Str>& args) {
     Q4Cfg game;
     if (game.load(q4_user_file(found[0], "Quake4Config.cfg").c()) && game.cvar("sys_lang") && *game.cvar("sys_lang")) o.lang = game.cvar("sys_lang");
     o.workDir = path_join(work.c(), "remaster");
+    // like the Mods page's Carry on: an unfinished run at this scale keeps its size
+    // limit unless --rmax says otherwise, so a changed default doesn't start it over
+    RemasterSaved saved;
+    if (maxSize <= 0 && remaster_saved(o.workDir.c(), saved) && !saved.packed && saved.scale == o.scale &&
+        saved.maxSize != o.maxSize) {
+        log_write("carrying on the unfinished run in %s at max %d", o.workDir.c(), saved.maxSize);
+        o.maxSize = saved.maxSize;
+    }
     if (plan) {
         RemasterPlanInfo pi;
         Str err, dump;
@@ -1306,11 +1373,23 @@ int selftest_main(const char* dir) {
     {   // the game keeps the first 64 words of its command line, in at most 2048 bytes,
         // split by its lexer (docs/quake4-notes.md, "The command line holds 64 words")
         int openKept = 0;
-        bool split = q4_cmdline_words("+set fs_devpath \"C:\\My Packs\" +set r_mode -1 +set g_fov 100.5") == 9 &&
+        bool open = false, closed = true;
+        // "/*/" is a whole comment, and the lexer skips the byte after "*/"; "$ name" is one
+        // (empty) word, the cvar's value
+        bool split = q4_cmdline_words("+set fs_devpath \"C:\\My Packs\" +set r_mode -1 +set g_fov 100.5", 0, &closed) == 9 &&
                      q4_cmdline_words("+set fs_game a+b") == 4 && q4_cmdline_words("+set fs_game Caf\xC3\xA9s") == 4 &&
                      q4_cmdline_words("+set g_fov 100 // +set r_mode 5") == 3 &&
-                     q4_cmdline_words("+set a \"b c +set d 1", &openKept) == 3 && openKept == 2;
+                     q4_cmdline_words("+set a /*/ b */ c") == 5 && q4_cmdline_words("+set a /* x */d e") == 3 &&
+                     q4_cmdline_words("+set a $ b c") == 4 && q4_cmdline_words("+set a \"$\" b") == 3 &&
+                     q4_cmdline_words("+set a $") == 2 &&
+                     q4_cmdline_words("+set a \"b c +set d 1", &openKept, &open) == 3 && openKept == 2 && open && !closed;
         check(split, "the command line's words are counted the way the game splits them");
+        // the game reads its command line in the ANSI code page: a snowman, three bytes over 127
+        // (spaces to the lexer) in UTF-8, is a '?' there, a word of its own (unless that code page is UTF-8)
+        bool utf8Acp = str_to_acp("\xE2\x98\x83").len() == 3;
+        int snow = q4_launch_words("+set a \xE2\x98\x83");
+        check(utf8Acp ? snow == 2 : snow == 3, "the words are counted in the code page the game reads them in",
+              Str::fmt("%d words%s", snow, utf8Acp ? " (UTF-8 code page)" : "").c());
         Str line, longWord;
         for (int i = 0; i < 23; i++) line += " +set com_a 1";   // 69 words
         line += " x";
@@ -1319,19 +1398,47 @@ int selftest_main(const char* dir) {
         int k1 = 0, k2 = 0, w1 = q4_cmdline_words(line.c(), &k1), w2 = q4_cmdline_words(longLine.c(), &k2);
         check(w1 == 70 && k1 == 64 && w2 == 3 && k2 == 2, "the game keeps 64 words of its command line, in 2048 bytes",
               Str::fmt("%d of %d words; %d of %d long ones", k1, w1, k2, w2).c());
-        // a mod, packs with .dds files and borderless: the most the launcher adds itself
+        // the most the launcher adds itself: every setting it passes on the command line, Ultra
+        // textures (r_skipDownsize), a mod, packs with normal maps and borderless
+        Profile wp = p;
+        for (int i = 0; i < Q4_SETTING_COUNT; i++)
+            if ((Q4_SETTINGS[i].flags & (SF_CMDLINE | SF_NOARCHIVE)) && Q4_SETTINGS[i].kind != SK_BUNDLE) wp.set(Q4_SETTINGS[i].id, "1");
+        wp.set("image_usePrecompressedTextures", "0");
         LaunchOptions lo;
         lo.extraArgs = mod_launch_args("testmod") + " +set fs_devpath \"C:\\Quake 4 Reborn\\mods\""
                        " +set image_usePrecompressedTextures 1 +set image_useNormalCompression 2";
         lo.borderless = true;
-        Str own = q4_launch_args(p, lo);
+        Str own = q4_launch_args(wp, lo);
+        int ownWords = q4_cmdline_words(own.c());
         for (int i = 0; i < 30; i++) lo.userArgs += Str::fmt(" +set com_test%d %d", i, i);   // 90 words: too many
-        Str all = q4_launch_args(p, lo);
-        int ownWords = q4_cmdline_words(own.c()), kept = 0, allWords = q4_cmdline_words(all.c(), &kept);
-        check(all.starts_with(own.c()) && own.find("+set win_ypos 0") >= 0 && allWords == ownWords + 90 && kept == 64 &&
-              64 - ownWords >= 19,
-              "the launcher's own arguments come first and leave the user 19 words or more",
-              Str::fmt("%d words of its own, %d kept of %d", ownWords, kept, allWords).c());
+        int lost = 0;
+        bool open1 = false;
+        Str all = q4_launch_args(wp, lo, &lost, &open1);
+        int kept = 0, allWords = q4_cmdline_words(all.c(), &kept);
+        int room = 64 - ownWords;
+        check(all.starts_with(own.c()) && own.find("+set win_ypos 0") >= 0 && own.find("+set r_skipDownsize 1") >= 0 &&
+              ownWords == 45 && kept == allWords && allWords == ownWords + room / 3 * 3 && lost == 90 - room / 3 * 3 && !open1,
+              "the launcher's own arguments come first, 45 words at most, and the user's fill the other 19",
+              Str::fmt("%d words of its own, %d of %d kept, %d left out", ownWords, kept, allWords, lost).c());
+        // the game still runs a command it got part of ("+set name" without its value empties the
+        // cvar), so the user's words end with the last whole command: after "+exec mine.cfg" the
+        // 64th word is a +set's name. From a quote that isn't closed, that command and the rest go.
+        LaunchOptions lo2 = lo;
+        lo2.userArgs = Str("+exec mine.cfg") + lo.userArgs;
+        int lost2 = 0;
+        Str cut = q4_launch_args(wp, lo2, &lost2);
+        int kept2 = 0, cutWords = q4_cmdline_words(cut.c(), &kept2), sets = (room - 2) / 3;
+        LaunchOptions lo3 = lo;
+        lo3.userArgs = "+set com_a 1 +set com_b \"x y";
+        int lost3 = 0;
+        bool open3 = false;
+        Str quoted = q4_launch_args(wp, lo3, &lost3, &open3);
+        bool cutOk = kept2 == cutWords && cutWords == ownWords + 2 + sets * 3 &&
+                     cut.ends_with(Str::fmt(" +set com_test%d %d", sets - 1, sets - 1).c()) && lost2 == 92 - 2 - sets * 3;
+        bool quoteOk = open3 && quoted.ends_with(" +set com_a 1") && q4_cmdline_words(quoted.c()) == ownWords + 3;
+        check(cutOk && quoteOk, "a command the game would get only part of is left out with the rest",
+              Str::fmt("%d words sent, %d left out; ends \"%s\"%s", cutWords, lost2, cut.sub(rt_max(0, cut.len() - 24)).c(),
+                       quoteOk ? "" : "; the open quote's command was sent").c());
     }
     ApplyResult ar2 = q4_apply(in, p, ao);
     check(ar2.ok && ar2.backupPath.empty(), "applying twice makes no new backup");

@@ -23,21 +23,31 @@ struct GameSession {
     bool borderless = false;
     Str cmdline;
     int lostWords = 0;          // words at the end of the command line the game didn't keep
+    bool openQuote = false;     // it stopped at a quote that isn't closed
 };
 
 // Starts the game. On failure returns false and sets err.
 bool q4_launch(const Q4Install& in, const Profile& p, const LaunchOptions& o, GameSession& s, Str& err);
 
 // The arguments q4_launch passes: the settings, the launcher's extra
-// arguments and borderless's window position, then the user's own, which
-// the game drops first when the line is too long (q4_cmdline_words).
-Str q4_launch_args(const Profile& p, const LaunchOptions& o);
+// arguments and borderless's window position, then the user's own. Past 64
+// words, or from a quote that isn't closed, the game drops the rest of the
+// line but still runs a command it got part of ("+set name" without its
+// value empties the cvar), so the user's words stop at the last command
+// that reaches it whole. *lost gets how many of them were left out,
+// *openQuote whether a quote that isn't closed was the reason.
+Str q4_launch_args(const Profile& p, const LaunchOptions& o, int* lost = 0, bool* openQuote = 0);
 
 // Quake 4 keeps the first 64 words of its command line, in at most 2048
 // bytes, and drops the rest without a message (idCmdArgs in the Doom 3
-// source; quake4-notes.md). Counts the words of args the way the game
-// splits them; *kept gets how many it keeps.
-int q4_cmdline_words(const char* args, int* kept = 0);
+// source; quake4-notes.md). Counts the words of args (bytes, as the game
+// gets them) the way the game splits them; *kept gets how many it keeps, and
+// *openQuote whether it stops early at a quote that isn't closed.
+int q4_cmdline_words(const char* args, int* kept = 0, bool* openQuote = 0);
+
+// The same for a launch line in UTF-8: the game reads it in the ANSI code
+// page (GetCommandLineA), where a character the code page lacks is a '?'.
+int q4_launch_words(const char* args, int* kept = 0, bool* openQuote = 0);
 
 // CreateProcess for Quake4.exe, without a UAC prompt. Windows' own
 // compatibility list asks for administrator rights for any exe named

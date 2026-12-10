@@ -441,7 +441,9 @@ static void draw_pack_intel(const RectF& r, float x, float y, float w, int idx) 
     if (!p.problem.empty()) note_box(x, y, w, IC_ERROR, th::bad, p.problem.c());
     if (p.addon) note_box(x, y, w, IC_INFO, th::info, "An add-on pack: Quake 4 loads it only for the maps it adds.");
     if (p.dds && p.problem.empty())
-        note_box(x, y, w, IC_INFO, th::info, "Has .dds textures: while it is on, Quake 4 uses precompressed textures whatever Texture Quality says.");
+        note_box(x, y, w, IC_INFO, th::info, p.normals
+                 ? "Has .dds normal maps: while it is on, Quake 4 loads textures and normal maps compressed, as Medium texture quality does."
+                 : "Has .dds textures: while it is on, Quake 4 loads precompressed textures, as High texture quality does.");
     Font* mono = F(FACE_MONO, 13);
     if (y < r.b() - S(44)) draw_text(c, mono, x, r.b() - S(38), text_ellipsize(mono, p.file.c(), w).c(), th::textFaint);
 }
@@ -513,8 +515,10 @@ void draw_intel_panel(const RectF& r) {
     if (st->flags & SF_MP) note_box(x, y, w, IC_INFO, th::info, "Multiplayer only.");
     if (str_eq(st->id, "textures") || str_eq(st->id, "image_usePrecompressedTextures") || str_eq(st->id, "image_useNormalCompression")) {
         if (!app.packs.scanned) app_packs_refresh();
-        if (pack_any_dds(app.packs))
-            note_box(x, y, w, IC_INFO, th::info, "A pack with .dds textures is on, so Quake 4 uses precompressed textures.");
+        if (pack_any_normals(app.packs))
+            note_box(x, y, w, IC_INFO, th::info, "A pack with .dds normal maps is on, so Quake 4 loads textures and normal maps compressed, as at Medium.");
+        else if (pack_any_dds(app.packs))
+            note_box(x, y, w, IC_INFO, th::info, "A pack with .dds textures is on, so Quake 4 loads precompressed textures, as at High.");
     }
     if (differs) {
         if (ui_button(ui_id("intel_rec"), RectF(x, y, w, S(40)), "Use recommended", BTN_SECONDARY)) apply_recommended(*st);
@@ -1335,9 +1339,9 @@ static const char* const RM_INTEL_WHAT =
     "the walls, floors and machines of every map. Menus: the main menu and every level's loading screen, a few "
     "minutes' work. Everything: all of it, menus too; about an hour, and several GB.";
 static const char* const RM_INTEL_DETAIL =
-    "2x makes each texture twice as wide and tall as the image the game builds it from, up to 2048 pixels; 4x four "
-    "times, up to 4096. Textures live in the graphics card's memory, not the 32-bit game's, so 4x needs about four "
-    "times as much of it. It also takes longer and makes packs about four times the size.";
+    "2x makes each texture twice as wide and tall, up to 2048 pixels; 4x four times, up to 4096, which needs about "
+    "four times the graphics card's memory, takes longer and makes packs four times the size. If the game runs out "
+    "of memory with 4x packs, use 2x.";
 static const char* const RM_INTEL_RUN =
     "Rebuilds every texture the way Quake 4 builds its own, from the enlarged images: normal maps, alpha masks, mip "
     "maps and the game's compressed formats. The pack goes into your library; the game's files are only read.";
@@ -1553,9 +1557,14 @@ void page_mods(const RectF& r) {
     else if (lib.looseItems)
         note_box(nx, f.y, nw, IC_WARN, th::warn, Str::fmt("The packs folder has %d files or folders that aren't packs. Quake 4 loads "
                  "them ahead of every pack while a pack is on.", lib.looseItems).c());
-    if (pack_any_dds(lib))
-        note_box(nx, f.y, nw, IC_INFO, th::info, "A pack that is on has .dds textures, so Quake 4 uses precompressed textures "
-                 "while it is on, whatever Texture Quality says. Otherwise the pack's textures would not show.");
+    if (pack_any_normals(lib))
+        note_box(nx, f.y, nw, IC_INFO, th::info, "A pack that is on has .dds normal maps, so while it is on Quake 4 loads "
+                 "textures and normal maps compressed, as Medium texture quality does, whatever Texture Quality says. "
+                 "Otherwise the pack's textures would not show.");
+    else if (pack_any_dds(lib))
+        note_box(nx, f.y, nw, IC_INFO, th::info, "A pack that is on has .dds textures, so while it is on Quake 4 loads "
+                 "precompressed textures, as High texture quality does, whatever Texture Quality says. Otherwise the "
+                 "pack's textures would not show.");
     note_box(nx, f.y, nw, IC_INFO, th::info, "Packs load only when you start Quake 4 from the launcher. Where two packs "
              "change the same file, the one higher in the list wins.");
 
@@ -1668,14 +1677,34 @@ void page_launcher(const RectF& r) {
         ctrl = option_row(f, "set_args", "Extra Arguments", 0,
             "Added to the game's command line, for example +set com_showFPS 1. Most players leave this empty. Quake 4 "
             "reads only the first 64 words of its command line, and these come after the launcher's own.", cw);
-        if (ctrl.w > 0 && ui_textbox(ui_id("set_args_tb"), ctrl, &app.extraArgs, 240, false, "+set ...")) app_save_options();
-        int lost = app_extra_args_lost();
-        if (lost > 0) {
+        bool argsChanged = ctrl.w > 0 && ui_textbox(ui_id("set_args_tb"), ctrl, &app.extraArgs, 240, false, "+set ...");
+        if (argsChanged) app_save_options();
+        // the packs as a Play would find them: fresh on entering the page and when the window is activated again
+        static bool entered = false, wasFocused = true;
+        bool entering = app.pageT < 0.1f;
+        bool refresh = (entering && !entered) || (app.focused && !wasFocused);
+        entered = entering;
+        wasFocused = app.focused;
+        bool any = !app.extraArgs.trim().empty();
+        if (refresh && any && !app.docs) app_packs_refresh();
+        const ArgsFit& fit = app_extra_args_fit(argsChanged || refresh);
+        if (fit.lostMod > fit.lost && !(g_modsDir == app.inst.dir)) scan_mods();   // a mod's Play adds 3 words
+        Str note;
+        if (fit.open)
+            note = "A quote here isn't closed, and Quake 4 stops reading its command line at one, so the launcher "
+                   "leaves out that command and the rest. Close the quote or remove it.";
+        else if (fit.lost > 0)
+            note = Str::fmt("Too long for Quake 4: it reads only the first 64 words of its command line, and the "
+                            "launcher's own come first, so the last %d %s here are left out%s.",
+                            fit.lost, fit.lost == 1 ? "word" : "words",
+                            g_mods.n && fit.lostMod > fit.lost ? Str::fmt(" (%d when you play a mod)", fit.lostMod).c() : "");
+        else if (fit.lostMod > 0 && g_mods.n)
+            note = Str::fmt("Too long for Quake 4 when you play a mod: it reads only the first 64 words of its command "
+                            "line, and a mod adds 3 to the launcher's own, so the last %d %s here are left out then.",
+                            fit.lostMod, fit.lostMod == 1 ? "word" : "words");
+        if (!note.empty()) {
             f.y += S(6);
-            note_box(f.x + S(18), f.y, f.w - S(36), IC_WARN, th::warn,
-                     Str::fmt("Too long for Quake 4: it reads only the first 64 words of its command line, and the "
-                              "launcher's own come first, so it won't get the last %d %s here.",
-                              lost, lost == 1 ? "word" : "words").c());
+            note_box(f.x + S(18), f.y, f.w - S(36), IC_WARN, th::warn, note.c());
         }
     }
 

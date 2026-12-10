@@ -32,6 +32,7 @@ struct PackInfo {
     bool enabled = false;
     bool addon = false;  // has addon.conf: Quake 4 loads it only for the maps it adds
     bool dds = false;    // has .dds images: the game must use precompressed textures
+    bool normals = false;   // has .dds normal maps (_local, heightmap programs): and normal compression 2
     bool readable = false;
     bool badName = false;   // Quake 4 lists pk4 names through the ANSI code page and can't open this one
     int files = 0;
@@ -68,6 +69,7 @@ Str pack_make_id(const char* fileName);
 int  pack_find_id(const PackLibrary& lib, const char* id);   // index or -1
 int  pack_enabled_count(const PackLibrary& lib);
 bool pack_any_dds(const PackLibrary& lib);                   // an enabled pack has .dds images
+bool pack_any_normals(const PackLibrary& lib);               // an enabled pack has .dds normal maps
 
 // Library changes. Each returns false with err set (and changes nothing) when
 // it can't be done. Callers must not run them while Quake 4 is running.
