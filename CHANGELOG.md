@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-11
+
 ### Added
 
 - **Remaster the menus and loading screens.** A new **Menus** choice on
@@ -140,5 +142,6 @@ The first release.
 - One 32-bit exe with no runtime to install, for Windows XP SP3 to
   Windows 11.
 
-[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.0.0
