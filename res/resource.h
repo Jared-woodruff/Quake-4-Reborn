@@ -11,7 +11,7 @@
 #define IDR_LICENSE_MONO        213
 
 #define Q4R_VERSION_MAJOR 1
-#define Q4R_VERSION_MINOR 0
+#define Q4R_VERSION_MINOR 1
 #define Q4R_VERSION_PATCH 0
-#define Q4R_VERSION_STR   "1.0.0"
+#define Q4R_VERSION_STR   "1.1.0"
 #define Q4R_REPO_URL      "https://github.com/Jared-woodruff/Quake-4-Reborn"
