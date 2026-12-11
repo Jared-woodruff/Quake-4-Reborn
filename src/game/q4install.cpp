@@ -11,7 +11,7 @@ static Str env_var(const wchar_t* name) {
     return str_from_wide(buf, (int)n);
 }
 
-static Str file_version(const char* exe) {
+Str q4_file_version(const char* exe) {
     typedef DWORD (WINAPI *SizeFn)(LPCWSTR, LPDWORD);
     typedef BOOL (WINAPI *InfoFn)(LPCWSTR, DWORD, DWORD, LPVOID);
     typedef BOOL (WINAPI *QueryFn)(LPCVOID, LPCWSTR, LPVOID*, PUINT);
@@ -72,7 +72,7 @@ bool q4_validate(const char* dirIn, Q4Install& out, const char* source) {
     Str base = path_join(out.dir.c(), "q4base");
     if (!fs_dir_exists(base.c())) { out.problem = "The q4base folder is missing."; return false; }
     if (!fs_exists(path_join(base.c(), "pak001.pk4").c())) { out.problem = "q4base\\pak001.pk4 is missing: incomplete install."; return false; }
-    out.version = file_version(out.exe.c());
+    out.version = q4_file_version(out.exe.c());
     // GOG's build reports 1.4.2.0 in its version resource but is the 1.4.3 release
     Str changes;
     if (fs_read_text(path_join(out.dir.c(), "CHANGES_14.txt").c(), changes) && changes.find("1.4.3") >= 0) out.version = "1.4.3";
@@ -263,7 +263,7 @@ Str q4_user_file(const Q4Install& in, const char* name, const char* game) {
 }
 
 // ------------------------------------------------------------ processes
-bool q4_game_running(DWORD* pidOut) {
+bool q4_game_running(DWORD* pidOut, const char* exe) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return false;
     PROCESSENTRY32W pe;
@@ -271,7 +271,7 @@ bool q4_game_running(DWORD* pidOut) {
     bool found = false;
     if (Process32FirstW(snap, &pe)) {
         do {
-            if (str_from_wide(pe.szExeFile).ieq("Quake4.exe")) {
+            if (str_from_wide(pe.szExeFile).ieq(exe)) {
                 found = true;
                 if (pidOut) *pidOut = pe.th32ProcessID;
                 break;

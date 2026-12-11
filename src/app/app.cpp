@@ -38,6 +38,7 @@ static void load_options() {
     app.showAdvanced = i.get_bool("launcher", "showAdvanced", false);
     app.borderless = i.get_bool("display", "borderless", false);
     app.extraArgs = i.get("launcher", "extraArgs", "");
+    oq_read(i,app.oq);
 }
 
 bool app_save_options() {
@@ -51,8 +52,12 @@ bool app_save_options() {
     i.set_bool("launcher", "showAdvanced", app.showAdvanced);
     i.set_bool("display", "borderless", app.borderless);
     i.set("launcher", "extraArgs", app.extraArgs.c());
+    oq_write(i,app.oq);
     i.set("remaster", "preset", rm_preset(app.rmPreset).key);
     i.set_int("remaster", "scale", app.rmScale);
+    i.set_int("remaster", "style", app.rmStyle);
+    i.set_bool("remaster", "ai", app.rmAI);
+    rm_write_exclusions(i, app.rmExcluded);
     if (app.inst.ok) {
         i.set("game", "dir", app.inst.dir.c());
         i.set("game", "source", app.inst.source.c());
@@ -296,7 +301,7 @@ static bool save_choices() {
 
 static void handle_changes(bool afterSession) {
     // The in-game profile can change under an open preview.
-    if (app.modal == MODAL_FIND || app.modal == MODAL_PRESETS || app.modal == MODAL_SHORTCUTS) close_tool();
+    if (tool_modal()) close_tool();
     ui.capturing = ui.active = ui.focus = ui.popupId = 0;
     app.keep.clear();
     for (int i = 0; i < app.changes.n; i++) app.keep.push(!app.changes[i].restore);
@@ -364,9 +369,22 @@ void app_report_apply(int mode) {   // 0 = choices, 1 = restore all, 2 = keep al
 }
 
 static void on_session_end(DWORD code, double dur) {
-    log_write("Quake 4 exited with code %u after %d s", (unsigned)code, (int)dur);
+    log_write("%s exited with code %u after %d s", app.session.openQ4 ? "openQ4" : "Quake 4", (unsigned)code, (int)dur);
     if (app.minimized || IsIconic(app.hwnd)) ShowWindow(app.hwnd, SW_RESTORE);
     SetForegroundWindow(app.hwnd);
+    if (app.session.openQ4) {
+        // openQ4 owns a separate configuration. Never reconcile a retail
+        // snapshot, import settings or generate a retail session report.
+        if (app.session.oqPacks && !q4_game_running(0,OQ_CLIENT) && !oq_unmount(q4r_paths().dir.c()))
+            log_write("Some openQ4 visual pack links could not be released.");
+        app.session.oqPacks = false;
+        app.session.openQ4 = false;
+        // Only a retail edit made during play can queue this save.
+        if (app.applyAfterPlay) app_save_now();
+        if (code) app_toast(Str::fmt("openQ4 exited with code 0x%08X. Check Engine setup.",(unsigned)code).c(),th::warn);
+        else app_toast(Str::fmt("Played openQ4 for %s.",fmt_duration(dur).c()).c(),th::good);
+        return;
+    }
     app.reportCrash = code != 0;
     const char* what = app.sessionTitle.empty() ? "Quake 4" : app.sessionTitle.c();
     if (code != 0 && dur < 5)
@@ -451,6 +469,8 @@ bool app_set_install(const Q4Install& in, bool import) {
     if (switching && app.profileDirty && !app_save_now()) return false;
     history_reset();
     app.inst = in;
+    app.oqNeedsSetup = app.oq.active && !app.headless &&
+        (oq_unsupported() || !oq_inspect(app.oq.dir.c()).ok() || !oq_game_data(in).empty());
     log_write("Using Quake 4 at %s (%s %s)", in.dir.c(), in.source.c(), in.version.c());
     load_default_binds();
     if (import) {
@@ -499,18 +519,21 @@ static void pack_notice(const char* text, u32 col) {
 }
 
 static bool game_running_cached(bool fresh) {
+    // A session can start between two frames. Never reuse a cached "idle"
+    // result while we own a game handle, even during exit processing.
+    if (app.session.process || app.externalPlay) return true;
     double now = sys_time();
     if (fresh || now - app.gameRunningAt > 3.0) {
         app.gameRunningAt = now;
-        app.gameRunning = q4_session_active(app.session) || q4_game_running();
+        app.gameRunning = q4_game_running() || q4_game_running(0,OQ_CLIENT);
     }
     return app.gameRunning;
 }
 
-const char* app_packs_blocked() {
+const char* app_packs_blocked(bool fresh) {
     if (app.docs) return 0;
     if (!app_writes_allowed()) return "Packs can't be changed in a test run.";
-    if (game_running_cached(false)) return "Quake 4 is running. Close it to change packs; they apply the next time you play.";
+    if (game_running_cached(fresh)) return "Close Quake 4 or openQ4 before changing packs.";
     return 0;
 }
 
@@ -561,7 +584,7 @@ static void pack_next() {
     while (!app.modal && !app.copy.thread && !app.packAsk && app.packQueue.n) {
         Str src = app.packQueue[0];
         app.packQueue.remove(0);
-        if (const char* why = app_packs_blocked()) { pack_notice(why, th::warn); app.packQueue.clear(); return; }
+        if (const char* why = app_packs_blocked(true)) { pack_notice(why, th::warn); app.packQueue.clear(); return; }
         if (!app.packs.scanned) app_packs_refresh();
         PackInfo info;
         int replace = -1;
@@ -591,7 +614,7 @@ static void pack_next() {
 
 void app_packs_add(const Vec<Str>& files) {
     if (app.docs || !files.n) return;
-    if (const char* why = app_packs_blocked()) { pack_notice(why, th::warn); return; }
+    if (const char* why = app_packs_blocked(true)) { pack_notice(why, th::warn); return; }
     app.packNotice.clear();
     for (int i = 0; i < files.n; i++) app.packQueue.push(files[i]);
     pack_next();
@@ -600,6 +623,9 @@ void app_packs_add(const Vec<Str>& files) {
 static void packs_update() {
     PackCopy& j = app.copy;
     if (j.thread && j.done) {
+        // An external game may have started during the copy. Keep the
+        // completed file staged until the shared library is free.
+        if (j.ok && (app_packs_blocked() || app_packs_blocked(true))) return;
         WaitForSingleObject(j.thread, INFINITE);
         CloseHandle(j.thread);
         j.thread = 0;
@@ -629,7 +655,7 @@ void app_pack_toggle(int idx) {
     if (idx < 0 || idx >= app.packs.packs.n) return;
     PackInfo& p = app.packs.packs[idx];
     if (app.docs) { p.enabled = !p.enabled; return; }
-    if (const char* why = app_packs_blocked()) { pack_notice(why, th::warn); return; }
+    if (const char* why = app_packs_blocked(true)) { pack_notice(why, th::warn); return; }
     Str err;
     if (!pack_set_enabled(app.packs, idx, !p.enabled, err)) pack_notice(err.c(), th::bad);
 }
@@ -643,14 +669,14 @@ void app_pack_move(int idx, int delta) {
         app.packs.packs[j] = t;
         return;
     }
-    if (const char* why = app_packs_blocked()) { pack_notice(why, th::warn); return; }
+    if (const char* why = app_packs_blocked(true)) { pack_notice(why, th::warn); return; }
     Str err;
     if (!pack_move(app.packs, idx, delta, err) && !err.empty()) pack_notice(err.c(), th::bad);
 }
 
 void app_pack_remove(int idx) {
     if (idx < 0 || idx >= app.packs.packs.n) return;
-    if (const char* why = app_packs_blocked()) { pack_notice(why, th::warn); return; }
+    if (const char* why = app_packs_blocked(true)) { pack_notice(why, th::warn); return; }
     const PackInfo& p = app.packs.packs[idx];
     app.confirmArg = p.path;
     bool bin = app.docs || fs_fixed_drive(p.path.c());
@@ -689,7 +715,7 @@ static void run_confirm_action(int a) {
     case CONFIRM_REPLACE_PACK:
         app.packAsk = false;
         // Quake 4 may have been started (from GOG, say) while the question was open
-        if (const char* why = app_packs_blocked()) { pack_notice(why, th::warn); app.packQueue.clear(); break; }
+        if (const char* why = app_packs_blocked(true)) { pack_notice(why, th::warn); app.packQueue.clear(); break; }
         pack_copy_start();
         pack_next();   // when the copy couldn't start (no space), carry on with the other files
         break;
@@ -705,7 +731,7 @@ static void run_confirm_action(int a) {
         if (idx < 0) break;
         Str name = app.packs.packs[idx].name;
         if (app.docs) { app.packs.packs.remove(idx); break; }
-        if (const char* why = app_packs_blocked()) { pack_notice(why, th::warn); break; }
+        if (const char* why = app_packs_blocked(true)) { pack_notice(why, th::warn); break; }
         Str err;
         if (pack_remove(app.packs, idx, app.hwnd, err)) app_toast(Str::fmt("Removed \"%s\"", name.c()).c(), th::good);
         else pack_notice(err.c(), th::bad);
@@ -809,9 +835,31 @@ void app_launch(const char* game) {
     // the game: their clicks are scripted, and the install may be the real one.
     if (!app_writes_allowed()) { app_toast("Quake 4 isn't started in a test run.", th::warn); return; }
     if (!app.inst.ok) { app.modal = MODAL_NOTFOUND; return; }
-    if (q4_session_active(app.session) || q4_game_running()) { app_toast("Quake 4 is already running", th::warn); return; }
+    if (app.session.process || q4_game_running() || q4_game_running(0,OQ_CLIENT)) { app_toast("A game session is already running", th::warn); return; }
     if (app.externalPlay) { app_toast("Finishing the previous session. Try again in a moment.", th::info); return; }
-    if (app.copy.thread) { app_toast("A pack is still being added. Play when it is done.", th::warn); return; }
+    if (app.copy.thread) { app_toast("Wait for the current pack to finish copying.",th::warn); return; }
+    if (app.oq.active) {
+        if (game && *game) {
+            app_toast("Choose retail Quake 4 in Engine setup to start a mod folder.",th::warn);
+            return;
+        }
+        if (app.optionsSaveFailed && !app_save_options()) return;
+        Str err;
+        if (!oq_launch(app.oq,app.inst,q4r_paths().dir.c(),app.session,err)) {
+            app.oqNeedsSetup = true;
+            open_tool(MODAL_ENGINE);
+            app_toast(err.c(),th::bad);
+            return;
+        }
+        app.sessionStart = app.session.startTime;
+        app.sessionGame.clear();
+        app.oqNeedsSetup = false;
+        app.sessionTitle = "openQ4";
+        app_toast("openQ4 launched with its own profile.",th::good);
+        if (app.afterLaunch == AFTER_MINIMIZE) ShowWindow(app.hwnd, SW_MINIMIZE);
+        else if (app.afterLaunch == AFTER_CLOSE) PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
+        return;
+    }
     ModFolder mod;
     if (game && *game) {   // the folder may have changed since the Mods page was drawn
         if (!mod_folder_read(app.inst, game, mod)) { app_toast(Str::fmt("The mod folder \"%s\" is gone.", game).c(), th::warn); return; }
@@ -1170,7 +1218,7 @@ static RectF retry_rect() {
     return RectF(app.bw - S(CAPTION_BUTTON * 3 + 183), S(6), S(168), S(32));
 }
 
-static RectF help_rect() { return RectF(S(310), S(6), S(80), S(32)); }
+static RectF help_rect() { return RectF(S(330), S(6), S(80), S(32)); }
 
 bool app_title_hit(int x, int y) {
     if (!app.modal && help_rect().contains((float)x, (float)y)) return false;
@@ -1215,9 +1263,9 @@ static void draw_titlebar() {
     bool recent = ui.time < app.savedUntil;
     if (recent) ui.request_frames();
     const char* state = retry ? "SAVE FAILED" : missing ? "GAME NOT FOUND" : running ? "IN GAME" :
-                        app.profileDirty ? "SAVING" : app.applyAfterPlay ? "APPLY ON PLAY" :
+                        app.oqNeedsSetup ? "CHECK OPENQ4" : app.profileDirty ? "SAVING" : app.applyAfterPlay ? "APPLY ON PLAY" :
                         recent ? "SETTINGS SAVED" : "READY TO PLAY";
-    u32 col = retry ? th::bad : missing ? th::warn : running ? th::info : th::accent;
+    u32 col = retry ? th::bad : missing || app.oqNeedsSetup ? th::warn : running ? th::info : th::accent;
     Font* sf = F(FACE_BOLD, 13);
     float end = buttons.x - S(22);
     if (retry && !ui.modal && !app.modal) {
@@ -1347,7 +1395,8 @@ static void draw_footer() {
     float isz = S(18);
     bool running = q4_session_active(app.session);
     u32 sc = !app.inst.ok || save_problem() ? th::bad : (running ? th::info : th::good);
-    ui_icon(IC_SHIELD, RectF(r.x + S(28), r.cy() - isz * 0.5f, isz, isz), sc);
+    if (app.oqNeedsSetup && app.inst.ok && !save_problem()) sc = th::warn;
+    ui_icon(app.oq.active ? IC_CHIP : IC_SHIELD, RectF(r.x + S(28), r.cy() - isz * 0.5f, isz, isz), sc);
     Font* f = F(FACE_BOLD, 15);
     Font* fd = F(FACE_BODY, 15);
     Str line1, line2;
@@ -1357,8 +1406,15 @@ static void draw_footer() {
         line2 = "Check folder permissions, then press Ctrl+S to retry";
     } else if (running) {
         int sec = (int)(sys_time() - app.session.startTime);
-        line1 = "QUAKE 4 IS RUNNING";
-        line2 = Str::fmt("%d:%02d  -  your settings are applied and watched", sec / 60, sec % 60);
+        line1 = app.session.openQ4 ? "OPENQ4 IS RUNNING" : "QUAKE 4 IS RUNNING";
+        line2 = Str::fmt(app.session.openQ4 ? "%d:%02d  -  separate settings and saves" : "%d:%02d  -  your settings are applied and watched", sec / 60, sec % 60);
+    } else if (app.oqNeedsSetup) {
+        line1 = "CHECK OPENQ4";
+        line2 = "Open Engine setup to check your files or switch back to Quake 4.";
+    } else if (app.oq.active) {
+        line1 = "OPENQ4 SELECTED";
+        line2 = app.oq.packs.active() ? Str::fmt("%d visual pack%s selected. Tune openQ4 on Home.",
+            app.oq.packs.ids.n,app.oq.packs.ids.n == 1 ? "" : "s") : Str("Retail settings stay separate. Tune openQ4 on Home.");
     } else {
         int cv = 0;
         for (int i = 0; i < app.profile.cfg.e.n; i++) if (app.profile.cfg.e[i].kind == CfgEntry::CVAR) cv++;
@@ -1374,7 +1430,7 @@ static void draw_footer() {
         if (running) {
             ui_button(ui_id("footer_play"), pb, "Running", BTN_SECONDARY, false);
             ui_spinner(pb.x + S(26), pb.cy(), S(8), th::info);
-        } else if (ui_button(ui_id("footer_play"), pb, "Play Quake 4", BTN_PRIMARY, app.inst.ok, IC_PLAY)) {
+        } else if (ui_button(ui_id("footer_play"), pb, app.oq.active ? "Play openQ4" : "Play Quake 4", BTN_PRIMARY, app.inst.ok, IC_PLAY)) {
             app_launch();
         }
     }
@@ -1427,7 +1483,7 @@ static RectF modal_frame(float w, float h, const char* title, u32 accent) {
     c.stroke_chamfer(r, S(14), 1, th::lineStrong);
     c.fill_rect(RectF(r.x + S(14), r.y, r.w * 0.36f, S(3)), accent);
     c.fill_grad_h(RectF(r.x, r.y + S(63), r.w, 1), th::lineStrong, th::line);
-    bool tool = app.modal == MODAL_FIND || app.modal == MODAL_PRESETS || app.modal == MODAL_SHORTCUTS;
+    bool tool = tool_modal();
     ui_stripes(RectF(r.r() - S(tool ? 136.0f : 92.0f), r.y + S(30), S(58), S(12)), col_alpha(accent, 0.45f));
     Font* tf = F(FACE_DISPLAY, 19, FW_BOLD);
     draw_text_in(c, tf, RectF(r.x + S(34), r.y + S(5), r.w - S(68), S(58)), Str(title).upper().c(), th::text, ALIGN_LEFT, S(2));
@@ -1682,6 +1738,7 @@ static void modal_confirm() {
 // Non-drawing work: game session, GPU probe, autosave. Runs even while the
 // window is minimized (the frame itself is not drawn then).
 void app_update(float dt) {
+    engine_tick();
     if (app.externalPlay && sys_time() >= app.nextGameCheck) {
         app.nextGameCheck = sys_time() + 1;
         if (!q4_game_running()) {
@@ -1726,6 +1783,7 @@ void app_update(float dt) {
     }
     if (app.issuesDirty) app_refresh_issues();
     packs_update();
+    studio_reap(false);
     app_remaster_update();
     // new display or graphics card: decided once the GPU is known, shown when no other dialog is
     if (app.hwCheckDue && !app.gpuProbing && app.inst.ok && !app.profile.empty()) {
@@ -1796,7 +1854,8 @@ void app_frame(float dt) {
     ui.layer = 1;
     if (app.modal) {
         PROF("modal");
-        ui.popupId = 0;
+        // The light-map picker belongs to the modal layer itself.
+        if (app.modal != MODAL_ATMOSPHERE) ui.popupId = 0;
         switch (app.modal) {
         case MODAL_WELCOME: modal_welcome(); break;
         case MODAL_NOTFOUND: modal_notfound(); break;
@@ -1807,13 +1866,19 @@ void app_frame(float dt) {
             if (app.modal) modal_confirm();
             break;
         case MODAL_HARDWARE: modal_hardware(); break;
-        case MODAL_SHORTCUTS: case MODAL_FIND: case MODAL_PRESETS: {
+        case MODAL_ENGINE: case MODAL_ATMOSPHERE: case MODAL_STUDIO: case MODAL_SHORTCUTS: case MODAL_FIND: case MODAL_PRESETS: {
             bool find = app.modal == MODAL_FIND;
             RectF r = app.modal == MODAL_SHORTCUTS ? modal_frame(790, 490, "Keyboard shortcuts", th::accent) :
+                      app.modal == MODAL_ENGINE ? modal_frame(964, 554, "Engine setup", th::accent) :
+                      app.modal == MODAL_ATMOSPHERE ? modal_frame(964, 554, "Atmosphere", th::accent) :
+                      app.modal == MODAL_STUDIO ? modal_frame(964, 554, "Material studio", th::accent) :
                       find ? modal_frame(736, 536, "Find settings", th::accent)
                            : modal_frame(844, 548, "Presets", th::accent);
             if (ui_icon_button(ui_id("tool_close"), RectF(r.r() - S(62), r.y + S(14), S(38), S(38)), IC_CLOSE))
                 close_tool();
+            else if (app.modal == MODAL_ENGINE) draw_engine(r);
+            else if (app.modal == MODAL_ATMOSPHERE) draw_atmosphere(r);
+            else if (app.modal == MODAL_STUDIO) draw_studio(r);
             else if (find) draw_find(r);
             else if (app.modal == MODAL_SHORTCUTS) draw_shortcuts(r);
             else draw_presets(r);
@@ -1832,6 +1897,14 @@ void app_init_state() {
     if (!app.docs && !app.ini.load(P.ini.c()) && fs_exists(P.ini.c()) && !app.headless)
         rt_fatal("Cannot read launcher.ini. Close any program locking the file and restart Quake 4 Reborn.");
     load_options();
+    // If the launcher closed on Play, the links were left for the game.
+    if (!app.headless) {
+        Str checks = path_join(P.dir.c(),"checks");
+        const char* profiles[] = {P.dir.c(),checks.c()};
+        for (const char* dir : profiles) {
+            if (fs_dir_exists(oq_cache(dir).c()) && !q4_game_running(0,OQ_CLIENT)) oq_unmount(dir);
+        }
+    }
     app_remaster_init();
     HMODULE mod = GetModuleHandleW(0);
     HRSRC res = FindResourceW(mod, MAKEINTRESOURCEW(IDR_MARINE), RT_RCDATA);
@@ -1905,6 +1978,9 @@ void app_start_art_sync() {   // headless: load art on this thread
 }
 
 void app_shutdown() {
+    engine_end();
+    atmosphere_end();
+    studio_reap(true);
     app_remaster_shutdown();
     if (app.profileDirty && !app.profileSaveFailed) app_save_now();
     app_save_options();
@@ -1915,7 +1991,7 @@ void app_shutdown() {
         CloseHandle(app.copy.thread);
     }
     if (app.bgJobEvent) SetEvent(app.bgJobEvent);
-    if (q4_session_active(app.session)) log_write("Launcher closed while Quake 4 is running; changes will be checked at next start.");
+    if (q4_session_active(app.session)) log_write(app.session.openQ4 ? "Launcher closed while openQ4 is running." : "Launcher closed while Quake 4 is running; changes will be checked at next start.");
     q4_session_close(app.session);
     log_write("Quake 4 Reborn closed");
 }

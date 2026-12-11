@@ -34,7 +34,7 @@ bool Pk4::open(const char* path) {
     u32 count = rd16(buf.d + eocd + 10);
     u32 cdSize = rd32(buf.d + eocd + 12);
     u32 cdOff = rd32(buf.d + eocd + 16);
-    if (cdOff + cdSize > size) { close(); return false; }
+    if (cdOff > size || cdSize > size - cdOff || cdSize > (64u << 20)) { close(); return false; }
     Vec<u8> cd;
     cd.resize((int)cdSize);
     if (!read_at(f, cdOff, cd.d, cdSize)) { close(); return false; }
@@ -43,7 +43,7 @@ bool Pk4::open(const char* path) {
     while (p + 46 <= cdSize && rd32(cd.d + p) == 0x02014b50) {
         const u8* h = cd.d + p;
         int nl = rd16(h + 28), xl = rd16(h + 30), cl = rd16(h + 32);
-        if (p + 46 + nl > cdSize) break;
+        if (!nl || p + 46 + nl + xl + cl > cdSize || (u32)entries.n >= count) { close(); return false; }
         Entry& e = entries.push();
         e.flags = rd16(h + 8);
         e.method = rd16(h + 10);
@@ -53,7 +53,8 @@ bool Pk4::open(const char* path) {
         e.name = Str((const char*)h + 46, nl);
         p += 46 + nl + xl + cl;
     }
-    return entries.n > 0;
+    if (!entries.n || (u32)entries.n != count) { close(); return false; }
+    return true;
 }
 
 void Pk4::close() {
@@ -86,7 +87,7 @@ static bool data_offset(HANDLE f, const Pk4::Entry& e, u32* data) {
 bool Pk4::read(int idx, Vec<u8>& out) {
     if (idx < 0 || idx >= entries.n || f == INVALID_HANDLE_VALUE) return false;
     const Entry& e = entries[idx];
-    if (e.usize > 64u * 1024 * 1024 || (e.flags & 1)) return false;
+    if (e.usize > 64u * 1024 * 1024 || e.csize > (65u << 20) || (e.flags & 1)) return false;
     u32 data;
     if (!data_offset(f, e, &data)) return false;
     out.resize((int)e.usize);

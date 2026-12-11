@@ -173,7 +173,16 @@ in-game badge is shown (below). Checked by running GOG 1.4.3:
   loads at start-up (`squarelight1`, `round` and
   `makeIntensity(gfx/lights/squarelight1a)`) always come from the `.tga`,
   even when a pack has a `.dds` of them and `image_ignoreHighQuality` is 1.
-  The remaster leaves `gfx/lights/` alone.
+  Remaster Textures leaves `gfx/lights/` alone. The separate
+  [Atmosphere tool](../src/game/q4atmosphere.cpp) reads up to 32 named
+  room and fixture images from the game archives in search order and
+  writes native-size 24-bit TGA replacements. It omits the flashlight,
+  dedicated falloff strips, fog, fire and maps with shipped DDS copies.
+  Multiple materials can use a single projection. A light in a level
+  can also have its own tint, intensity and animation. The editor's scene
+  illustrates one projection on a neutral surface. Archive tests compare
+  the packed pixels with the Light map view. In-game results still need
+  a visual check.
 - **Menus and loading screens.** The menus and loading screens are GUIs
   (`guis/*.gui`) that name their images by path (`background
   "gfx/guis/mainmenu/load_bar"`), without a material. The game makes a

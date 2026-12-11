@@ -34,8 +34,9 @@ Str q4_real_file(const Q4Install& in, const char* name, const char* game = 0);  
 // (zpak_<language>*.pk4) only count for the language the game runs in.
 void q4_paks(const Q4Install& in, const char* sysLang, Vec<Str>& out);
 
-// Is Quake4.exe currently running? (any install)
-bool q4_game_running(DWORD* pidOut = 0);
+// Is this client currently running? (any install)
+bool q4_game_running(DWORD* pidOut = 0, const char* exe = "Quake4.exe");
+Str q4_file_version(const char* exe);
 
 // OpenAL runtime present (system or game folder)?
 bool q4_openal_present(const Q4Install& in);

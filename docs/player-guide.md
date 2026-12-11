@@ -2,7 +2,7 @@
 
 # Player guide
 
-[First launch](#first-launch) · [Settings](#settings) · [Find](#find-and-pin) · [Presets](#presets) · [Settings Guard](#settings-guard) · [Optimize](#optimize) · [Asset packs](#asset-packs) · [Remaster textures](#remaster-textures) · [Full mods](#full-mods) · [Backups](#files-and-backups) · [Troubleshooting](#troubleshooting)
+[First launch](#first-launch) · [openQ4](#openq4) · [Settings](#settings) · [Find](#find-and-pin) · [Presets](#presets) · [Settings Guard](#settings-guard) · [Optimize](#optimize) · [Asset packs](#asset-packs) · [Atmosphere](#atmosphere) · [Remaster textures](#remaster-textures) · [Full mods](#full-mods) · [Backups](#files-and-backups) · [Troubleshooting](#troubleshooting)
 
 ## First launch
 
@@ -22,9 +22,19 @@ On Home, the line under **Play Quake 4** shows what you'll use now. The line und
 - Use your own copy of Quake 4, preferably patched to **1.4.2 or later**. Development began with GOG 1.4.3.
 - The 32-bit launcher targets **Windows XP SP3, Vista, 7, 8, 8.1, 10 and 11**, on 32-bit or 64-bit systems with SSE. It needs no separate runtime. The standard build includes an [XP compatibility check](../tools/check_xp.py). Hands-on testing has focused on Windows 11.
 - [Remaster Textures](#remaster-textures) has additional requirements. You can use the rest of the launcher without Real-ESRGAN.
-- Windows may flag an unsigned download. The release page lists a SHA-256 checksum for the ZIP. To compare it in PowerShell, run `Get-FileHash .\Quake4Reborn-1.2.0.zip` from the download folder, substituting the filename you downloaded. If it differs, discard the ZIP.
+- Windows may flag an unsigned download. The release page lists a SHA-256 checksum for the ZIP. To compare it in PowerShell, run `Get-FileHash .\Quake4Reborn-1.3.0.zip` from the download folder, substituting the filename you downloaded. If it differs, discard the ZIP.
 
 </details>
+
+## openQ4
+
+Select **Home → Game Engine** or **Launcher → Engine setup**. Choose **openQ4**, browse to a full Windows x64 installation and select **Apply**. The original game stays the default until you switch. Press **Play openQ4** with visual options set to **In game** for the first run.
+
+Use **Classic** or **Enhanced** for a starting point. Hover over an effect for a tip, then change individual settings. **Reset** stops overriding the renderer and effects on launch. To return to the retail settings, mods and packs described below, choose **Quake 4** and **Apply**.
+
+Use **[Test setup](openq4.md#test-before-applying) → Run test** to check the active renderer, graphics overrides and pack order before you apply a change. A slow first launch can take a couple of minutes. Use **Show log** to find the client report, then **Back to engine** to keep editing.
+
+[Installation, graphics and separate saves](openq4.md) · [Engine setup](media/screens/engine.jpg) · [Visual packs](openq4.md#visual-packs)
 
 ## Settings
 
@@ -140,6 +150,8 @@ Reborn remembers your hardware. A new display can trigger an offer to update the
 
 ## Asset packs
 
+For openQ4, use **Engine setup → [Visual packs](openq4.md#visual-packs)** to select DDS and TGA packs from your library. Your retail switches and priority are independent. This feature is experimental and requires NTFS.
+
 Use a pack for replacement textures, models or sounds. Use [Mod Folders](#full-mods) for a mod installed beside `q4base`.
 
 1. Open **Mods → Asset Packs** and select **Add pack**, or drop a `.pk4` or `.zip` onto the window. Folders such as `textures` and `models` belong at the top level of the archive.
@@ -150,15 +162,40 @@ Use a pack for replacement textures, models or sounds. Use [Mod Folders](#full-m
 
 Reborn copies packs into its own library. It rejects unreadable packs and ones that contain programs or replace protected settings. Removing a pack sends the library copy to the Recycle Bin where available. On a drive without one, Reborn warns before deleting it.
 
+## Atmosphere
+
+Open **Graphics → Lighting → Atmosphere → Edit lighting**. You can also press **Ctrl+F** and search for `Atmosphere`.
+
+[![Compare the original lighting and Foundry across a sample loading bay](media/screens/atmosphere.jpg)](media/screens/lighting.gif)
+
+[Watch the lighting comparison](media/screens/lighting.gif) · The guide uses an original loading bay and sample light maps.
+
+| Key | Profile | Try it for |
+| --- | --- | --- |
+| **1** | Foundry | Amber light with darker edges |
+| **2** | Cold Steel | Cool light that spreads across metal surfaces |
+| **3** | Blacksite | Tighter beams and deep shadows |
+| **4** | Beacon | More light at the edges of a dark corridor |
+
+1. **Compare.** Drag the divider. Double-click to centre it. **Scene** simulates the light on the loading bay. **Light map** shows the original image and the pixels Reborn will pack. Use **←** and **→** or the list to inspect another map.
+2. **Tune.** Power controls intensity. Spread brightens or darkens the edges of the beam. Move Warmth left for cooler light or right for warmer light. The same settings apply to every included map. **Reset** recalls the saved settings, or neutral light for a new pack.
+3. **Build pack** adds and enables a small pack in your library. Launch through Reborn to see the change. The game combines these shared light maps with each level's lighting, so the effect varies across rooms. Display gamma and texture quality stay as you set them.
+4. **Edit or restore.** Open the editor again to adjust your pack. **Update pack** keeps its priority and on/off state. Switch Atmosphere off in Graphics or Mods and relaunch to remove its effect. If another pack changes the same lights, the higher enabled pack wins.
+
+Atmosphere works offline, independently of Material Studio. It reads room lights and fixtures from your installation. The flashlight, fog and fire textures are excluded.
+
 ## Remaster Textures
 
-Make a pack from the textures in your own copy of Quake 4. The optional upscaler runs on your GPU and requires **64-bit Windows 7 or newer** with a **Vulkan driver**.
+Make a pack from the textures in your own copy of Quake 4. Start with a small group so you can compare the result in a level.
 
-1. Under **Mods → Remaster Textures**, select **Download** for Real-ESRGAN (about 45 MB). Reborn checks the ZIP's SHA-256 before extraction. Or use **Choose folder** for an existing installation with its models.
-2. Start with **Menus** at **2×**. It covers the menu and loading screens and usually takes only a few minutes. You can also choose **Weapons**, **Characters**, **Levels** or **Everything**.
-3. Select **Start remaster**. When the job finishes, Reborn adds the pack to your library and enables it. **Stop** saves progress. Use **Carry on** under **Unfinished Remaster** to resume, even after closing the launcher.
+1. Open **Mods → Remaster Textures**. Select **Local** to work offline on the CPU with Lanczos filtering. Choose **Real-ESRGAN** for AI upscaling on a Vulkan-capable GPU with 64-bit Windows 7 or newer. For AI, select **Download** (about 45 MB) or **Choose folder** for an existing installation. Reborn checks the downloaded ZIP's SHA-256 before extraction.
+2. Choose a group and a size. Try **Effects** at **2×** for smoke, sparks and decals, or **Reflections** for environment maps. **Menus** includes loading screens. You can also choose **Weapons**, **Characters**, **Levels** or **Everything**.
+3. Pick a finish and select **Preview** to inspect the result in [Material Studio](#material-studio).
+4. Select **Start remaster**. When the job finishes, Reborn adds the pack to your library and enables it. **Stop** saves progress. Use **Carry on** under **Unfinished Remaster** to resume, even after closing the launcher.
 
-![A local remaster in progress with Everything and 2× selected.](media/screens/remaster.jpg)
+If the game is running, the finished pack waits until you quit. If an unrelated pack uses the same filename, move that pack out of the library and choose **Try again**. To use the new pack with openQ4, select it under **Engine setup → Visual packs**.
+
+![A remaster in progress with Everything and 2× selected.](media/screens/remaster.jpg)
 
 | Detail | Maximum dimension | Estimated pack size for Everything |
 | --- | --- | --- |
@@ -170,6 +207,24 @@ Allow extra disk space for work files. A full run can take around 45 minutes at 
 Reborn rebuilds normal maps, alpha masks and mipmaps, then uses the game's texture formats. It reads the original archives without replacing them. **Keep generated packs for personal use.** They contain artwork from your game.
 
 [How the packs work](quake4-notes.md#asset-packs-fs_devpath) · [Python remaster kit](../tools/remaster/README.md)
+
+### Material Studio
+
+Start with **Refined**. Search for a filename, folder or map type such as `normal`, `specular` or `effect`. Use the arrow keys to move through matches. The original comes from the installed archives or the game's texture recipe. The remaster is decoded from the same DDS or TGA output the pack builder produces. Each preview processes just the selected texture. An AI preview may take a few seconds.
+
+![A comparison using an original example panel. Dragging the divider reveals the enlarged surface.](media/screens/materials.gif)
+
+| View | How to inspect it |
+| --- | --- |
+| **Flat** | Drag the divider to compare. Scroll to zoom up to 8×. Right-drag to pan both sides. Double-click to reset. |
+| **Lit** | Select a normal map and move the mouse to change the light. Look for fine relief without harsh edges. |
+| **Sphere** | Drag to rotate both samples. Release and move the pointer to change the light. Use **Reset view** to return to the starting position. |
+
+**Classic** keeps the previous processing. **Refined** adds local contrast, slightly deepens surface relief and adjusts highlights. **Strong** makes those changes more pronounced. The finishing pass leaves interface art and recognised masks alone. The light and sphere are inspection tools. The game still supplies its own lighting.
+
+**Skip texture** omits that file from future packs, including other groups that use the same output path. Select **Skipped** and then **Include texture** to put it back. **Apply** saves the finish and exclusions. **Cancel** or **Esc** discards the edits. Select **Start remaster** on Mods when ready. Resuming an unfinished pack uses its original choices. If another enabled pack supplies a skipped texture, that pack can still change what you see.
+
+The size in the footer estimates the whole pack. VRAM estimates the selected texture including its smaller mip levels. Actual use depends on the game and driver. The illustration above uses a synthetic panel so the guide contains no game textures.
 
 ## Full mods
 
@@ -192,7 +247,9 @@ To undo a change, open **Launcher → Config Backups**. Choose **Show older back
 
 **Settings and history**
 
-- `profile.cfg` holds your settings and bindings.
+- `profile.cfg` holds your retail settings and bindings.
+- `checks\openQ4\` holds the separate startup test profile, generated cache and latest test log.
+- `openQ4\` holds the separate openQ4 profile and saves when you start that engine through Reborn.
 - `presets\` contains named setups. Your pinned shortcuts live in `launcher.ini`.
 - `snapshot.cfg` records the game config as Reborn last wrote it.
 - `snapshot-mod.cfg` and `snapshot-game.txt` record the last mod's config and folder name.
@@ -213,8 +270,8 @@ In the game's `q4base` folder, Reborn updates `Quake4Config.cfg` and creates `co
 ### Removing Reborn
 
 1. Turn off **Launcher → Guard Outside the Launcher** to remove the startup instruction and `q4reborn.cfg`.
-2. Restore the original config if you want it back. Save a separate copy of any packs, backups or mod configs you want to keep.
-3. Close Reborn, then remove the launcher and its data folder. Removing that folder also removes its packs and backups.
+2. Restore the original config if you want it back. Save a separate copy of any packs, backups, mod configs or openQ4 saves you want to keep.
+3. Close Reborn, then remove the launcher and its data folder. Removing that folder also removes its packs, backups and openQ4 profile.
 
 ## Troubleshooting
 

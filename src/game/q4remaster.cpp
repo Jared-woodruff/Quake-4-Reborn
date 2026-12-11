@@ -27,6 +27,9 @@ static const RmPreset PRESETS[RM_PRESET_COUNT] = {
     { "menus", "Menus", "menus_hd", "Menus HD", "Menus and loading screens",
       "gfx/guis/mainmenu/*;gfx/guis/loadscreens/*;gfx/guis/common/32_sqsolid;gfx/guis/common/arrow6;"
       "gfx/guis/common/gradient3;gfx/guis/common/static1;gfx/guis/guicursor_*;gfx/guis/scrollbar*;gfx/mp/awards/*" },
+    { "effects", "Effects", "effects_hd", "Effects HD", "Smoke, sparks, fire and decals",
+      "gfx/effects/*;gfx/decals/*;textures/decals/*" },
+    { "reflections", "Reflections", "reflections_hd", "Reflections HD", "Environment and reflection maps", "gfx/env/*" },
     { "everything", "Everything", "quake4_hd", "Quake 4 HD", "Every texture in the game",
       "*" },
 };
@@ -43,7 +46,8 @@ static const char* const EXCLUDE = "gfx/lights/*;fonts/*;gfx/guis/scrollbarv;gfx
                                    "gfx/guis/scrollbar_thumb;gfx/guis/mainmenu/slider_bar";
 // Where the GUIs' own images are: they name them by path, without a material.
 static const char* const GUI_IMAGES = "gfx/guis/*;gfx/mp/*";
-static const int PIPELINE_VERSION = 1;   // bump when the textures it makes change (not for new ones)
+// A Classic run from 1.2 can resume. Older versions must not resume new finishes.
+static int pipeline(int style) { return style == RM_CLASSIC ? 1 : 2; }
 
 const RmPreset& rm_preset(int i) { return PRESETS[rt_clamp(i, 0, RM_PRESET_COUNT - 1)]; }
 
@@ -108,6 +112,9 @@ static Str hashed(const char* key, const char* ext) {
 }
 
 static void wipe_dir(const char* dir) {
+    // Never follow a redirected scratch folder into another directory.
+    DWORD attrs = GetFileAttributesW(WBuf(dir));
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return;
     Vec<Str> names;
     if (fs_list(dir, names, false))
         for (int i = 0; i < names.n; i++) fs_delete(path_join(dir, names[i].c()).c());
@@ -116,7 +123,8 @@ static void wipe_dir(const char* dir) {
         for (int i = 0; i < dirs.n; i++) {
             if (dirs[i] == "." || dirs[i] == "..") continue;
             Str sub = path_join(dir, dirs[i].c());
-            if (!fs_dir_exists(sub.c())) continue;
+            DWORD a = GetFileAttributesW(WBuf(sub));
+            if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
             wipe_dir(sub.c());
             RemoveDirectoryW(WBuf(sub));
         }
@@ -533,6 +541,8 @@ struct Source {
 
 struct Job {
     Str target, subject;
+    int kind = MAT_COLOUR, style = RM_CLASSIC, scale = 1;
+    u64 bytes = 0;
     int fmt = DDS_DXT1;                  // output format
     bool tga = false;                    // a .tga (fmt DDS_RGBA): the game builds it at load
     bool opaque = false;                 // alpha dropped (specular maps)
@@ -814,6 +824,14 @@ struct ScanStats { int ops[5] = {}; u64 bytesGame = 0, bytesOut = 0; };
 
 // Adds a texture: a source for each image file and role it uses, its size, and the estimates.
 static void add_job(Plan& p, const RemasterOptions& o, ScanStats& st, Job& job) {
+    job.style = o.style;
+    const Str& subject = job.subject;
+    if (job.normal) job.kind = MAT_NORMAL;
+    else if (p.nodes[job.root].op == OP_MAKEALPHA || subject.ends_with("_mask")) job.kind = MAT_MASK;
+    else if (job.opaque || subject.ends_with("_s") || subject.ends_with("_spec") || subject.ends_with("_specular")) job.kind = MAT_SPECULAR;
+    else if (subject.starts_with("gfx/env/") || p.nodes[job.root].cube) job.kind = MAT_REFLECTION;
+    else if (subject.starts_with("gfx/effects/") || subject.starts_with("gfx/decals/") || subject.starts_with("textures/decals/")) job.kind = MAT_EFFECT;
+    else if (subject.starts_with("gfx/")) job.kind = MAT_GUI;
     Vec<int> imgs, roles;
     walk_images(p, job.root, ROLE_COLOR, imgs, roles);
     for (int k = 0; k < imgs.n; k++) {
@@ -844,11 +862,13 @@ static void add_job(Plan& p, const RemasterOptions& o, ScanStats& st, Job& job) 
     natural_size(p, job.root, nw, nh);
     if (job.gameFmt == DDS_UNKNOWN) { nw = pot_floor(nw); nh = pot_floor(nh); }   // as the game builds it
     int f = factor(nw, nh, o.scale, o.maxSize);
+    job.scale = f;
     job.w = nw * f;
     job.h = nh * f;
     st.ops[p.nodes[job.root].op]++;
     st.bytesGame += dds_bytes(job.gw, job.gh, job.fmt);   // a .tga the game keeps uncompressed: DDS_RGBA
-    st.bytesOut += job.tga ? (u64)job.w * job.h * 4 + 18 : dds_bytes(job.w, job.h, job.fmt);
+    job.bytes = job.tga ? (u64)job.w * job.h * 4 + 18 : dds_bytes(job.w, job.h, job.fmt);
+    st.bytesOut += job.bytes;
     p.jobs.push(job);
     int ji = p.jobs.n - 1;
     for (int q = 0; q < p.jobs[ji].srcs.n; q++) p.sources[p.jobs[ji].srcs[q]].jobs.push(ji);
@@ -905,6 +925,8 @@ static bool scan(Game& g, const RemasterOptions& o, const char* include, Plan& p
     int guideFiles = 0;
     material_files(g, mtrFiles, guideFiles);
     if (total) InterlockedExchange(total, targets.n + mtrFiles.n);
+    StrMap skipped;
+    for (int i = 0; i < o.excluded.n; i++) skipped.put(o.excluded[i].c(), 1, false);
     Str inc = Str(include).lower();
     p.srcMap.rehash(4096);
     for (int ti = 0; ti < targets.n; ti++) {
@@ -912,7 +934,7 @@ static bool scan(Game& g, const RemasterOptions& o, const char* include, Plan& p
         if (done) InterlockedExchange(done, ti);
         const Str& target = keys[targets[ti]];
         Str subj = subject_of(target);
-        if (!glob_any(inc.c(), subj.c(), target.c()) || glob_any(EXCLUDE, subj.c(), target.c())) continue;
+        if (skipped.find(target.c()) >= 0 || !glob_any(inc.c(), subj.c(), target.c()) || glob_any(EXCLUDE, subj.c(), target.c())) continue;
         Vec<u8> head;
         DdsInfo di;
         if (!g.head(g.find(target.c()), 128, head) || !dds_info(head.d, head.n, di)) continue;
@@ -959,7 +981,7 @@ static bool scan(Game& g, const RemasterOptions& o, const char* include, Plan& p
         if (!tga && (m.depth < 0 || g.has(dds))) continue;
         Str target = tga ? m.program + ".tga" : dds;
         Str subj = mtr_subject(m.program.c());
-        if (!glob_any(inc.c(), subj.c(), target.c()) || glob_any(EXCLUDE, subj.c(), target.c()) || seen.find(target.c()) >= 0) continue;
+        if (skipped.find(target.c()) >= 0 || !glob_any(inc.c(), subj.c(), target.c()) || glob_any(EXCLUDE, subj.c(), target.c()) || seen.find(target.c()) >= 0) continue;
         const char* text = m.program.c();
         int root = prog_recipe(g, p, text);
         if (root < 0 || *text) continue;
@@ -1000,7 +1022,7 @@ static bool scan(Game& g, const RemasterOptions& o, const char* include, Plan& p
         // an image program's input (the HUD's makealpha masks): the game builds the
         // program from it, and none of its GUIs draws the plain image
         if (ms.inputs.find(stem.c()) >= 0) continue;
-        if (!glob_any(inc.c(), stem.c(), target.c()) || glob_any(EXCLUDE, stem.c(), target.c())) continue;
+        if (skipped.find(target.c()) >= 0 || !glob_any(inc.c(), stem.c(), target.c()) || glob_any(EXCLUDE, stem.c(), target.c())) continue;
         int root = image_node(g, p, stem, true);
         if (root < 0) continue;
         seen.put(target.c(), 1, false);
@@ -1110,6 +1132,7 @@ static bool build_dds(const Loader& L, const Job& j, Vec<u8>& out, volatile LONG
         Normals n;
         if (r.normal) n = mv(r.n);
         else { to_vectors(r.img, n); r.img = Image(); unit_or_null(n); }
+        rm_relief(n.v.d, n.w * n.h, j.style);
         for (;;) {
             Image& lv = levels.push();
             rxgb_image(n, lv);
@@ -1123,11 +1146,13 @@ static bool build_dds(const Loader& L, const Job& j, Vec<u8>& out, volatile LONG
         if (r.normal) normals_image(r.n, img);
         else img = mv(r.img);
         if (j.opaque) opaque(img);
+        rm_detail(img, j.kind, j.style, j.scale, j.subject.starts_with("textures/"));
         if (fmt == DDS_DXT1 && has_alpha(img)) fmt = DDS_DXT5;
         levels.push(mv(img));
         while (levels.back().w > 1 || levels.back().h > 1) {
             Image next;
-            downsample_half(levels.back(), next);
+            if (j.style && j.kind == MAT_EFFECT) rm_effect_half(levels.back(), next);
+            else downsample_half(levels.back(), next);
             levels.push(mv(next));
         }
     }
@@ -1141,8 +1166,9 @@ static bool build_tga(const Loader& L, const Job& j, Vec<u8>& out) {
     if (!evaluate(L, j.root, j.w, j.h, false, r)) return false;
     if (j.normal && !r.normal) { to_vectors(r.img, r.n); r.img = Image(); unit_or_null(r.n); r.normal = true; }
     Image img;
-    if (r.normal) normals_image(r.n, img);
+    if (r.normal) { rm_relief(r.n.v.d, r.n.w * r.n.h, j.style); normals_image(r.n, img); }
     else img = mv(r.img);
+    rm_detail(img, j.kind, j.style, j.scale, j.subject.starts_with("textures/"));
     tga_encode(img, has_alpha(img), out);
     return true;
 }
@@ -1325,11 +1351,8 @@ static bool read_esrgan_png(const char* path, int pad, int w, int h, Image& out)
     return crop(full, 4 * pad, 4 * pad, 4 * w, 4 * h, out);
 }
 
-static void run_finish(Remaster* r, int s, int slot, int k, int pad, bool alpha) {
+static bool finish_source(Remaster* r, int s, int slot, int k, int pad, bool alpha) {
     Source& src = r->plan.sources[s];
-    i64 pw = 4 * (src.w + 2 * pad), ph = 4 * (src.h + 2 * pad);
-    int mb = (int)((pw * ph * 12 + (i64)src.hw * src.hh * 8) >> 20) + 2;
-    if (!budget_take(r, mb)) return;
     Str out = slot_dir(r, slot, "out");
     Image rgb, sized;
     bool ok = read_esrgan_png(path_join(out.c(), Str::fmt("%d_c.png", k).c()).c(), pad, src.w, src.h, rgb);
@@ -1344,6 +1367,15 @@ static void run_finish(Remaster* r, int s, int slot, int k, int pad, bool alpha)
         }
     }
     if (ok) ok = raw_write(src.hdPath.c(), rgb);
+    return ok;
+}
+
+static void run_finish(Remaster* r, int s, int slot, int k, int pad, bool alpha) {
+    Source& src = r->plan.sources[s];
+    i64 pw = 4 * (src.w + 2 * pad), ph = 4 * (src.h + 2 * pad);
+    int mb = (int)((pw * ph * 12 + (i64)src.hw * src.hh * 8) >> 20) + 2;
+    if (!budget_take(r, mb)) return;
+    bool ok = finish_source(r, s, slot, k, pad, alpha);
     budget_give(r, mb);
     if (ok) source_ready(r, s);
     else if (!r->stop) source_failed(r, s, "Real-ESRGAN's result couldn't be read");
@@ -1509,7 +1541,9 @@ static void write_ini(Remaster* r, bool packed, const Vec<Str>* packs) {
     ini.set("run", "preset", rm_preset(r->o.preset).key);
     ini.set_int("run", "scale", r->o.scale);
     ini.set_int("run", "max", r->o.maxSize);
-    ini.set_int("run", "pipeline", PIPELINE_VERSION);
+    ini.set_int("run", "pipeline", pipeline(r->o.style));
+    ini.set_int("run", "style", r->o.style);
+    rm_write_exclusions(ini, r->o.excluded);
     ini.set_bool("run", "ai", !r->o.esrganExe.empty());
     ini.set("run", "game", r->o.gameDir.c());
     ini.set("run", "include", r->include.c());
@@ -1576,9 +1610,9 @@ static bool make_packs(Remaster* r, Vec<Str>& packs) {
                 return false;
             }
         }
-        Str ini = Str::fmt("[pack]\nname=%s\nversion=%dx\nauthor=Quake 4 Reborn\ndescription=%s, rebuilt at %dx %s on this PC.\n",
+        Str ini = Str::fmt("[pack]\nname=%s\nversion=%dx\nauthor=Quake 4 Reborn\ndescription=%s, rebuilt at %dx %s on this PC. Finish: %s.\n",
                            name.c(), r->o.scale, pr.what, r->o.scale,
-                           r->o.esrganExe.empty() ? "by plain resizing (a test run)" : "with Real-ESRGAN");
+                           r->o.esrganExe.empty() ? "with Lanczos" : "with Real-ESRGAN", rm_style(r->o.style));
         if (!w.add("q4reborn/pack.ini", ini.c(), (u32)ini.len()) || !w.finish() ||
             !MoveFileExW(WBuf(part), WBuf(path), MOVEFILE_REPLACE_EXISTING)) {
             fs_delete(part.c());
@@ -1634,8 +1668,8 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
         Str iniPath = path_join(o.workDir.c(), "remaster.ini");
         bool had = ini.load(iniPath.c());
         bool same = had && ini.get_int("run", "scale") == o.scale && ini.get_int("run", "max") == o.maxSize &&
-                    ini.get_int("run", "pipeline") == PIPELINE_VERSION && path_ieq(ini.get("run", "game"), o.gameDir.c()) &&
-                    ini.get_bool("run", "ai") == !o.esrganExe.empty();   // plain resizing (a test) isn't kept for an AI run
+                    ini.get_int("run", "pipeline") == pipeline(o.style) && path_ieq(ini.get("run", "game"), o.gameDir.c()) &&
+                    ini.get_int("run", "style") == o.style && ini.get_bool("run", "ai") == !o.esrganExe.empty();
         if (!same && fs_dir_exists(o.workDir.c())) {
             if (had)
                 log_write("remaster: starting over: the work folder held a run at %dx (max %d)%s", ini.get_int("run", "scale"),
@@ -1737,6 +1771,7 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
             HANDLE h = CreateThread(0, 0, worker_main, r, 0, &tid);
             if (h) r->workers.push(h);
         }
+        if (!r->work || !r->workers.n) fail(r, "Could not start the texture workers.");
         set_phase(r, RM_WORKING);
         for (int j = 0; j < p.jobs.n; j++) {
             Job& job = p.jobs[j];
@@ -1746,7 +1781,7 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
             }
         }
         // Real-ESRGAN on the graphics card while the workers build what is ready
-        if (batches.n) {
+        if (batches.n && !r->stop) {
             r->jobObject = CreateJobObjectW(0, 0);
             if (r->jobObject) {
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
@@ -1856,28 +1891,59 @@ void remaster_free(Remaster* r) {
     delete r;
 }
 
+bool rm_generated_pack(const PackInfo& p, int preset) {
+    if (preset < 0 || preset >= RM_PRESET_COUNT || !p.readable || !p.problem.empty() || p.irregularPath ||
+        p.author != "Quake 4 Reborn" || !p.files || p.files != p.ddsFiles + p.tgaFiles) return false;
+    const RmPreset& pr = rm_preset(preset);
+    // Match the manifest written by both 1.2 and 1.3. A filename prefix
+    // alone can equally well refer to a player's imported texture pack.
+    if (p.version.empty() || !p.description.starts_with((Str(pr.what) + ", rebuilt at " + p.version + " ").c())) return false;
+    if (p.id.ieq(pr.packId)) return p.name == pr.packName;
+    Str prefix = Str(pr.packId) + "_";
+    if (!p.id.istarts_with(prefix.c())) return false;
+    Str number = p.id.sub(prefix.len());
+    if (number.empty() || number.len() > 6 || number[0] == '0') return false;
+    for (int i = 0; i < number.len(); ++i) if (!is_digit(number[i])) return false;
+    Str label = Str(pr.packName) + " (" + number + " of ";
+    if (!p.name.starts_with(label.c()) || !p.name.ends_with(")")) return false;
+    int count = p.name.sub(label.len(),p.name.len()-label.len()-1).to_int();
+    return count >= number.to_int() && count > 1 && p.name == label + str_from_int(count) + ")";
+}
+
 bool remaster_saved(const char* workDir, RemasterSaved& out) {
     out = RemasterSaved();
     Ini ini;
     if (!ini.load(path_join(workDir, "remaster.ini").c())) return false;
     out.preset = rm_preset_find(ini.get("run", "preset"));
+    if (out.preset < 0) return false;
+    out.style = rt_clamp(ini.get_int("run", "style"), 0, (int)RM_STRONG);
+    out.ai = ini.get_bool("run", "ai", true);
+    rm_read_exclusions(ini, out.excluded);
     out.scale = ini.get_int("run", "scale", 2);
     out.maxSize = ini.get_int("run", "max", 2048);
     out.textures = ini.get_int("run", "textures");
     out.texturesDone = ini.get_int("run", "done");
     out.packed = ini.get_bool("run", "packed");
     if (out.packed) {
-        for (int i = 0;; i++) {
-            const char* f = ini.get("packs", str_from_int(i).c(), 0);
-            if (!f) break;
-            Str p = path_join(path_join(workDir, "pack").c(), f);
-            out.packIds.push(pack_make_id(p.c()));
+        // Reconstruct the only valid names from the preset. A broken
+        // checkpoint must never move an arbitrary file into the library.
+        Vec<Str> keys;
+        ini.keys("packs",keys);
+        if (!keys.n) return false;
+        Str folder = path_join(workDir,"pack");
+        const char* base = rm_preset(out.preset).packId;
+        for (int i = 0; i < keys.n; ++i) {
+            Str id = keys.n == 1 ? Str(base) : Str::fmt("%s_%d",base,i+1);
+            Str file = id + ".pk4";
+            if (!file.ieq(ini.get("packs",str_from_int(i).c()))) return false;
+            Str p = path_join(folder.c(),file.c());
+            out.packIds.push(id);
             if (fs_exists(p.c())) out.packs.push(p);
         }
     }
     // finished packs are kept whatever made them; an unfinished run only carries on
     // with textures made the way this version makes them
-    return out.preset >= 0 && (out.packed || ini.get_int("run", "pipeline") == PIPELINE_VERSION);
+    return out.packed || ini.get_int("run", "pipeline") == pipeline(out.style);
 }
 
 void remaster_discard(const char* workDir) {
@@ -2084,4 +2150,173 @@ int remaster_verify(const RemasterOptions& o, int sample, Str& report) {
         report += Str::fmt("%s %s: %s\r\n", ok ? "ok   " : "CHECK", j.target.c(), score.c());
     }
     return bad;
+}
+
+// ============================================================ Material Studio
+// Use exact output names. An exclusion applies across overlapping categories,
+// and a resumed run uses its own frozen copy from remaster.ini.
+void rm_read_exclusions(const Ini& ini, Vec<Str>& names) {
+    names.clear();
+    for (int i = 0; i < ini.items.n; ++i) {
+        const Ini::Kv& kv = ini.items[i];
+        if (kv.sec == "remaster_skip" && !kv.val.empty()) names.push(kv.val);
+    }
+}
+
+void rm_write_exclusions(Ini& ini, const Vec<Str>& names) {
+    ini.remove_section("remaster_skip");
+    for (int i = 0; i < names.n; i++) {
+        if (names[i].find_char('\r') >= 0 || names[i].find_char('\n') >= 0) continue;
+        Ini::Kv& kv = ini.items.push();
+        kv.sec = "remaster_skip";
+        kv.key = str_from_int(i);
+        kv.val = names[i];
+    }
+}
+
+// One scan per visit, one worker at a time. No pack, resume state or game
+// files are written. Only the external upscaler needs scratch space.
+struct RmBrowser {
+    Remaster r;
+    RmComparison image;
+    int selected = -1;
+    Str error;
+    bool open = false;
+};
+
+static bool browse_ai(RmBrowser* b, const Job& job) {
+    Remaster* r = &b->r;
+    Batch batch;
+    for (int i = 0; i < job.srcs.n; i++) {
+        int s = job.srcs[i];
+        Source& src = r->plan.sources[s];
+        if (!src.ai) continue;
+        batch.items.push({s, 0, false});
+        batch.mp += mp_of(src.w, src.h);
+    }
+    if (!batch.items.n) return true;
+    static volatile LONG serial = 0;
+    Str temp = path_join(r->o.workDir.c(), Str::fmt("preview-%u-%u", GetCurrentProcessId(),
+                         (unsigned)InterlockedIncrement(&serial)).c());
+    if (!fs_mkdirs(r->o.workDir.c()) || !CreateDirectoryW(WBuf(temp), 0)) {
+        b->error = "Could not create the preview folder.";
+        return false;
+    }
+    r->workTmp = temp;
+    for (int i = 0; i < batch.items.n; i++) {
+        Source& src = r->plan.sources[batch.items[i].src];
+        src.hdPath = path_join(temp.c(), Str::fmt("%d.raw", i).c());
+    }
+    bool ok = prepare_batch(r, batch) && batch.files && !r->stop && start_esrgan(r, batch) && wait_esrgan(r, batch, 0);
+    for (int i = 0; ok && i < batch.items.n; i++) {
+        const BatchItem& it = batch.items[i];
+        ok = !r->stop && it.pad >= 0 && finish_source(r, it.src, batch.slot, i, it.pad, it.alpha);
+    }
+    if (!ok) b->error = r->fatal ? r->fatalText : Str("Real-ESRGAN could not prepare this preview.");
+    return ok;
+}
+
+static DWORD WINAPI browser_worker(LPVOID data) {
+    RmBrowser* b = (RmBrowser*)data;
+    Remaster& r = b->r;
+    if (b->selected < 0) {
+        ScanStats st;
+        const RemasterOptions& o = r.o;
+        const char* inc = o.include.empty() ? rm_preset(o.preset).include : o.include.c();
+        b->open = r.game.open(o.gameDir.c(), o.lang.c(), b->error) &&
+                  scan(r.game, o, inc, r.plan, st, 0, 0, &r.stop, b->error);
+        return 0;
+    }
+    const Job& j = r.plan.jobs[b->selected];
+    RmComparison& sample = b->image;
+    sample.index = b->selected;
+    sample.style = j.style;
+    Loader raw = { &r.game, &r.plan, true };
+    if (j.gameFmt != DDS_UNKNOWN) {
+        r.game.image(j.target, sample.original);
+    } else {
+        Result orig;
+        if (evaluate(raw, j.root, j.gw, j.gh, true, orig)) {
+            if (orig.normal) normals_image(orig.n, sample.original);
+            else sample.original = mv(orig.img);
+        }
+    }
+    if (!sample.original.ok()) { b->error = "The original texture couldn't be read."; return 0; }
+    if (r.stop) return 0;
+    Loader loader = { &r.game, &r.plan, false };
+    if (browse_ai(b, j) && !r.stop) {
+        Vec<u8> bytes;
+        int format = j.fmt;
+        bool ok = j.tga ? build_tga(loader, j, bytes) && tga_decode(bytes.d, bytes.n, sample.result)
+                        : build_dds(loader, j, bytes, &r.stop, &format) && dds_decode(bytes.d, bytes.n, sample.result);
+        if (ok) sample.memory = dds_bytes(j.w, j.h, format) - 128;
+        if (!ok) b->error = "The remastered texture couldn't be previewed.";
+    }
+    if (!r.workTmp.empty()) {
+        wipe_dir(r.workTmp.c());
+        RemoveDirectoryW(WBuf(r.workTmp));
+        r.workTmp.clear();
+    }
+    return 0;
+}
+
+RmBrowser* rm_browse(const RemasterOptions& options) {
+    dxt_init();
+    zlib_init();
+    RmBrowser* b = new RmBrowser();
+    Remaster& r = b->r;
+    if (!InitializeCriticalSectionAndSpinCount(&r.cs, 0)) { delete b; return 0; }
+    r.o = options;
+    r.o.excluded.clear();   // skipped items have to be visible to be restored
+    r.thread = CreateThread(0, 0, browser_worker, b, 0, 0);
+    if (!r.thread) { rm_close(b); return 0; }
+    return b;
+}
+
+bool rm_preview(RmBrowser* b, int index, int style) {
+    if (!b || b->r.thread || !b->open || index < 0 || index >= b->r.plan.jobs.n) return false;
+    Remaster& r = b->r;
+    r.stop = r.fatal = 0;
+    b->error.clear();
+    b->selected = index;
+    r.plan.jobs[index].style = style;
+    r.thread = CreateThread(0, 0, browser_worker, b, 0, 0);
+    return r.thread != 0;
+}
+
+bool rm_poll(RmBrowser* b, Vec<RmEntry>& list, RmComparison& sample, Str& error) {
+    if (!b || !b->r.thread || WaitForSingleObject(b->r.thread, 0) != WAIT_OBJECT_0) return false;
+    CloseHandle(b->r.thread);
+    b->r.thread = 0;
+    error = b->error;
+    if (b->selected < 0) {
+        list.clear();
+        if (b->open) {
+            const Vec<Job>& jobs = b->r.plan.jobs;
+            list.reserve(jobs.n);
+            for (int i = 0; i < jobs.n; i++) {
+                const Job& j = jobs[i];
+                list.push({j.target, j.kind, j.w, j.h, j.bytes});
+            }
+        }
+    } else {
+        sample = mv(b->image);
+        b->image = RmComparison();
+    }
+    return true;
+}
+
+void rm_cancel(RmBrowser* b) {
+    if (b) remaster_stop(&b->r);
+}
+
+void rm_close(RmBrowser* b) {
+    if (!b) return;
+    rm_cancel(b);
+    if (b->r.thread) {
+        WaitForSingleObject(b->r.thread, INFINITE);
+        CloseHandle(b->r.thread);
+    }
+    DeleteCriticalSection(&b->r.cs);
+    delete b;
 }

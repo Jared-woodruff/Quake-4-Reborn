@@ -62,7 +62,9 @@ def main():
     exe = os.path.join(BUILD, "Quake4Reborn.exe")
     if not os.path.isfile(exe):
         sys.exit("build first: build.cmd")
-    notes = changelog(version)
+    # Local previews can use the working notes. Publishing a tag still
+    # requires its own dated release entry.
+    notes = changelog("Unreleased" if version.endswith("-dev") and not args.tag else version)
     if not notes:
         sys.exit("CHANGELOG.md has no section for %s" % version)
 

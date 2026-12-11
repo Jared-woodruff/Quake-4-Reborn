@@ -37,6 +37,8 @@ struct PackInfo {
     bool badName = false;   // Quake 4 lists pk4 names through the ANSI code page and can't open this one
     int files = 0;
     int textures = 0, sounds = 0, models = 0, materials = 0, guis = 0, maps = 0, gameplay = 0;
+    int ddsFiles = 0, tgaFiles = 0, programFiles = 0;   // image-only archive inspection
+    bool irregularPath = false;
     Str problem;         // why Quake 4 must not load it; empty when it is fine
 };
 

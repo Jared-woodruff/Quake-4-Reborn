@@ -111,7 +111,8 @@ static Str clean_field(const char* s, int maxLen) {
 }
 
 bool pack_inspect(const char* path, PackInfo& p) {
-    p.readable = p.addon = p.dds = p.normals = false;
+    p.readable = p.addon = p.dds = p.normals = p.irregularPath = false;
+    p.ddsFiles = p.tgaFiles = p.programFiles = 0;
     p.files = p.textures = p.sounds = p.models = p.materials = p.guis = p.maps = p.gameplay = 0;
     p.name.clear(); p.version.clear(); p.author.clear(); p.description.clear(); p.problem.clear();
     u64 size = 0;
@@ -137,6 +138,9 @@ bool pack_inspect(const char* path, PackInfo& p) {
         const Pk4::Entry& e = z.entries[i];
         Str n = e.name.lower();
         for (int k = 0; k < n.len(); k++) if (n.p[k] == '\\') n.p[k] = '/';
+        if (n.empty() || n[0] == '/' || n.find_char(':') >= 0 || n.find("../") >= 0 ||
+            n.find("//") >= 0 || n.starts_with("./") || n.find("/./") >= 0 ||
+            n.starts_with("baseoq4/") || n.len() != str_len(n.c())) p.irregularPath = true;
         if (n.empty() || n[n.len() - 1] == '/') continue;   // folder entry
         if (n.eq("q4reborn/pack.ini")) { manifest = i; continue; }   // the launcher's, not the game's
         p.files++;
@@ -151,7 +155,10 @@ bool pack_inspect(const char* path, PackInfo& p) {
         Str ext = path_ext(n.c());
         if (ext_is(ext, TEX, COUNTOF(TEX))) {
             p.textures++;
+            if (ext.eq(".tga")) ++p.tgaFiles;
             if (ext.eq(".dds")) {
+                ++p.ddsFiles;
+                if (n.starts_with("progimg/")) ++p.programFiles;
                 p.dds = true;
                 // the game's names for bump maps: x_local, and the programs that build them
                 if (n.find("_local") >= 0 || n.find("progimg/heightmap") >= 0 || n.find("progimg/addnormals") >= 0) p.normals = true;

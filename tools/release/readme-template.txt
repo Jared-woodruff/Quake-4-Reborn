@@ -23,8 +23,37 @@ keys when loading, clear Include bindings in the preview.
 Ctrl+Z undoes the last edit and Ctrl+Y redoes it. Even Max out and loading
 a preset take just one step. Reborn keeps up to 32 edits per session.
 
-There is no installer and nothing else to install. It runs on Windows XP SP3
-to Windows 11, 32-bit or 64-bit.
+Try Mods > Remaster Textures > Local to work offline. Choose Effects or
+Reflections, select Refined and open Preview. Drag the divider to compare,
+or choose Sphere to rotate both samples. Apply saves your choices. Start
+remaster builds the pack. Real-ESRGAN is optional and needs Vulkan.
+
+To adjust the lighting, go to Graphics > Atmosphere > Edit lighting.
+Press 1 through 4 to change profiles. Drag to compare, then select Build
+pack. Switch Atmosphere off in Graphics or Mods to restore the lights
+on your next retail launch. For openQ4, select the lighting pack in
+Engine setup > Visual packs.
+
+The launcher and retail features run on Windows XP SP3 through Windows 11,
+32-bit or 64-bit. The launcher needs no installer.
+
+Optional openQ4 support targets the full Windows x64 package of openQ4
+0.15.0 on 64-bit Windows 7 or newer. From Home, select Game Engine, then
+openQ4. Browse to the extracted folder, Apply and press Play openQ4.
+Try Enhanced for soft shadows, GTAO, Ultra SMAA and bloom. Reset leaves
+these choices and the renderer to openQ4. Select Quake 4 and Apply to
+return to retail settings, mod folders and Settings Guard.
+
+Before applying changes, select Test setup > Run test. Reborn starts
+the selected client in a hidden window with a separate test profile.
+Check the renderer, GPU, visual overrides and pack order. Show log opens
+the folder containing the latest report. Back to engine keeps your edits.
+
+Experimental openQ4 support for packs is off by default. Under Engine
+setup > Visual packs, add a DDS or TGA texture pack from Mods. The top
+pack wins for matching paths. Apply saves your selection. This uses
+temporary hard links on NTFS. Avoid editing linked archives during play.
+Turn Use visual packs off to compare without losing your selection.
 
 To check the download, run this command in PowerShell in the download folder.
 
@@ -52,7 +81,9 @@ Removing it
 
 Turn off "Guard outside the launcher" on the Launcher page first. That takes
 the launcher's line back out of autoexec.cfg and deletes q4reborn.cfg. Then
-delete the exe and its data folder. Your original game config is in
+back up the openQ4 subfolder in the launcher data folder to keep your
+openQ4 settings and saves. You can now delete the exe and data folder.
+Your original game config is in
 backups\Quake4Config-original.cfg in the data folder.
 
 

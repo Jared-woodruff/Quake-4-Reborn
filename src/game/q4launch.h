@@ -21,6 +21,7 @@ struct GameSession {
     volatile LONG windowFixes = 0;   // times the borderless style was applied
     volatile LONG stop = 0;
     bool borderless = false;
+    bool openQ4 = false, oqPacks = false;
     Str cmdline;
     int lostWords = 0;          // words at the end of the command line the game didn't keep
     bool openQuote = false;     // it stopped at a quote that isn't closed
@@ -62,5 +63,6 @@ bool q4_create_process(const Q4Install& in, const Str& cmdline, bool dpiFix, DWO
 // the game would have had (current: the variable as the launcher set it,
 // user: the exe's registry layers), without "~", other RunAs* layers or repeats.
 Str q4_invoker_layers(const char* current, const char* user);
+void q4_watch(GameSession& s, HANDLE proc, DWORD pid, bool borderless, bool openQ4);
 bool q4_session_active(const GameSession& s);
 void q4_session_close(GameSession& s);   // after the process exited

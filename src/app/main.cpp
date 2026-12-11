@@ -23,7 +23,7 @@ static const int BASE_W = 1240, BASE_H = 760;
 #define WM_MOUSEHWHEEL 0x020E
 #endif
 
-int selftest_main(const char* dataDir);   // selftest.cpp
+int selftest_main(const char* dataDir, const char* aiDir);   // selftest.cpp
 int remaster_cli_main(const Vec<Str>& args);   // selftest.cpp
 int badge_cli_main(const char* dir);           // selftest.cpp
 
@@ -494,7 +494,7 @@ struct ShotOptions {
 // frame number and positions are in 96-DPI units (they scale with --scale):
 //   move=x,y[,frames]   glide the pointer there (default 12 frames, eased)
 //   mouse=x,y           put the pointer there
-//   click               press and release the left button (with a ripple)
+//   click[=frames]      hold the left button for this many frames (default 1)
 //   wheel=n             turn the mouse wheel n notches (positive = up)
 //   text=string type text into the focused field
 //   key=vk[,ctrl,shift] virtual key code and optional modifiers, for one frame
@@ -542,11 +542,15 @@ static void parse_script(const Str& s, Vec<ShotEvent>& out) {
 static int page_from_name(const Str& n);
 
 static void open_modal(const Str& m) {
-    if (app.modal == MODAL_FIND || app.modal == MODAL_PRESETS || app.modal == MODAL_SHORTCUTS) close_tool();
+    if (tool_modal()) close_tool();
     if (m.ieq("none")) app.modal = MODAL_NONE;
     else if (m.ieq("help")) open_tool(MODAL_SHORTCUTS);
     else if (m.ieq("find")) open_tool(MODAL_FIND);
     else if (m.ieq("presets")) open_tool(MODAL_PRESETS);
+    else if (m.ieq("engine") && app.docs) open_tool(MODAL_ENGINE);
+    else if (m.ieq("visualpacks") && app.docs) { open_tool(MODAL_ENGINE); engine_show_packs(); }
+    else if (m.ieq("studio") && app.docs) open_tool(MODAL_STUDIO);
+    else if (m.ieq("atmosphere") && app.docs) open_tool(MODAL_ATMOSPHERE);
     else if (m.ieq("welcome")) app.modal = MODAL_WELCOME;
     else if (m.ieq("notfound")) app.modal = MODAL_NOTFOUND;
     else if (m.ieq("confirm")) app_open_confirm("Reset everything", "Set every setting to the recommended value at your desktop resolution? Key bindings are kept.", "Reset", CONFIRM_RESET_ALL);
@@ -571,7 +575,7 @@ static void run_script_event(const ShotEvent& e, int f, ShotState& st) {
         st.glideLen = 0;
     } else if (e.cmd.ieq("click")) {
         ui.in.down[0] = true; ui.in.pressed[0] = true;
-        st.releaseAt = f + 1;
+        st.releaseAt = f + (a.n ? rt_clamp(a[0].to_int(), 1, 10000) : 1);
         st.rippleAt = f; st.rippleX = ui.in.mx; st.rippleY = ui.in.my;
     } else if (e.cmd.ieq("wheel")) ui.in.wheel = e.arg.to_float();
     else if (e.cmd.ieq("text")) {
@@ -691,7 +695,7 @@ int app_main() {
     if (argv) LocalFree(argv);
 
     ShotOptions shot;
-    Str dataDir, selftestDir, badgeDir;
+    Str dataDir, selftestDir, badgeDir, testAI;
     bool selftest = false;
     for (int i = 0; i < args.n; i++) {
         const Str& a = args[i];
@@ -727,12 +731,13 @@ int app_main() {
         }
         else if (a.ieq("--data") && more) dataDir = args[++i];
         else if (a.ieq("--selftest")) { selftest = true; if (more && !args[i + 1].starts_with("--")) selftestDir = args[++i]; }
+        else if (a.ieq("--test-esrgan") && more) testAI = args[++i];
         else if (a.ieq("--remaster") && more) return remaster_cli_main(args);
         else if (a.ieq("--badge") && more) badgeDir = args[++i];
     }
     if (shot.scale < 0.5f || shot.scale > 4) shot.scale = 1;
     if (!dataDir.empty()) q4r_set_data_dir(dataDir.c());
-    if (selftest) return selftest_main(selftestDir.c());
+    if (selftest) return selftest_main(selftestDir.c(), testAI.c());
     if (!badgeDir.empty()) return badge_cli_main(badgeDir.c());
 
     TimePeriodFn tbegin = sys_fn<TimePeriodFn>("winmm.dll", "timeBeginPeriod");

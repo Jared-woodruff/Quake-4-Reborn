@@ -8,6 +8,56 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-12
+
+Compare textures in **Material Studio**, tune the lighting in **Atmosphere**
+and try Vulkan or OpenGL with **openQ4**. Retail Quake 4 remains the default.
+You can keep your existing launcher data when upgrading.
+
+### Added
+
+- **Engine setup** can start an existing openQ4 Windows x64 installation
+  with separate settings and saves. Retail Quake 4 stays the default.
+  Choose Vulkan or OpenGL, try **Classic** or **Enhanced**, or tune
+  shadows, ambient occlusion, SMAA, bloom and motion blur individually.
+  **In game** leaves each choice to openQ4.
+- **Test setup** runs the selected openQ4 client in a hidden window
+  before you apply a change. Check the active renderer and GPU, verify
+  visual overrides and confirm pack order in a separate test profile.
+- **Visual packs** for openQ4 are experimental. Link selected DDS and
+  TGA packs on NTFS, including Atmosphere and Material Studio output.
+  Set an independent priority, inspect shared paths and suspend all
+  packs without losing the order.
+- **Atmosphere** lets you try four lighting profiles and adjust power,
+  spread and warmth. Drag the divider across a simulated loading bay or
+  compare the actual light maps. Reborn saves the result as an editable
+  pack you can switch off in Graphics or Mods.
+- **Material Studio** compares one texture from your game with the finished
+  texture before you build a pack. Drag the divider, zoom, rotate two samples
+  together or move the light over a normal map. Search the list and skip
+  individual textures. See the estimated pack size and texture memory.
+- **Effects** and **Reflections** are separate remaster categories.
+- **Local** enlarges textures on the CPU with Lanczos filtering. It works
+  offline without Real-ESRGAN. Both upscalers offer **Classic**, **Refined**
+  and **Strong** finishes. The last two adjust surface relief and highlights
+  and preserve bright edges in transparent effects when seen at a distance.
+
+### Changed
+
+- Carry on remembers the upscaler, finish and skipped textures from the
+  unfinished job. Previous Classic jobs can still resume.
+- Search for Material Studio, the upscaler, a remaster group or detail level
+  with **Ctrl+F**.
+
+### Fixed
+
+- Pack changes now wait for both engines to close, including when you
+  reopen Reborn during an openQ4 session.
+- Remasters check every part before replacing a previous build. An
+  unrelated pack with a matching filename stays in your library.
+- Reborn checks filenames in saved remaster jobs and rejects incomplete
+  PK4 directory listings.
+
 ## [1.2.0] - 2026-12-12
 
 The redesigned launcher shows your current settings and the **Max out**
@@ -192,7 +242,8 @@ The first release.
 - One 32-bit exe with no runtime to install, for Windows XP SP3 to
   Windows 11.
 
-[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.0.0

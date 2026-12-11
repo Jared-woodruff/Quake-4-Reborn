@@ -85,6 +85,8 @@ static void catalog() {
     }
     const char* on = "On";
     const char* off = "Off";
+    add(P_SETTINGS, "set_engine", "Game Engine", "Quake 4", app.oq.active ? "openQ4" : "Retail",
+        "openQ4 engine visual packs renderer Vulkan OpenGL bloom motion blur GTAO HBAO SSAO SMAA soft shadows");
     add(P_SETTINGS, "set_dir", "Game Folder", "Installation", "", "browse detect path");
     add(P_SETTINGS, "set_policy", "After You Play", "Session report",
         app.policy == POLICY_ASK ? "Ask" : app.policy == POLICY_KEEP ? "Keep" : "Restore", "guard changes");
@@ -100,8 +102,13 @@ static void catalog() {
     add(P_SETTINGS, "set_backups", "Config Backups", "Recovery", "", "restore original config");
     add(P_SETTINGS, "set_reimport", "Re-import from Quake 4", "Recovery", "", "import config");
     add(P_SETTINGS, "set_reset", "Reset Everything", "Recovery", "", "defaults");
+    add(P_GRAPHICS, "light_pack", "Atmosphere", "Lighting", "", "light map mood warmth spill spread fixtures foundry cold steel blacksite beacon");
     add(P_MODS, "pack_add", "Add Packs", "Asset packs", "", "install texture pk4 zip");
-    if (!app.esrganWhyNot || app.docs) add(P_MODS, "rm_esrgan", "Real-ESRGAN", "Texture remaster", "", "upscale");
+    // Keep the 1.2 Real-ESRGAN pin on the row that is visible with either upscaler.
+    add(P_MODS, "rm_esrgan", "Upscaler", "Texture remaster", app.rmAI ? "Real-ESRGAN" : "Local", "Real-ESRGAN Lanczos GPU CPU");
+    add(P_MODS, "rm_what", "What to Remaster", "Texture remaster", rm_preset(app.rmPreset).label, "effects decals reflections environment");
+    add(P_MODS, "rm_detail", "Detail", "Texture remaster", app.rmScale == 4 ? "4x" : "2x", "texture scale");
+    add(P_MODS, "rm_style", "Material Studio", "Texture remaster", rm_style(app.rmStyle), "compare preview finish normal specular");
 }
 
 static void filter(u32 keep = 0) {

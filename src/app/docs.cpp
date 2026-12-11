@@ -41,6 +41,7 @@ void docs_setup() {
     in.version = "1.4.3";
     in.hasMP = true;
     app.inst = in;
+    app.oq = OqSettings();
     app.found.clear();
     app.found.push(in);
     app.gameLang = "english";
@@ -177,4 +178,79 @@ const CpuRamInfo& app_cpu_ram() {
     c.cores = 6;
     c.ramMB = 16384;
     return c;
+}
+
+// Original, procedural samples for the guide. No game textures or player
+// data enter documentation. Both sides use the same fictional design.
+#include "core/resample.h"
+void docs_materials(Vec<RmEntry>& list) {
+    static const char* names[] = { "service_hatch", "service_hatch_local", "service_hatch_s",
+        "conduit_03", "conduit_03_local", "airlock_seal", "airlock_bolts", "carbon_panels" };
+    for (int i = 0; i < COUNTOF(names); ++i)
+        list.push({Str::fmt("textures/foundry/%s.dds",names[i]), i % 3, 1024, 1024, 699176});
+}
+
+void docs_material_preview(const RmEntry& entry, int index, int style, RmComparison& sample) {
+    sample.index = index;
+    sample.style = style;
+    sample.memory = entry.bytes - 128;
+    Image& im = sample.result;
+    im.alloc(entry.w,entry.h);
+    Canvas c;
+    c.bind(im);
+    c.clear(rgba(20,24,23));
+    for (int i = 0; i < 4; ++i) {
+        float x = 256.0f*i;
+        c.fill_chamfer_grad_v(RectF(x+5,20,246,984),17,rgba(115,118,111),rgba(45,54,50));
+        c.stroke_chamfer(RectF(x+8,23,240,978),16,4,rgba(160,160,148));
+    }
+    RectF panel(94,267,836,490);
+    c.shadow_rect(panel,26,32,rgba(0,0,0,225));
+    c.fill_chamfer_grad_v(panel,56,rgba(121,129,124),rgba(30,37,34),15);
+    c.stroke_chamfer(panel,56,6,rgba(10,15,14),15);
+    c.stroke_chamfer(panel.inset(10),51,3,rgba(177,178,162),15);
+    RectF inset = panel.inset(49);
+    c.fill_chamfer(inset,30,rgba(16,20,18),15);
+    c.stroke_chamfer(inset,30,6,rgba(6,10,9),15);
+    c.push_clip(inset.inset(34,11));
+    for (int i = -2; i < 10; i++) {
+        float x = 160.0f + 84*i;
+        V2 a[] = {{x,322},{x+42,322},{x+90,388},{x+48,388}};
+        c.fill_poly(a,4,rgba(202,124,32));
+    }
+    c.pop_clip();
+    c.fill_chamfer_grad_v(RectF(147,383,730,304),32,rgba(117,119,105),rgba(35,46,40),15);
+    c.fill_chamfer(RectF(205,429,614,208),23,rgba(11,15,14),15);
+    for (int i = 0; i < 8; i++) {
+        RectF l(231,443+i*23.0f,562,16);
+        c.fill_chamfer_grad_v(l,5,rgba(101,108,95),rgba(26,29,27));
+        c.fill_rect(RectF(l.x+7,l.y+1,l.w-14,1),rgba(171,172,156));
+    }
+    for (int i = 0; i < 4; i++) {
+        float x = (i%2) ? 851.0f : 173.0f, y = (i/2) ? 643.0f : 423.0f;
+        c.fill_circle(x,y,17,rgba(25,27,24));
+        c.fill_circle(x,y-2,12,rgba(132,131,118));
+        c.line(x-6,y+4,x+6,y-8,4,rgba(23,27,23));
+    }
+    c.fill_chamfer_grad_v(RectF(386,459,252,142),17,rgba(144,146,131),rgba(27,33,33));
+    c.stroke_chamfer(RectF(386,459,252,142),17,5,rgba(14,17,14));
+    c.fill_chamfer(RectF(398,471,228,118),10,rgba(38,46,40));
+    draw_text_in(c,font_get(FACE_DISPLAY,49),RectF(398,471,228,84),"07",rgba(213,209,183),ALIGN_CENTER,7);
+    RectF led(435,558,154,8);
+    c.glow_rect(led,23,rgba(163,233,48,180));
+    c.fill_rect(led,rgba(194,249,78));
+    u32 seed = 2839;
+    for (int i = im.px.n - 1; i >= 0; i--) {
+        seed = seed * 1664525u + 1013904223u;
+        u32& p = im.px[i];
+        int noise = (int)(seed >> 27) - 16;
+        if (entry.kind == MAT_NORMAL) {
+            int dx = col_g(p)-col_g(im.px[rt_max(0,i-1)]);
+            int dy = col_g(p)-col_g(im.px[rt_max(0,i-im.w)]);
+            p = rgba(rt_clamp(128+dx,0,255),rt_clamp(128+dy,0,255),246);
+        } else if (entry.kind == MAT_SPECULAR) p = rgba(col_g(p),col_g(p),col_g(p));
+        else p = col_mul(p,1+noise*0.009f);
+    }
+    resample(im,512,512,RS_BOX,sample.original);
+    rm_detail(im,entry.kind,style,2,false);
 }

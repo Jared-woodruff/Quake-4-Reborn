@@ -117,7 +117,8 @@ void history_step(int delta) {
 bool history_visible() { return history.steps.n > 1 && !app.modal && !ui.modal; }
 
 RectF history_rect() {
-    return RectF(app.bw * 0.5f - S(120), S(6), S(240), S(32));
+    // Leave the title, development version and F1 shortcut room on narrow windows.
+    return RectF(rt_max(S(418), app.bw * 0.5f - S(120)), S(6), S(240), S(32));
 }
 
 void draw_history() {
@@ -141,6 +142,11 @@ void draw_history() {
     }
 }
 
+bool tool_modal() {
+    return app.modal == MODAL_ENGINE || app.modal == MODAL_FIND || app.modal == MODAL_PRESETS || app.modal == MODAL_STUDIO ||
+           app.modal == MODAL_ATMOSPHERE || app.modal == MODAL_SHORTCUTS;
+}
+
 void open_tool(int modal) {
     app.modal = modal;
     app.modalT = 0;
@@ -149,13 +155,19 @@ void open_tool(int modal) {
     ui.focus = ui.active = ui.popupId = ui.capturing = 0;
     ui.in.pressed[0] = false;   // opening click belongs to the navigation rail
     ui.editing = 0;
-    if (modal == MODAL_FIND) find_begin();
+    if (modal == MODAL_ENGINE) engine_begin();
+    else if (modal == MODAL_STUDIO) studio_begin();
+    else if (modal == MODAL_ATMOSPHERE) atmosphere_begin();
+    else if (modal == MODAL_FIND) find_begin();
     else if (modal == MODAL_PRESETS) presets_begin();
     ui.visibleFocus = ui.focus;
     ui.request_frames();
 }
 
 void close_tool() {
+    if (app.modal == MODAL_ENGINE) engine_end();
+    if (app.modal == MODAL_STUDIO) studio_end();
+    if (app.modal == MODAL_ATMOSPHERE) atmosphere_end();
     app.modal = MODAL_NONE;
     ui.focus = ui.active = 0;
     ui.request_frames();

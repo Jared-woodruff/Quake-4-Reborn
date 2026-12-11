@@ -16,6 +16,7 @@
 #include "game/q4material.h"
 #include "game/q4remaster.h"
 #include "game/q4badge.h"
+#include "game/q4atmosphere.h"
 #include "resource.h"
 
 static Str g_log, g_logPath;
@@ -784,6 +785,484 @@ static void shipped_jobs(const Str& plan, const char* op, int& shipped, int& wit
     }
 }
 
+static bool wait_preview(RmBrowser* b, Vec<RmEntry>& list, RmComparison& image, Str& err) {
+    double start = sys_time();
+    while (b && sys_time() - start < 40) {
+        if (rm_poll(b, list, image, err)) return err.empty();
+        Sleep(10);
+    }
+    return false;
+}
+
+static void engine_checks(const Str& root, const Q4Install& retail) {
+    say("---- openQ4");
+    const Str tmp = path_join(root.c(),Str::fmt("engine test %u-%u",GetCurrentProcessId(),(unsigned)sys_time()).c());
+    const Str dir = path_join(tmp.c(),"Windows x64");
+    const Str base = path_join(dir.c(),"baseoq4");
+    const Str data = path_join(tmp.c(),"Reborn data");
+    const Str home = oq_home(data.c());
+    const Str startup = path_join(home.c(),"baseoq4\\autoexec.cfg");
+    fs_mkdirs(base.c());
+    auto add = [&](const char* file, const char* contents = "fixture") {
+        return fs_write_text(path_join(dir.c(),file).c(),Str(contents));
+    };
+
+    OqInstall pkg = oq_inspect(base.c());
+    check(!pkg.ok() && pkg.problem.find(OQ_CLIENT) >= 0, "missing openQ4 client identifies the right executable");
+    add(OQ_CLIENT);
+    add("VERSION.txt","openQ4 v0.15.0\n");
+    add("OpenAL32.dll");
+    add("renderer-gl_x64.dll");
+    add("baseoq4\\game-mp_x64.dll");
+    add("baseoq4\\game-sp_x64.dll");
+    add("baseoq4\\mod.json");
+    add("baseoq4\\pak0.pk4");
+    add("baseoq4\\pak1.pk4");
+    add("baseoq4\\pak2.pk4","");
+    pkg = oq_inspect(dir.c());
+    check(pkg.client && !pkg.modules && pkg.problem.find("renderer-vk") >= 0, "openQ4 checks both renderer modules");
+    add("renderer-vk_x64.dll");
+    pkg = oq_inspect(dir.c());
+    check(pkg.modules && !pkg.content && pkg.problem.find("pak2.pk4") >= 0, "openQ4 flags empty or missing content");
+    add("baseoq4\\pak2.pk4");
+    pkg = oq_inspect(base.c());
+    check(pkg.ok() && pkg.dir == dir && pkg.version == "0.15.0", "selecting baseoq4 finds the package root and version");
+
+    bool voices = false;
+    Q4Install game;
+    game.ok = true;
+    game.dir = dir;
+    fs_mkdirs(path_join(dir.c(),"q4base").c());
+    for (int i = 1; i <= 21; ++i) add(Str::fmt("q4base\\pak%03d.pk4",i).c());
+    check(oq_game_data(game,&voices).find("pak022.pk4") >= 0, "missing retail data identifies the specific game archive");
+    add("q4base\\pak022.pk4");
+    add("q4base\\zpak_english_01.pk4");
+    check(oq_game_data(game,&voices).empty() && !voices, "a language patch alone is not a voice archive");
+    add("q4base\\zpak_french.pk4");
+    check(oq_game_data(game,&voices).empty() && voices, "retail data accepts a non-English voice archive");
+
+    Ini ini;
+    OqSettings s;
+    oq_read(ini,s);
+    Str cmd, err;
+    check(!s.active && !oq_command(s,retail,data.c(),cmd,err) && cmd.empty(), "an existing retail setup stays on Quake 4");
+    s.active = true;
+    s.dir = base;
+    Str expected = Str::fmt("\"%s\" +set fs_basepath \"%s\" +set fs_homepath \"%s\" +set fs_savepath \"%s\"",
+                            pkg.exe.c(),retail.dir.c(),home.c(),home.c());
+    check(oq_command(s,retail,data.c(),cmd,err) && cmd == expected && !fs_dir_exists(home.c()),
+          "default openQ4 command quotes each path and leaves first-run settings alone",err.c());
+    s.values[OQ_API] = 2;
+    oq_set_look(s,OQ_ENHANCED);
+    oq_write(ini,s);
+    OqSettings loaded;
+    oq_read(ini,loaded);
+    check(loaded.active && loaded.dir == base && str_ieq(oq_look_name(loaded),"Enhanced") &&
+          oq_command(loaded,retail,data.c(),cmd,err) && cmd == expected +
+          " +set r_renderApi vulkan +set r_shadows 1 +set r_useShadowMap 1 +set r_shadowMapFilterMode 2"
+          " +set r_shadowMapPointLights 1 +set r_shadowMapCSM 1 +set r_ssao 1 +set r_ssaoMethod 2"
+          " +set r_postAA 3 +set r_bloom 1 +set r_motionBlur 0",
+          "Enhanced round trip uses only openQ4 launch options and keeps the renderer");
+
+    OqTest draft;
+    draft.draft = loaded;
+    draft.token = "Q4R_TEST_42_17";
+    const Str init = "Q4R_TEST_42_17\n--- Common Initialization Complete ---\r\nGL_RENDERER: Example GPU\r\n";
+    const Str api = "Renderer API: requested=vulkan active=vulkan disposition=module\n";
+    const Str settings =
+        "\"r_shadows\" is:\"1\"^7 default:\"1\"\n\"r_useShadowMap\" is:\"1\"^7 default:\"0\"\n"
+        "\"r_shadowMapFilterMode\" is:\"2\"\n\"r_shadowMapPointLights\" is:\"1\"\n\"r_shadowMapCSM\" is:\"1\"\n"
+        "\"r_ssao\" is:\"1\"\n\"r_ssaoMethod\" is:\"2\"\n\"r_postAA\" is:\"3\"\n\"r_bloom\" is:\"1\"\n";
+    const Str finish = "\"r_motionBlur\" is:\"0\"^7 default:\"1\"\nQ4R_TEST_42_17 \r\n";
+    OqTest report = draft;
+    Str diagnostics = oq_test_args(draft);
+    check(diagnostics.find("+set r_hiddenWindow 1") >= 0 && diagnostics.find("+gfxInfo +path") >= 0 &&
+          diagnostics.find("+r_shadowMapCSM +r_ssao +r_ssaoMethod") >= 0 &&
+          diagnostics.ends_with("+echo Q4R_TEST_42_17 +quit") && cmd.find("+quit") < 0,
+          "only diagnostic launches request a hidden window, active options and automatic exit");
+    oq_test_read(report,init+api+settings+finish,0);
+    check(report.status == OQT_OK && report.renderer == "Vulkan" && report.device == "Example GPU" &&
+          report.matched == 5 && report.effects == 5,"startup check confirms all explicit visual arguments");
+    report = draft;
+    oq_test_read(report,init+"Renderer API: requested=vulkan active=gl disposition=module\n"+settings+finish,0);
+    check(report.status == OQT_WARNING && report.renderer == "OpenGL","report the actual renderer on fallback");
+    report = draft;
+    oq_test_read(report,init+api+settings+"\"r_motionBlur\" is:\"1\"^7 default:\"0\"\nQ4R_TEST_42_17\n",0);
+    check(report.status == OQT_WARNING && report.matched == 4 && report.note.find("Motion blur") >= 0,
+          "check current settings independently of printed defaults");
+    report = draft;
+    oq_test_read(report,init+api+"+echo Q4R_TEST_42_17\nQ4R_TEST_42_170\n",0);
+    check(report.status == OQT_FAILED && !report.completed, "stale or partial test markers cannot pass");
+    report = draft;
+    oq_test_read(report,init+api+settings+finish,1);
+    check(report.status == OQT_FAILED, "even a complete report requires a clean process exit");
+    report = OqTest();
+    report.token = draft.token;
+    oq_test_read(report,init+api+finish,0);
+    check(report.status == OQT_OK && !report.effects,"In game leaves visual settings out of verification");
+    oq_set_look(s,OQ_CLASSIC);
+    check(oq_command(s,retail,data.c(),cmd,err) && cmd == expected +
+          " +set r_renderApi vulkan +set r_shadows 1 +set r_useShadowMap 0 +set r_ssao 0"
+          " +set r_postAA 2 +set r_bloom 0 +set r_motionBlur 0", "Classic keeps stencil shadows and high SMAA");
+    oq_set_look(s,OQ_DEFAULT);
+    oq_write(ini,s);
+    ini.set_int("openQ4","renderer",99);
+    ini.set_int("openQ4","occlusion",-1);
+    oq_read(ini,s);
+    check(oq_command(s,retail,data.c(),cmd,err) && cmd == expected, "Reset and invalid values defer to openQ4");
+    s.dir = dir + "\" +exec bad.cfg";
+    check(!oq_command(s,retail,data.c(),cmd,err) && cmd.empty(), "openQ4 rejects malformed paths");
+    s.dir = dir;
+    Str overlap = path_join(base.c(),"settings");
+    check(!oq_command(s,retail,overlap.c(),cmd,err) && !oq_command(s,retail,path_join(retail.dir.c(),"q4base").c(),cmd,err),
+          "openQ4 profile cannot overlap engine or retail content");
+    Str contents;
+    check(oq_prepare(data.c(),err) && fs_read_text(startup.c(),contents) && contents.find("//") == 0 &&
+          contents.find("q4reborn.cfg") < 0, "openQ4 gets an independent startup file before first launch");
+    Str mine = "// personal openQ4 settings\r\nseta sys_lang english\r\n";
+    check(fs_write_text(startup.c(),mine) && oq_prepare(data.c(),err) && fs_read_text(startup.c(),contents) && contents == mine,
+          "a player's existing openQ4 autoexec is preserved byte for byte");
+}
+
+static void visual_pack_checks(const Str& root, const Q4Install& retail) {
+    say("---- openQ4 visual packs");
+    Str data = path_join(root.c(),Str::fmt("visuals %u-%u",GetCurrentProcessId(),(unsigned)(sys_time()*1000)).c());
+    if (!CreateDirectoryW(WBuf(data),0)) { check(false,"create a private visual pack fixture"); return; }
+    PackLibrary lib;
+    pack_library_init(lib,data.c());
+    fs_mkdirs(lib.onDir.c());
+    fs_mkdirs(lib.offDir.c());
+    Str cache = oq_cache(data.c()), base = path_join(cache.c(),"baseoq4");
+    Str a = path_join(lib.onDir.c(),"010_overlays.pk4");
+    Str b = path_join(lib.offDir.c(),"004_surfaces.pk4");
+    Str mixed = path_join(lib.onDir.c(),"020_mixed.pk4");
+    Str broken = path_join(lib.offDir.c(),"030_wrapped.pk4");
+    Vec<Image> mip;
+    for (int size = 4; size; size /= 2) {
+        Image& im = mip.push();
+        im.alloc(size,size);
+        for (int i = 0; i < im.px.n; i++) im.px[i] = rgba(25,115,182,133);
+    }
+    Vec<Pk4File> files;
+    auto image = [&](const char* path,int fmt) {
+        Pk4File& file = files.push();
+        file.name = path;
+        dds_encode(mip,fmt,file.data);
+    };
+    image("textures/panel.dds",DDS_DXT1);
+    image("gfx/effects/steam.dds",DDS_DXT5);
+    image("progimg/addnormals/panel_local.dds",DDS_RXGB);
+    add_file(files,"q4reborn/pack.ini","[pack]\nname=Overlay surfaces\n");
+    pk4_write_stored(a.c(),files);
+    files.clear();
+    Pk4File& file = files.push();
+    file.name = "gfx/lights/pool.tga";
+    tga_encode(mip[0],false,file.data);
+    pk4_write_stored(b.c(),files);
+    image("TEXTURES\\PANEL.dds",DDS_DXT5);
+    Str extra = path_join(lib.offDir.c(),"001_detail.pk4");
+    pk4_write_stored(extra.c(),files);
+    add_file(files,"autoexec.cfg","// unintended config");
+    pk4_write_stored(mixed.c(),files);
+    files.clear();
+    image("textures/../invalid.dds",DDS_DXT1);
+    pk4_write_stored(broken.c(),files);
+    pack_scan(lib,false);
+    int i = pack_find_id(lib,"overlays");
+    check(i >= 0 && !oq_pack_problem(lib.packs[i]) && lib.packs[i].ddsFiles == 3 && lib.packs[i].programFiles == 1,
+          "texture-only DDS pack counts direct and precomputed images separately");
+    OqSettings s;
+    s.active = true;
+    s.dir = path_join(data.c(),"client");
+    OqPacks& sel = s.packs;
+    sel.ids.push(Str("surfaces"));
+    sel.ids.push(Str("overlays"));
+    Str err,cmd;
+    bool dds = false;
+    check(oq_mount(sel,data.c(),dds,err) && !fs_dir_exists(cache.c()) &&
+          oq_command(s,retail,data.c(),cmd,err) && cmd.find("fs_cachepath") < 0,
+          "suspended visual packs leave the filesystem and launch command alone");
+    sel.enabled = true;
+    OqPacks order = sel;
+    order.ids.push(Str("detail"));
+    OqOverlap result;
+    oq_pack_conflicts(order,lib,result);
+    check(!result.partial && result.shared == 2 && result.rows.n == 3 && result.rows[2].overridden == 2 &&
+          result.rows[2].winner == 0 && result.rows[2].path == "gfx/lights/pool.tga",
+          "conflicts fold case and slash direction and identify the higher priority pack");
+    order.ids.remove(2);
+    order.ids.insert(0,Str("detail"));
+    oq_pack_conflicts(order,lib,result);
+    check(result.shared == 2 && result.rows[0].overridden == 0 && result.rows[1].winner == 0 &&
+          result.rows[2].winner == 0 && result.rows[2].path == "textures/panel.dds",
+          "changing the order updates both winners without renaming retail packs");
+    Ini ini;
+    oq_write(ini,s);
+    OqSettings restored;
+    oq_read(ini,restored);
+    check(restored.packs.active() && restored.packs.ids.n == 2 && restored.packs.ids[0] == "surfaces" &&
+          restored.packs.ids[1] == "overlays" && oq_command(restored,retail,data.c(),cmd,err) &&
+          cmd.find((" +set fs_cachepath \"" + cache + "\"").c()) >= 0 && cmd.find("fs_devpath") < 0,
+          "openQ4 remembers its own highest-first order and quotes the private cache");
+    const char* invalid[] = {"mixed","wrapped","missing"};
+    for (const char* id : invalid) {
+        sel.ids.push(Str(id));
+        check(!oq_mount(sel,data.c(),dds,err) && !err.empty() && !fs_dir_exists(cache.c()),
+              "invalid selection rejected before mounting anything",id);
+        sel.ids.pop();
+    }
+    if (oq_unsupported()) return;
+    Str scratch = path_join(data.c(),"checks");
+    OqTest draft;
+    draft.requested = 2;
+    draft.token = "DONE";
+    if (oq_mount(sel,scratch.c(),dds,err,data.c(),&draft.paths) && draft.paths.n == 2) {
+        Str header = "--- Common Initialization Complete ---\nGL_RENDERER: Test GPU\nRenderer API: requested=best active=gl disposition=module\nCurrent search path:\n";
+        Str first = draft.paths[0]+" (1 files)\n", second = draft.paths[1]+" (4 files)\n";
+        OqTest report = draft;
+        oq_test_read(report,header+first+second+"DONE\n",0);
+        check(report.status == OQT_OK && report.seen == 2 && report.ordered && !fs_dir_exists(cache.c()),
+              "test links use a separate cache and the player's exact priority");
+        report = draft;
+        oq_test_read(report,header+second+first+"DONE\n",0);
+        check(report.status == OQT_WARNING && !report.ordered,"warn when the client lists archives in reverse");
+        report = draft;
+        oq_test_read(report,header+first+first+"D:\\other\\"+path_file(draft.paths[1].c())+" (4 files)\nDONE\n",0);
+        check(report.status == OQT_WARNING && report.seen == 1,"duplicate and unrelated paths cannot mask missing archives");
+        check(oq_unmount(scratch.c()) && fs_exists(a.c()) && fs_exists(b.c()),"test cleanup keeps both source archives");
+    } else check(false,"create scratch test links",err.c());
+    bool ok = oq_mount(sel,data.c(),dds,err);
+    Vec<Str> names;
+    fs_list(base.c(),names,false);
+    check(ok && dds && names.n == 2,"link a retail-disabled pack above a retail-enabled pack",err.c());
+    if (!ok || names.n != 2) return;
+    Pk4 pk;
+    Vec<u8> bytes;
+    Image decoded;
+    ok = pk.open(path_join(base.c(),names[0].c()).c()) && pk.entries.n == 4 &&
+         pk.read(pk.find("progimg/addnormals/panel_local.dds"),bytes) && dds_decode(bytes.d,bytes.n,decoded);
+    pk.close();
+    ok = ok && pk.open(path_join(base.c(),names[1].c()).c()) && pk.entries.n == 1 &&
+         pk.read(pk.find("gfx/lights/pool.tga"),bytes) && tga_decode(bytes.d,bytes.n,decoded);
+    pk.close();
+    check(ok && fs_exists(a.c()) && fs_exists(b.c()),"cache order and decoded images match the selected sources");
+    sel.ids.pop();
+    check(oq_mount(sel,data.c(),dds,err) && !dds && fs_list(base.c(),names,false) && names.n == 1,
+          "recover stale links after closing on Play and leave DDS settings alone for TGA");
+    if (!names.n) return;
+    Str linked = path_join(base.c(),names[0].c());
+    Str sentinel = "a separate file at an old link name",read;
+    ok = DeleteFileW(WBuf(linked)) && fs_write_text(linked.c(),sentinel);
+    check(ok && !oq_unmount(data.c()) && !oq_mount(sel,data.c(),dds,err) &&
+          fs_read_text(linked.c(),read) && read == sentinel && fs_exists(b.c()),
+          "unrelated replacements survive cleanup and prevent a partial launch");
+    if (ok) fs_delete(linked.c());
+    check(oq_mount(sel,data.c(),dds,err) && oq_unmount(data.c()) && fs_list(base.c(),names,false) &&
+          !names.n && fs_exists(a.c()) && fs_exists(b.c()),"unmount removes only temporary links");
+    pk4_write_stored(b.c(),files);
+    check(!oq_mount(sel,data.c(),dds,err),"re-check pack contents when an archive changes after selection");
+}
+
+static void atmosphere_checks(const Str& root, const Q4Install& game) {
+    say("---- Atmosphere");
+    Image ramp, result;
+    ramp.alloc(256,1);
+    for (int i = 0; i < 256; ++i) ramp.px[i] = rgba(i,i,i,255-i);
+    light_grade(ramp,LightMix(),result);
+    check(!memcmp(ramp.px.d,result.px.d,256*4),"neutral power, spread and warmth preserve every input level");
+    bool pass = true;
+    for (int s = -100; s <= 100; s += 50) for (int t = -100; t <= 100; t += 50) {
+        light_grade(ramp,{100,s,t},result);
+        pass &= result.px[0] == ramp.px[0];
+        for (int i = 1; i < 256; i++) {
+            u32 a = result.px[i-1], b = result.px[i];
+            pass &= col_r(a) <= col_r(b) && col_g(a) <= col_g(b) && col_b(a) <= col_b(b) && col_a(b) == 255-i;
+        }
+    }
+    check(pass,"spread and warmth preserve black cutouts, alpha and channel order");
+    light_grade(ramp,LIGHT_LOOKS[0].mix,result);
+    bool warm = col_r(result.px[128]) > col_b(result.px[128]);
+    light_grade(ramp,LIGHT_LOOKS[1].mix,result);
+    check(warm && col_r(result.px[128]) < col_b(result.px[128]),"Foundry and Cold Steel shift neutral light in opposite directions");
+
+    Vec<LightMap> maps;
+    Str err;
+    volatile LONG stop = 1;
+    check(!light_scan(game,"english",maps,err,&stop) && !maps.n,"a cancelled scan yields no partial list");
+    bool ok = light_scan(game,"english",maps,err);
+    check(ok && maps.n >= 8,"room and fixture projections found in the game archives",Str::fmt("%d maps",maps.n).c());
+    if (!ok) return;
+    Str folder = path_join(root.c(),Str::fmt("lights-%u-%u",GetCurrentProcessId(),(unsigned)(sys_time()*1000)).c());
+    if (!CreateDirectoryW(WBuf(folder),0)) { check(false,"create an isolated lighting library"); return; }
+    PackLibrary lib;
+    pack_library_init(lib,folder.c());
+    lib.recycle = false;
+    LightMix mix = LIGHT_LOOKS[0].mix, read;
+    check(!light_install(lib,maps,LightMix(),0,0,err) && !light_install(lib,maps,{150,0,0},0,0,err),
+          "neutral and out-of-range recipes cannot overwrite a pack");
+    ok = light_install(lib,maps,mix,0,0,err);
+    check(ok && lib.packs.n == 1 && lib.packs[0].enabled && !lib.packs[0].dds &&
+          lib.packs[0].textures == maps.n && light_recipe(lib.packs[0],read) && read == mix,
+          "the lighting pack enables in the scratch library with its editable settings",err.c());
+    if (!ok || lib.packs.n != 1) return;
+    int order = lib.packs[0].order;
+    Pk4 z;
+    ok = z.open(lib.packs[0].path.c()) && z.entries.n == maps.n+1;
+    for (int i = 0; ok && i < maps.n; i++) {
+        Vec<u8> bytes;
+        Image packed;
+        const LightMap& m = maps[i];
+        light_grade(m.original,mix,result);
+        ok = z.read(z.find(m.path.c()),bytes) && tga_decode(bytes.d,bytes.n,packed) &&
+            packed.w == result.w && packed.h == result.h && !memcmp(packed.px.d,result.px.d,result.px.n*4);
+    }
+    check(ok && z.find("gfx/lights/flashlight5.tga") < 0 && z.find("gfx/lights/fog_circle_01.tga") < 0 &&
+          z.find("gfx/lights/squarelight1a.tga") < 0,"every packed light matches its preview and excludes fog, falloff strips and flashlight");
+    z.close();
+    Str args;
+    Vec<Fix> forced;
+    check(pack_launch_args(lib,args,forced,err) && args.find("fs_devpath") >= 0 && !forced.n,
+          "Atmosphere loads through the library without forcing texture compression");
+    if (!oq_unsupported()) {
+        OqPacks lights;
+        lights.enabled = true;
+        lights.ids.push(Str(ATMOSPHERE_ID));
+        bool dds = true;
+        check(oq_mount(lights,folder.c(),dds,err) && !dds && oq_unmount(folder.c()) &&
+              light_recipe(lib.packs[0],read) && read == mix,
+              "Atmosphere links into openQ4 without changing the light recipe or forcing DDS",err.c());
+    }
+    LightMix edit{91,-73,29};
+    ok = pack_set_enabled(lib,0,false,err) && light_install(lib,maps,edit,&mix,0,err);
+    check(ok && lib.packs.n == 1 && !lib.packs[0].enabled && lib.packs[0].order == order &&
+          light_recipe(lib.packs[0],read) && read == edit,"updating a disabled pack keeps its priority and saves a custom look",err.c());
+    check(!light_install(lib,maps,mix,&mix,0,err) && lib.packs.n == 1 && light_recipe(lib.packs[0],read) && read == edit,
+          "a stale editor cannot replace a newer recipe");
+    args.clear();
+    check(pack_launch_args(lib,args,forced,err) && args.empty() && !forced.n,"switching off the pack restores the original launch arguments");
+    if (lib.packs.n == 1) pack_remove(lib,0,0,err);
+    Vec<Pk4File> files;
+    add_file(files,"textures/test.tga","third party");
+    Str other = path_join(lib.onDir.c(),"001_" ATMOSPHERE_ID ".pk4");
+    ok = pk4_write_stored(other.c(),files) && !light_install(lib,maps,mix,0,0,err) && !light_install(lib,maps,mix,&edit,0,err);
+    check(ok && z.open(other.c()) && z.find("textures/test.tga") >= 0,"a third-party pack with the same file name stays intact");
+    z.close();
+    fs_delete(other.c());
+    RemoveDirectoryW(WBuf(lib.onDir));
+    RemoveDirectoryW(WBuf(lib.offDir));
+    RemoveDirectoryW(WBuf(lib.incomingDir));
+    RemoveDirectoryW(WBuf(lib.root));
+    RemoveDirectoryW(WBuf(folder));
+}
+
+static void studio_checks(const Str& root, const Q4Install& in, const char* aiDir) {
+    say("---- Material Studio");
+    Image tile;
+    tile.alloc(4,4);
+    for (int i = 0; i < 16; i++) tile.px[i] = rgba(92,110,135,180);
+    tile.px[5] = rgba(112,130,155,166);
+    Image base = tile;
+    rm_detail(tile, MAT_COLOUR, RM_CLASSIC, 1, true);
+    rm_detail(tile, MAT_GUI, RM_STRONG, 1, false);
+    rm_detail(tile, MAT_MASK, RM_STRONG, 1, false);
+    check(!memcmp(tile.px.d, base.px.d, 16*4), "Classic, interface art and masks retain their pixels");
+    rm_detail(tile, MAT_COLOUR, RM_REFINED, 1, true);
+    check(col_r(tile.px[5]) > 112 && col_a(tile.px[5]) == 166 && tile.px[15] == base.px[15],
+          "detail enhances local contrast and preserves alpha and flat areas");
+    float n[] = {0.6f,0,0.8f, 0,0,0, 0,0,1};
+    rm_relief(n,3,RM_STRONG);
+    check(n[0] > 0.6f && f_abs(n[0]*n[0]+n[2]*n[2]-1)<0.0001f && n[5]==0 && n[8]==1,
+          "relief preserves normal length, null and flat normals");
+    Image sprite, half;
+    sprite.alloc(2,2);
+    sprite.px[0] = rgba(255,120,0);
+    for (int i = 1; i < 4; i++) sprite.px[i] = rgba(0,0,0,0);
+    rm_effect_half(sprite,half);
+    check(col_r(half.px[0]) == 255 && col_g(half.px[0]) == 120 && col_a(half.px[0]) == 64,
+          "sprite mipmaps keep bright edges over transparency");
+
+    RemasterOptions o;
+    o.gameDir = in.dir;
+    o.lang = "english";
+    o.workDir = path_join(root.c(),"studio");
+    o.preset = RM_REFLECTIONS;
+    RemasterPlanInfo info;
+    Str err;
+    bool ok = remaster_plan(o,info,err);
+    check(ok && info.textures > 0, "environment maps are available as a standalone group", Str::fmt("%d textures",info.textures).c());
+    o.preset = RM_EFFECTS;
+    o.style = RM_STRONG;
+    if (aiDir && *aiDir) {
+        if (!esrgan_check_dir(aiDir, o.esrganExe, err)) { check(false, "AI test folder", err.c()); return; }
+        say("---- comparing a Real-ESRGAN preview with a one-texture AI pack");
+    }
+    Vec<RmEntry> list;
+    RmComparison sample;
+    RmBrowser* b = rm_browse(o);
+    bool scanned = wait_preview(b,list,sample,err);
+    int pick = -1;
+    for (int i = 0; i < list.n; i++) {
+        const RmEntry& e = list[i];
+        if (e.kind == MAT_EFFECT && e.path.ends_with(".dds") && e.w >= 128 && e.w <= 512 && e.h >= 128 && e.h <= 512) { pick = i; break; }
+    }
+    check(scanned && list.n>1 && pick>=0,"browse the effects group from the installed game",Str::fmt("%d textures  %s", list.n,err.c()).c());
+    if (pick < 0 || list.n < 2) { rm_close(b); return; }
+    check(!rm_preview(b,list.n,0) && rm_preview(b,pick,o.style) && !rm_preview(b,pick,RM_CLASSIC),
+          "only one valid preview at a time");
+    bool ready = wait_preview(b,list,sample,err);
+    rm_close(b);
+    const RmEntry& e = list[pick];
+    check(ready && sample.index==pick && sample.style==o.style && sample.original.ok() && sample.result.w==e.w && sample.result.h==e.h,
+          "the comparison decodes both the original and the finished texture",err.c());
+    Str skip = list[pick == 0 ? 1 : 0].path;
+    o.excluded.push(skip);
+    o.include = e.path + ";" + skip;
+    Remaster* r = remaster_start(o);
+    double t0 = sys_time();
+    while (!remaster_finished(r) && sys_time() - t0 < 60) Sleep(10);
+    RemasterStatus rs;
+    remaster_status(r,rs);
+    remaster_free(r);
+    RemasterSaved sv;
+    check(remaster_saved(o.workDir.c(),sv) && sv.ai == !o.esrganExe.empty() && sv.style==RM_STRONG && sv.excluded.n==1 && sv.excluded[0]==skip,
+          "the remaster records the upscaler, finish and exclusions");
+    if (!o.esrganExe.empty()) check(rs.aiMpDone > 0, "the pack ran the GPU upscaler", rs.error.c());
+    Pk4 pk;
+    Vec<u8> encoded;
+    Image unpacked;
+    bool packed = rs.phase==RM_DONE && rs.packs.n==1 && pk.open(rs.packs[0].c()) && pk.find(skip.c())<0 &&
+                  pk.read(pk.find(e.path.c()),encoded) && dds_decode(encoded.d,encoded.n,unpacked);
+    check(packed && sample.memory+128==(u64)encoded.n && unpacked.w==sample.result.w && unpacked.h==sample.result.h &&
+          !memcmp(unpacked.px.d,sample.result.px.d,unpacked.px.n*sizeof(u32)),
+          "the decoded pack matches the Studio preview pixel for pixel and omits the skipped texture",rs.error.c());
+    pk.close();
+    if (packed && !oq_unsupported()) {
+        Str data = path_join(root.c(),Str::fmt("studio-oq-%u-%u",GetCurrentProcessId(),(unsigned)(sys_time()*1000)).c());
+        PackLibrary lib;
+        pack_library_init(lib,data.c());
+        lib.recycle = false;
+        bool added = add_pack(lib,rs.packs[0].c(),err);
+        OqPacks selection;
+        selection.enabled = true;
+        if (added && lib.packs.n) selection.ids.push(lib.packs[0].id);
+        bool dds = false;
+        Str baseDir = path_join(oq_cache(data.c()).c(),"baseoq4");
+        Vec<Str> links;
+        Vec<u8> mounted;
+        bool same = selection.active() && oq_mount(selection,data.c(),dds,err) && dds &&
+            fs_list(baseDir.c(),links,false) && links.n == 1 && pk.open(path_join(baseDir.c(),links[0].c()).c()) &&
+            pk.find(skip.c()) < 0 && pk.read(pk.find(e.path.c()),mounted) && mounted.n == encoded.n &&
+            !memcmp(mounted.d,encoded.d,encoded.n);
+        pk.close();
+        check(same && oq_unmount(data.c()),"the openQ4 link matches Material Studio output byte for byte",err.c());
+    }
+    remaster_discard(o.workDir.c());
+    b = rm_browse(o);
+    rm_cancel(b);
+    rm_close(b);
+    check(!fs_dir_exists(o.workDir.c()),"a cancelled preview leaves no work files");
+}
+
 static void remaster_checks(const Str& root, const Q4Install& in) {
     say("---- texture remaster (Real-ESRGAN not used)");
     RemasterOptions o;
@@ -956,6 +1435,21 @@ static void remaster_checks(const Str& root, const Q4Install& in) {
     RemasterSaved after;
     check(remaster_saved(o.workDir.c(), after) && after.packed && after.packs.n == st.packs.n && st.packs.n >= 2,
           "the finished packs wait in the work folder");
+    bool recognized = after.packs.n >= 2;
+    for (const Str& part : after.packs) {
+        PackInfo p;
+        p.id = pack_make_id(part.c());
+        if (!pack_inspect(part.c(),p) || !rm_generated_pack(p,o.preset)) recognized = false;
+        p.author = "Imported";
+        if (rm_generated_pack(p,o.preset)) recognized = false;
+    }
+    check(recognized,"only matching Reborn manifests qualify for automatic multipart cleanup");
+    Ini broken;
+    Str checkpoint = path_join(o.workDir.c(),"remaster.ini");
+    check(broken.load(checkpoint.c()),"read a multipart checkpoint");
+    broken.set("packs","0","..\\unrelated.pk4");
+    check(broken.save(checkpoint.c()) && !remaster_saved(o.workDir.c(),after),
+          "reject a checkpoint with a file outside the expected part list");
     remaster_discard(o.workDir.c());
     check(!fs_dir_exists(o.workDir.c()), "the work folder is removed when discarded");
 
@@ -974,6 +1468,12 @@ static void remaster_checks(const Str& root, const Q4Install& in) {
                   one.open(st.packs[0].c()) && one.read(one.find("q4reborn/pack.ini"), oneIni) &&
                   Str((const char*)oneIni.d, oneIni.n).find((Str("\nname=") + wp.packName + "\n").c()) >= 0;
     one.close();
+    PackInfo generated;
+    generated.id = wp.packId;
+    check(single && pack_inspect(st.packs[0].c(),generated) && rm_generated_pack(generated,RM_WEAPONS) &&
+          !rm_generated_pack(generated,RM_EFFECTS),"a generated pack can replace only its matching group");
+    generated.name = "Custom pack";
+    check(!rm_generated_pack(generated,RM_WEAPONS),"a matching filename cannot authorize replacing another pack");
     check(single, "a remaster that fits in one pack gets the preset's pack name",
           Str::fmt("phase %d, %d packs%s%s", st.phase, st.packs.n, st.packs.n ? ": " : "", st.packs.n ? st.packs[0].c() : "").c());
     remaster_discard(o.workDir.c());
@@ -1194,6 +1694,13 @@ int remaster_cli_main(const Vec<Str>& args) {
         else if (a.ieq("--preset") && more) o.preset = rt_max(0, rm_preset_find(args[++i].c()));
         else if (a.ieq("--include") && more) o.include = args[++i];
         else if (a.ieq("--esrgan") && more) o.esrganExe = args[++i];
+        else if (a.ieq("--finish") && more) {
+            const Str& name = args[++i];
+            if (name.ieq("classic")) o.style = RM_CLASSIC;
+            else if (name.ieq("refined")) o.style = RM_REFINED;
+            else if (name.ieq("strong")) o.style = RM_STRONG;
+            else return 100;
+        }
         else if (a.ieq("--rscale") && more) o.scale = args[++i].to_int();
         else if (a.ieq("--rmax") && more) maxSize = args[++i].to_int();
         else if (a.ieq("--workers") && more) o.workers = args[++i].to_int();
@@ -1421,10 +1928,10 @@ static void profile_tools_checks(const Str& root) {
     screen.alloc(1040, 640);
     app.canvas.bind(screen);
     ui.motion = false;
-    auto dialog = [](const char* text, UINT vk, bool ctrl = false, float x = -1, int press = 0) {
+    auto dialog = [](const char* text, UINT vk, bool ctrl = false, float x = -1, int press = 0, float y = 505) {
         ui.in = Input();
         ui.in.mx = x;
-        ui.in.my = 505;
+        ui.in.my = y;
         ui.in.pressed[0] = ui.in.down[0] = press > 0;
         ui.in.released[0] = press < 0;
         while (*text) ui.in.chars.push(utf8_decode(text));
@@ -1433,6 +1940,9 @@ static void profile_tools_checks(const Str& root) {
         ui.layer = 1;
         if (app.modal == MODAL_FIND) draw_find(RectF(0, 0, 736, 536));
         else if (app.modal == MODAL_PRESETS) draw_presets(RectF(0, 0, 844, 548));
+        else if (app.modal == MODAL_STUDIO) draw_studio(RectF(0, 0, 964, 554));
+        else if (app.modal == MODAL_ENGINE) draw_engine(RectF(0, 0, 964, 554));
+        else if (app.modal == MODAL_ATMOSPHERE) draw_atmosphere(RectF(0, 0, 964, 554));
         ui.end_frame();
     };
     // Text input, keyboard editing, and focus recovery after culling a row.
@@ -1465,6 +1975,107 @@ static void profile_tools_checks(const Str& root) {
     app_resize(1920, 1080);
     check(app.s == 1.5f, "full DPI returns when the client area grows");
     app_set_dpi(96);
+    app.docs = true;
+    Str retailBefore = app.profile.cfg.text(), argsBefore = app.extraArgs;
+    auto engine_click = [&](float x, float y) {
+        dialog("",0,false,x,1,y);
+        dialog("",0,false,x,-1,y);
+    };
+    open_tool(MODAL_ENGINE);
+    dialog("",VK_RIGHT);
+    engine_click(770,184);
+    dialog("",VK_ESCAPE);
+    check(!app.oq.active && app.modal == MODAL_NONE && app.oq.values[OQ_BLOOM] == 0,
+          "Esc discards an engine switch and visual edits");
+    open_tool(MODAL_ENGINE);
+    engine_click(700,117);
+    engine_click(760,225);
+    engine_click(770,184);
+    engine_click(480,32);  // Test setup
+    engine_click(856,506); // simulated result in documentation mode
+    dialog("",VK_LEFT);
+    dialog("",VK_ESCAPE);
+    check(!app.oq.active && app.modal == MODAL_ENGINE && !app.session.process,
+          "test view keeps the engine draft private and returns without starting a game");
+    engine_click(856,506);
+    check(app.oq.active && app.ini.get_bool("openQ4","active",false) && app.oq.values[OQ_API] == 2 &&
+          str_ieq(oq_look_name(app.oq),"Enhanced"), "Apply selects openQ4 with Vulkan and Enhanced");
+    open_tool(MODAL_ENGINE);
+    engine_click(690,32);
+    engine_click(532,150);  // Atmosphere
+    engine_click(532,212);  // Effects HD
+    engine_click(436,212);  // move Effects up
+    engine_click(856,506);
+    check(app.oq.packs.active() && app.oq.packs.ids.n == 2 && app.oq.packs.ids[0] == "effects_hd" &&
+          app.oq.packs.ids[1] == "lights","visual packs can be added and reordered independently");
+    open_tool(MODAL_ENGINE);
+    dialog("",'P');
+    engine_click(892,106);  // suspend, keep order
+    dialog("",VK_ESCAPE);
+    engine_click(856,506);
+    check(!app.oq.packs.enabled && app.oq.packs.ids.n == 2 && app.oq.packs.ids[0] == "effects_hd" &&
+          str_ieq(oq_look_name(app.oq),"Enhanced"),"suspend packs and return to Engine setup without losing settings");
+    open_tool(MODAL_ENGINE);
+    dialog("",'P');
+    engine_click(547,94);   // Clear
+    dialog("",VK_ESCAPE);
+    dialog("",VK_ESCAPE);
+    check(app.oq.packs.ids.n == 2,"Esc discards clearing a visual pack selection");
+    open_tool(MODAL_ENGINE);
+    engine_click(886,184);
+    dialog("",VK_LEFT);
+    engine_click(856,506);
+    check(!app.oq.active && !app.ini.get_bool("openQ4","active",true) && app.oq.values[OQ_API] == 0 &&
+          str_ieq(oq_look_name(app.oq),"In game") && app.profile.cfg.text() == retailBefore && app.extraArgs == argsBefore,
+          "Reset and switching back leave the retail profile and arguments untouched");
+    app.oq = OqSettings();
+    int packsBefore = app.packs.packs.n;
+    open_tool(MODAL_ATMOSPHERE);
+    dialog("", '2');
+    dialog("", VK_RIGHT);
+    dialog("", 0, false, 453, 1, 237);
+    dialog("", 0, false, 562, 1, 237);
+    dialog("", 0, false, 562, -1, 237);
+    dialog("", 0, false, 490, 1, 407);
+    dialog("", 0, false, 490, -1, 407);
+    dialog("", 0, false, 721, 1, 407);
+    dialog("", 0, false, 721, -1, 407);
+    dialog("", VK_DOWN);
+    check(ui.popupId == ui_id("light_sample") && ui.popupHighlight == 2, "keyboard navigation in the light map list");
+    dialog("", VK_ESCAPE);
+    check(!ui.popupId && app.modal == MODAL_ATMOSPHERE, "Esc closes the light map list before the editor");
+    dialog("", VK_ESCAPE);
+    check(app.modal == MODAL_NONE && app.packs.packs.n == packsBefore, "Esc discards lighting edits without touching the pack library");
+    app.rmStyle = RM_CLASSIC;
+    open_tool(MODAL_STUDIO);
+    dialog("normal", VK_DOWN);
+    dialog("", 0, false, 484, 1, 397);   // sphere view
+    dialog("", 0, false, 484, -1, 397);
+    dialog("", 0, false, 620, 1, 244);
+    dialog("", 0, false, 665, 1, 244);
+    dialog("", 0, false, 665, -1, 244);
+    dialog("", 0, false, 868, 1, 397);
+    dialog("", 0, false, 868, -1, 397);
+    dialog("", 0, false, 265, 1);
+    dialog("", 0, false, 265, -1);
+    dialog("", VK_ESCAPE);
+    check(app.modal == MODAL_NONE && app.rmStyle == RM_CLASSIC && !app.rmExcluded.n, "Esc cancels Material Studio changes");
+    open_tool(MODAL_STUDIO);
+    dialog("", 0, false, 265, 1);
+    dialog("", 0, false, 265, -1);
+    dialog("", 0, false, 865, 1, 397);
+    dialog("", 0, false, 865, -1, 397);
+    dialog("", 0, false, 880, 1);
+    dialog("", 0, false, 880, -1);
+    check(app.modal == MODAL_NONE && app.rmStyle == RM_STRONG && app.ini.get_int("remaster", "style") == RM_STRONG,
+          "Apply saves the selected finish without starting a remaster");
+    Vec<Str> ignored;
+    rm_read_exclusions(app.ini, ignored);
+    check(ignored.n == 1 && ignored[0] == "textures/foundry/service_hatch.dds",
+          "Apply persists the skipped archive path");
+    app.rmExcluded.clear();
+    if (app.modal == MODAL_STUDIO) close_tool();
+    app.docs = false;
     open_tool(MODAL_FIND);
     dialog("space", 'D', true);
     check(app.ini.get_bool("pins", "_movedown", false), "search by bound key and pin the matching action");
@@ -1472,6 +2083,21 @@ static void profile_tools_checks(const Str& root) {
     open_tool(MODAL_FIND);
     dialog("", VK_RETURN);
     check(app.page == P_CONTROLS && app.findRow == ui_id("_movedown", 50), "pinned action leads the next search");
+    app.ini.remove("pins", "_movedown");
+    app.ini.set_bool("pins", "rm_esrgan", true);
+    open_tool(MODAL_FIND);
+    dialog("", VK_RETURN);
+    check(app.page == P_MODS && app.findRow == ui_id("rm_esrgan"), "a v1.2 Real-ESRGAN pin opens the upscaler row");
+    app.ini.remove("pins", "rm_esrgan");
+    open_tool(MODAL_FIND);
+    dialog("openQ4", VK_RETURN);
+    check(app.page == P_SETTINGS && app.findRow == ui_id("set_engine"), "find Engine setup by searching for openQ4");
+    open_tool(MODAL_FIND);
+    dialog("atmosphere", VK_RETURN);
+    check(app.page == P_GRAPHICS && app.findRow == ui_id("light_pack"), "find the lighting editor in Graphics");
+    open_tool(MODAL_FIND);
+    dialog("material studio", VK_RETURN);
+    check(app.page == P_MODS && app.findRow == ui_id("rm_style"), "find Material Studio in Mods");
     open_tool(MODAL_FIND);
     dialog("image_downSizeLimit", VK_RETURN);
     check(app.page == P_GRAPHICS && app.findRow == ui_id("image_downSizeLimit") && app.findAdvanced && !app.showAdvanced,
@@ -1532,7 +2158,7 @@ static void profile_tools_checks(const Str& root) {
     app.canvas.bind(0, 0, 0);
 }
 
-int selftest_main(const char* dir) {
+int selftest_main(const char* dir, const char* aiDir) {
     if (!dir || !*dir) return 100;
     Str root = fs_full_path(dir);
     fs_mkdirs(root.c());
@@ -1944,17 +2570,42 @@ int selftest_main(const char* dir) {
         Str said = app.toasts.n ? app.toasts[app.toasts.n - 1].text : Str();
         check(!q4_session_active(app.session) && said.find("test run") >= 0, "Play doesn't start the game in a headless run",
               said.c());
+        app.oq.active = true;
+        app_launch();
+        check(!app.session.process && app.modal != MODAL_ENGINE && app.toasts.n &&
+              app.toasts[app.toasts.n-1].text.find("test run") >= 0, "headless openQ4 Play stops before setup or launch");
+        app.oq.active = false;
         app.inst = wasInst;
         app.headless = wasHeadless;
     }
 
+    {
+        // A newly started game must win over a cached negative process
+        // check, including the interval before the exit handler runs.
+        bool headless = app.headless;
+        app.headless = false;
+        app.gameRunning = false;
+        app.gameRunningAt = sys_time();
+        app.session.process = GetCurrentProcess();
+        app.session.openQ4 = true;
+        check(app_packs_blocked() != 0,"a new openQ4 session blocks pack edits immediately");
+        app.session.openQ4 = false;
+        app.session.process = 0;
+        app.gameRunningAt = -100;
+        app.headless = headless;
+    }
+
     // ---- 10. full mods in folders next to q4base (fs_game)
+    engine_checks(root, in);
     mod_checks(in, p);
 
     // ---- 11. remastering the game's textures (the game's paks are only read)
     image_checks(root, found[0]);
+    visual_pack_checks(root,in);
     material_checks();
     remaster_checks(root, found[0]);
+    studio_checks(root, found[0], aiDir);
+    atmosphere_checks(root, found[0]);
 
     // ---- 12. the in-game badge (the game's menus are only read)
     badge_checks(root, found[0]);

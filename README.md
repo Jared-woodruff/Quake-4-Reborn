@@ -19,9 +19,9 @@
 2. **Choose your setup.** Reborn finds GOG and Steam installs and imports your settings. Review the suggested changes, then choose **Keep my settings** or **Max out**.
 3. Press **Play Quake 4**. When you quit, Reborn shows you any settings the game changed.
 
-<img src="docs/media/screens/home.jpg" width="100%" alt="Home shows your current resolution, anti-aliasing and field of view above a suggested Max out preset. Shortcuts below open the game, display, guard and optimizer settings.">
+<img src="docs/media/screens/home.jpg" width="100%" alt="Home shows your current resolution, anti-aliasing and field of view above a suggested Max out preset. Shortcuts below open Engine setup, Display, Settings Guard and Optimize.">
 
-<sub>[What's new in 1.2.0](https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.2.0) · [First run](docs/media/screens/welcome.jpg) · [Settings tour](docs/media/screens/tour.gif)</sub>
+<sub>[What's new in 1.3.0](https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.3.0) · [First run](docs/media/screens/welcome.jpg) · [Settings tour](docs/media/screens/tour.gif)</sub>
 
 <a id="features"></a>
 <a id="the-problem"></a>
@@ -55,9 +55,33 @@ Press **Ctrl+F** to find a setting or key binding and pin it for next time. Save
 
 Drop a `.pk4` or `.zip` onto the launcher to add an asset pack. Switch packs on and off, set their priority, or start a full mod from its own folder. Reborn keeps the packs separate from your game files.
 
-**Remaster Textures** builds a 2× or 4× pack from your own copy of the game. Try **Menus** first for a quick look at the difference. This optional feature uses Real-ESRGAN on a Vulkan-capable GPU and requires 64-bit Windows 7 or later.
+**Remaster Textures** builds a 2× or 4× pack from your copy of Quake 4. Choose **Local** to work offline on the CPU or **Real-ESRGAN** for AI upscaling on a Vulkan-capable GPU with 64-bit Windows 7 or later.
+
+Try **Effects** or **Reflections** at 2×, then open **[Material Studio](docs/player-guide.md#material-studio)**. Drag the divider across a texture or rotate both samples under the same light. Skip individual textures before building the pack.
+
+**[Atmosphere](docs/player-guide.md#atmosphere)** offers four lighting profiles. Warm up a room with **Foundry** or bring out the edges of a dim corridor with **Beacon**. Save your lighting as a pack and switch it off whenever you want.
+
+| [Material Studio](docs/media/screens/materials.gif) | [Atmosphere](docs/media/screens/lighting.gif) |
+| :--- | :--- |
+| [![Compare textures on an industrial panel](docs/media/screens/studio.jpg)](docs/media/screens/materials.gif) | [![Compare lighting on a simulated loading bay](docs/media/screens/atmosphere.jpg)](docs/media/screens/lighting.gif) |
+
+<sub>Click either preview to watch the comparison. These examples use original sample art. Reborn builds packs from your own game files.</sub>
 
 [Manage packs](docs/player-guide.md#asset-packs) · [Remaster textures](docs/player-guide.md#remaster-textures) · [Full mods](docs/player-guide.md#full-mods)
+
+## Play with openQ4
+
+Switch engines from **Home → Game Engine**. Install [openQ4 for Windows x64](https://github.com/themuffinator/openQ4/releases/tag/v0.15.0) separately and point Reborn at the client folder. Your original Quake 4 installation stays selected for game data.
+
+[![Engine setup with Vulkan selected and the Enhanced look applied](docs/media/screens/engine.jpg)](docs/openq4.md)
+
+Try **Classic** for sharp stencil shadows or **Enhanced** for soft shadow maps, GTAO, Ultra SMAA and bloom. Leave any option on **In game** to control it from openQ4. Each engine has its own settings and saves. Settings Guard and full mod folders stay with retail Quake 4.
+
+Want to check a new combination before switching? **[Test setup](docs/openq4.md#test-before-applying)** starts openQ4 in a hidden window and reports the active renderer, graphics settings and pack order. Your normal profile stays separate.
+
+Use **[Visual packs](docs/openq4.md#visual-packs)** to try Atmosphere and remastered textures in openQ4. Choose a separate pack order, see which textures overlap and switch everything off for comparison. This experimental feature uses NTFS hard links to avoid a second copy of each archive.
+
+[Watch the switch](docs/media/screens/switch-engine.gif) · [Compare pack priority](docs/media/screens/pack-order.gif) · [Setup guide](docs/openq4.md) · [Home with openQ4](docs/media/screens/openq4.jpg) · [What has been tested](docs/openq4.md#verification-status)
 
 ## FAQ
 

@@ -12,6 +12,7 @@
 #include "game/q4install.h"
 #include "game/q4profile.h"
 #include "game/q4launch.h"
+#include "game/openq4.h"
 #include "game/q4mods.h"
 #include "game/q4remaster.h"
 
@@ -19,7 +20,7 @@ static const int MIN_W = 1040, MIN_H = 640;
 enum Page { P_HOME, P_OPTIMIZE, P_DISPLAY, P_GRAPHICS, P_AUDIO, P_CONTROLS, P_GAMEPLAY, P_MODS, P_SETTINGS, P_COUNT };
 enum Policy { POLICY_ASK, POLICY_RESTORE, POLICY_KEEP };
 enum AfterLaunch { AFTER_MINIMIZE, AFTER_KEEP, AFTER_CLOSE };
-enum Modal { MODAL_NONE, MODAL_WELCOME, MODAL_NOTFOUND, MODAL_REPORT, MODAL_CONFIRM, MODAL_SHORTCUTS, MODAL_HARDWARE, MODAL_FIND, MODAL_PRESETS };
+enum Modal { MODAL_NONE, MODAL_WELCOME, MODAL_NOTFOUND, MODAL_REPORT, MODAL_CONFIRM, MODAL_SHORTCUTS, MODAL_HARDWARE, MODAL_FIND, MODAL_PRESETS, MODAL_STUDIO, MODAL_ATMOSPHERE, MODAL_ENGINE };
 
 struct Toast { Str text; u32 col; float t; };
 
@@ -69,6 +70,8 @@ struct App {
     bool gpuProbing = false;
     double gpuProbeStart = 0;
     GameSession session;
+    OqSettings oq;
+    bool oqNeedsSetup = false;   // cached status for Home, checked again on Play
     Vec<Issue> issues;
     bool issuesDirty = true;
     Vec<KeyBind> defaultBinds;        // from the game's default.cfg
@@ -161,7 +164,7 @@ struct App {
     Str packNotice;                   // last problem, shown on the Mods page until closed
     u32 packNoticeCol = 0;
     int intelPack = -1;               // the intel panel describes this pack
-    bool gameRunning = false;         // q4_game_running(), refreshed every few seconds
+    bool gameRunning = false;         // either game started externally, refreshed every few seconds
     double gameRunningAt = -100;
 
     // texture remaster (Mods page; q4remaster.h, remaster.cpp)
@@ -171,6 +174,9 @@ struct App {
     EsrganDownload esrganDl;
     Remaster* remaster = 0;           // the run in progress
     int rmPreset = RM_WEAPONS, rmScale = 2;   // the choices on the page (launcher.ini)
+    int rmStyle = RM_CLASSIC;
+    bool rmAI = false;
+    Vec<Str> rmExcluded;
     int rmRunPreset = RM_WEAPONS;     // what the run in progress makes
     RemasterSaved rmSaved;            // a run that didn't finish (<data>\remaster)
     bool rmHasSaved = false;
@@ -226,7 +232,7 @@ const CpuRamInfo& app_cpu_ram();           // processor and memory (likewise)
 void make_backdrop(Image& out);            // original background art drawn in code (backdrop.cpp)
 void app_packs_refresh();                  // rescan the pack library (and tidy it when nothing can be using it)
 void app_packs_add(const Vec<Str>& files); // queue files to add (file dialog, drag and drop)
-const char* app_packs_blocked();           // why packs can't be changed now, or null
+const char* app_packs_blocked(bool fresh = false);           // why packs can't be changed now, or null
 void app_pack_toggle(int idx);
 void app_pack_move(int idx, int delta);
 void app_pack_remove(int idx);             // asks first
@@ -235,7 +241,8 @@ void docs_packs(PackLibrary& lib);         // --docs: made-up packs
 void app_remaster_init();                  // Real-ESRGAN's folder, the page's choices, an unfinished run
 void app_remaster_update();                // download and run results, finished packs into the library
 void app_remaster_shutdown();              // stops a run (it can carry on next time) and a download
-const char* app_remaster_blocked();        // why a remaster can't start now, or null
+RemasterOptions app_remaster_options(bool carryOn);
+const char* app_remaster_blocked(bool carryOn = false);        // why a remaster can't start now, or null
 void app_remaster_start(bool carryOn);     // carryOn: the unfinished run's choices
 void app_remaster_stop();
 void app_remaster_discard();               // asks first

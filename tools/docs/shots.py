@@ -27,7 +27,7 @@ EXE = os.path.join(ROOT, "build", "Quake4Reborn.exe")
 OUT = os.path.join(ROOT, "docs", "media", "screens")
 
 STILL_SCALE = 1.0       # 1240 x 760
-GIF_SCALE = 0.8         # 992 x 608: about the width of a README column, so text stays sharp
+GIF_SCALE = 0.8         # 995 x 610 after rounding to 77 DPI, about the width of a README column
 FPS = 20                # GIF delays are in 1/100 s, so 20 fps is exact (5 cs)
 
 # Where things are, in 96-DPI units (scale 1)
@@ -38,6 +38,9 @@ FIX_ALL = (777, 179)
 WELCOME_MAX = (550, 628)            # first run: "Max out" on the welcome screen
 REPORT_RESTORE_SENS = (919, 435)    # session report: "Restore mine" on Mouse Sensitivity
 REPORT_APPLY = (896, 606)
+
+# Pick Vulkan and the Enhanced look in the sample openQ4 setup.
+OPENQ4 = "2:key=39;3:mouse=899,350;4:click;6:mouse=903,309;7:click"
 
 # The stills the README shows. Settings pages hover one setting, so the Intel
 # panel explains it.
@@ -53,10 +56,20 @@ STILLS = {
     "audio":    ["--page", "audio", "--mouse", "370,424"],       # OpenAL 3D Audio
     "controls": ["--page", "controls", "--mouse", "370,266"],    # Mouse Smoothing
     "gameplay": ["--page", "gameplay", "--mouse", "370,266"],    # Weapon Position
-    "remaster": ["--page", "mods", "--mouse", "704,370", "--click", "5"],   # Start remaster pressed: a run in progress
-    "mods":     ["--page", "mods", "--scroll", "364", "--mouse", "420,291"],   # past Remaster Textures: the first asset pack
+    "atmosphere": ["--page", "graphics", "--modal", "atmosphere"],
+    "studio": ["--page", "mods", "--modal", "studio", "--script", "2:mouse=676,351;3:click"],
+    "remaster": ["--page", "mods", "--mouse", "704,474", "--click", "5"],   # Start remaster pressed: a run in progress
+    "mods":     ["--page", "mods", "--scroll", "446", "--mouse", "420,324"],   # past Remaster Textures: the first asset pack
     "mod-folders": ["--page", "mods", "--scroll", "2000", "--mouse", "420,420"],   # the page's end: the first mod
-    "launcher": ["--page", "launcher", "--mouse", "380,424"],    # Guard Outside the Launcher
+    "visual-packs": ["--page", "launcher", "--modal", "engine", "--script",
+                     "2:key=39;4:key=80;6:mouse=665,275;7:click;10:mouse=665,337;11:click;"
+                     "14:mouse=665,398;15:click;18:mouse=885,385"],
+    "diagnostics": ["--page", "launcher", "--modal", "engine", "--script",
+                    OPENQ4 + ";9:key=80;10:mouse=665,275;11:click;13:mouse=665,337;14:click;"
+                    "16:key=80;17:mouse=620,156;18:click;20:mouse=990,632;21:click;23:mouse=250,266"],
+    "engine": ["--page", "launcher", "--modal", "engine", "--script", OPENQ4 + ";10:mouse=805,274"],
+    "openq4": ["--page", "home", "--modal", "engine", "--script", OPENQ4 + ";10:mouse=1002,630;11:click"],
+    "launcher": ["--page", "launcher", "--mouse", "380,476"],    # Guard Outside the Launcher
     "welcome":  ["--page", "home", "--modal", "welcome"],
     "new-display": ["--page", "home", "--modal", "newdisplay"],
 }
@@ -152,7 +165,79 @@ def after_play():
     return s
 
 
-GIFS = {"tour": tour, "max-out": max_out, "fix-all": fix_all, "after-play": after_play}
+def materials():
+    """Wipe between the two surfaces, then inspect both under the same light."""
+    s = Script(page="mods", modal="studio")
+    s.mouse(772, 351)
+    s.wait(0.65)
+    s.add("click=44")
+    s.move(972, 351, sec=0.8)
+    s.move(665, 351, sec=1.25)
+    s.wait(0.6)
+    s.go(620, 518, hold=0.45)
+    s.move(583, 279)
+    s.wait(0.45)
+    s.add("click=28")
+    s.move(701, 279, sec=1.3)
+    s.wait(0.65)
+    return s
+
+
+def lighting():
+    """Compare the neutral bay under warm and cool lamps, then inspect a map."""
+    s = Script(page="graphics", modal="atmosphere")
+    s.mouse(693, 356)
+    s.wait(0.6)
+    s.add("click=37")
+    s.move(943, 356, sec=0.8)
+    s.move(644, 356, sec=0.95)
+    s.wait(0.45)
+    s.go(308, 319, hold=0.85)
+    s.go(639, 533, hold=0.55)
+    s.add("key=39")
+    s.wait(0.95)
+    s.go(520, 530, hold=0.8)
+    s.go(310, 427, hold=0.9)
+    return s
+
+
+def switch_engine():
+    """Select the sample client, compare two looks, and return to the updated Home page."""
+    s = Script()
+    s.mouse(485, 455)
+    s.wait(0.55)
+    s.go(366, 680, hold=0.75)
+    s.go(775, 243, hold=0.6)
+    s.go(899, 350, hold=0.45)
+    s.go(784, 309, hold=0.95)
+    s.go(903, 309, hold=1.4)
+    s.go(1002, 630, hold=0.45)
+    s.move(901, 545, sec=0.4)
+    s.add("hide")
+    s.wait(1.1)
+    return s
+
+
+def pack_order():
+    """A shared decal changes priority without changing the retail library."""
+    s = Script(page="home", modal="engine")
+    s.add("key=39")
+    s.mouse(758, 241)
+    s.wait(0.65)
+    s.go(827, 156, hold=0.6)
+    s.go(667, 275, hold=0.3)
+    s.go(667, 337, hold=0.3)
+    s.go(667, 400, hold=0.55)
+    s.move(412, 400)
+    s.wait(1.15)
+    s.go(574, 399, hold=1.1)
+    s.move(406, 399)
+    s.wait(0.8)
+    s.go(1000, 634, hold=1.45)
+    return s
+
+
+GIFS = {"pack-order": pack_order, "switch-engine": switch_engine, "lighting": lighting, "materials": materials, "tour": tour, "max-out": max_out, "fix-all": fix_all, "after-play": after_play}
 
 
 def run(args, data):

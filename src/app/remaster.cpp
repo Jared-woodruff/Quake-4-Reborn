@@ -1,7 +1,7 @@
 // remaster.cpp - the Mods page's texture remaster: getting Real-ESRGAN,
 // starting and stopping a run (game/q4remaster) and putting the finished pack
 // into the library. The page itself is drawn in pages.cpp.
-#include "app/app.h"
+#include "app/tools.h"
 #include "core/fs.h"
 #include "core/log.h"
 #include "core/net.h"
@@ -39,7 +39,12 @@ void app_remaster_init() {
     int p = rm_preset_find(app.ini.get("remaster", "preset", "weapons"));
     app.rmPreset = p < 0 ? RM_WEAPONS : p;
     app.rmScale = app.ini.get_int("remaster", "scale", 2) == 4 ? 4 : 2;
+    app.rmStyle = rt_clamp(app.ini.get_int("remaster", "style"), 0, (int)RM_STRONG);
+    rm_read_exclusions(app.ini, app.rmExcluded);
     if (app.docs) {
+        app.rmStyle = RM_REFINED;
+        app.rmExcluded.clear();
+        app.rmAI = true;
         app.esrganDir = DOCS_ESRGAN;
         app.esrganExe = path_join(DOCS_ESRGAN, "realesrgan-ncnn-vulkan.exe");
         app.esrganOwn = true;
@@ -53,6 +58,7 @@ void app_remaster_init() {
         dir = esrgan_home();
         if (!esrgan_check_dir(dir.c(), exe, err)) dir.clear(), exe.clear();
     }
+    app.rmAI = !app.esrganWhyNot && app.ini.get_bool("remaster", "ai", !exe.empty());
     app.esrganDir = dir;
     app.esrganExe = exe;
     app.esrganOwn = !dir.empty() && dir.ieq(esrgan_home().c());
@@ -145,14 +151,16 @@ bool app_remaster_status(RemasterStatus& st) {
     return true;
 }
 
-const char* app_remaster_blocked() {
+const char* app_remaster_blocked(bool carryOn) {
     if (app.docs) return 0;
     // short: the page shows these as the Start row's hint
     if (!app_writes_allowed()) return "Not in a test run";
-    if (app.esrganWhyNot) return app.esrganWhyNot;
+    bool ai = carryOn && app.rmHasSaved ? app.rmSaved.ai : app.rmAI;
+    if (studio_stopping()) return "Closing the last preview";
+    if (ai && app.esrganWhyNot) return app.esrganWhyNot;
     if (!app.inst.ok) return "Quake 4 wasn't found";
     if (app.esrganDl.thread) return "Once Real-ESRGAN has downloaded";
-    if (app.esrganExe.empty()) return "Get Real-ESRGAN above first";
+    if (ai && app.esrganExe.empty()) return "Download Real-ESRGAN first";
     if (app.remaster) return "A remaster is running";
     if (app.rmPendingPacks.n) return "The last pack goes in first";
     return 0;
@@ -163,7 +171,7 @@ void app_remaster_start(bool carryOn) {
         if (app.rmDocsStart < 0) app.rmDocsStart = sys_time();
         return;
     }
-    if (const char* why = app_remaster_blocked()) { notice(why, th::warn); return; }
+    if (const char* why = app_remaster_blocked(carryOn)) { notice(why, th::warn); return; }
     if (!carryOn && app.rmHasSaved) {   // a new run would reuse or wipe the unfinished one's folder: ask first
         const RemasterSaved& sv = app.rmSaved;
         app_open_confirm("Start a new remaster",
@@ -172,18 +180,26 @@ void app_remaster_start(bool carryOn) {
         return;
     }
     app.rmNotice.clear();
+    RemasterOptions o = app_remaster_options(carryOn);
+    app.rmRunPreset = o.preset;
+    app.remaster = remaster_start(o);
+    log_write("remaster: %s %s at %dx, %s, %s", carryOn ? "carrying on with" : "starting",
+              rm_preset(o.preset).key, o.scale, rm_style(o.style), o.esrganExe.empty() ? "Lanczos" : "Real-ESRGAN");
+}
+
+RemasterOptions app_remaster_options(bool carryOn) {
     RemasterOptions o;
     o.gameDir = app.inst.dir;
     o.lang = app.gameLang.empty() ? Str("english") : app.gameLang;
     o.workDir = work_dir();
-    o.esrganExe = app.esrganExe;
     bool resume = carryOn && app.rmHasSaved;
+    if (resume ? app.rmSaved.ai : app.rmAI) o.esrganExe = app.esrganExe;
+    o.style = resume ? app.rmSaved.style : app.rmStyle;
+    o.excluded = resume ? app.rmSaved.excluded : app.rmExcluded;
     o.preset = resume ? app.rmSaved.preset : app.rmPreset;
     o.scale = resume ? app.rmSaved.scale : app.rmScale;
     o.maxSize = resume ? app.rmSaved.maxSize : rm_max_size(o.scale);
-    app.rmRunPreset = o.preset;
-    app.remaster = remaster_start(o);
-    log_write("remaster: %s %s at %dx", resume ? "carrying on with" : "starting", rm_preset(o.preset).key, o.scale);
+    return o;
 }
 
 void app_remaster_start_over() {
@@ -216,14 +232,35 @@ void app_remaster_discard_now() {
 // parts left from an earlier run of the same kind go. A pack that can't be
 // added stays in the work folder for Try again.
 static void add_packs() {
-    if (!app.packs.scanned) app_packs_refresh();
-    while (app.rmPendingPacks.n) {
-        Str path = app.rmPendingPacks[0];
-        PackInfo info;
+    // Check all incoming parts and name collisions before replacing the
+    // first one. A retry must see changes made outside the launcher.
+    if (app.packs.root.empty()) pack_library_init(app.packs,q4r_paths().dir.c());
+    pack_scan(app.packs,false);
+    Vec<PackInfo> pending;
+    Str err;
+    for (const Str& path : app.rmPendingPacks) {
+        PackInfo& info = pending.push();
         int replace = -1;
-        Str err;
-        if (!pack_check_new(app.packs, path.c(), info, &replace, err) ||
-            !pack_finish_add(app.packs, path.c(), info, replace >= 0, app.hwnd, err, true)) {
+        if (pack_check_new(app.packs,path.c(),info,&replace,err)) {
+            if (!rm_generated_pack(info,app.rmPendingPreset))
+                err = "The finished file does not match this remaster.";
+            else if (replace >= 0 && !rm_generated_pack(app.packs.packs[replace],app.rmPendingPreset))
+                err = Str::fmt("A different pack uses %s. Move it out of Mods, then choose Try again.",app.packs.packs[replace].file.c());
+            else continue;
+        }
+        notice(err.c(),th::bad);
+        app.rmAddFailed = true;
+        return;
+    }
+    for (const PackInfo& info : pending) {
+        const Str& path = info.path;
+        int replace = pack_find_id(app.packs,info.id.c());
+        if (replace >= 0 && !rm_generated_pack(app.packs.packs[replace],app.rmPendingPreset)) {
+            notice("The library changed. Check the existing pack and try again.",th::warn);
+            app.rmAddFailed = true;
+            return;
+        }
+        if (!pack_finish_add(app.packs, path.c(), info, replace >= 0, app.hwnd, err, true)) {
             notice(Str::fmt("The remastered pack couldn't be added to your packs. %s", err.c()).c(), th::bad);
             log_write("remaster: %s couldn't be added: %s", path.c(), err.c());
             app.rmAddFailed = true;
@@ -236,15 +273,12 @@ static void add_packs() {
         app.rmPendingPacks.remove(0);
     }
     const RmPreset& pr = rm_preset(app.rmPendingPreset);
-    Str base = pr.packId;
     for (int i = app.packs.packs.n - 1; i >= 0; i--) {
-        Str id = app.packs.packs[i].id.lower();   // the library matches ids case-insensitively
-        bool part = id.starts_with((base + "_").c()) && id.len() > base.len() + 1;
-        for (int k = base.len() + 1; part && k < id.len(); k++) if (!is_digit(id[k])) part = false;
-        if (!(id == base || part)) continue;
+        const PackInfo& existing = app.packs.packs[i];
+        if (!rm_generated_pack(existing,app.rmPendingPreset)) continue;
+        Str id = existing.id;
         bool current = false;
         for (int k = 0; k < app.rmPendingIds.n; k++) if (app.rmPendingIds[k].ieq(id.c())) current = true;
-        Str err;
         if (!current && !pack_remove(app.packs, i, app.hwnd, err)) log_write("remaster: old part %s stays: %s", id.c(), err.c());
     }
     remaster_discard(work_dir().c());
@@ -306,7 +340,10 @@ void app_remaster_update() {
         }
         reload_saved();
     }
-    if (app.rmPendingPacks.n && !app.rmAddFailed && !app.copy.thread && !app_packs_blocked()) add_packs();
+    // The engine dialog may be checking live links. Finish the job in the
+    // background, then install it once the player has closed the dialog.
+    if (app.rmPendingPacks.n && !app.rmAddFailed && !app.copy.thread && !app.modal &&
+        !app_packs_blocked() && !app_packs_blocked(true)) add_packs();
 }
 
 void app_remaster_shutdown() {

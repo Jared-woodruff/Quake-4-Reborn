@@ -1,10 +1,11 @@
 // pages.cpp - the launcher's pages: play, optimizer, the settings pages,
 // key bindings, mods and the launcher's own options. Immediate mode: every
 // page lays itself out and draws every frame.
-#include "app/app.h"
+#include "app/tools.h"
 #include "core/fs.h"
 #include "core/log.h"
 #include "core/pk4.h"
+#include "game/q4atmosphere.h"
 #include "resource.h"
 
 static float S(float v) { return v * app.s; }
@@ -838,11 +839,49 @@ static void gameplay_hook(Flow& f, const char* group) {
     if (str_eq(group, "Crosshair")) crosshair_picker(f);
 }
 
+static void atmosphere_row(Flow& f) {
+    if (!app.docs && !app.packs.scanned) {
+        if (app.packs.root.empty()) pack_library_init(app.packs,q4r_paths().dir.c());
+        pack_scan(app.packs,false);
+    }
+    int idx = pack_find_id(app.packs, ATMOSPHERE_ID);
+    Str hint = "Room lights and fixtures";
+    bool known = idx >= 0 && app.packs.packs[idx].name.starts_with("Atmosphere - ");
+    if (known) hint = app.packs.packs[idx].name.sub(13);
+    RectF ctrl = option_row(f, "light_pack", "Atmosphere", hint.c(),
+        "Compare warm, cool or higher contrast lighting. Build a small pack from Quake 4's room lights. "
+        "Switch it off under Mods to restore the original lights. Your display settings stay the same.", ctrl_width(f));
+    if (ctrl.w <= 0) return;
+    if (known) {
+        bool on = app.packs.packs[idx].enabled;
+        RectF t(ctrl.x,ctrl.cy()-S(12),S(46),S(24));
+        if (ui_toggle(ui_id("light_on"),t,&on)) {
+            Str err;
+            LightMix saved;
+            const char* blocked = app_packs_blocked(true);
+            if (blocked) app_toast(blocked,th::warn);
+            else if (app.copy.thread || app.packQueue.n) app_toast("Wait for the pack import to finish.",th::warn);
+            else if (app.docs) app.packs.packs[idx].enabled = on;
+            else if (!light_recipe(app.packs.packs[idx],saved)) app_toast("Review this pack under Mods first.",th::warn);
+            else if (!pack_set_enabled(app.packs,idx,on,err)) app_toast(err.c(),th::bad);
+            else app_toast(on ? "Atmosphere enabled for retail Quake 4." : "Atmosphere disabled for retail Quake 4.",th::good);
+        }
+        toggle_label(t,app.packs.packs[idx].enabled);
+        ctrl.cut_left(S(94));
+    }
+    if (ui_button(ui_id("light_editor"), ctrl, "Edit lighting", BTN_SECONDARY, app.inst.ok || app.docs, IC_GRAPHICS))
+        open_tool(MODAL_ATMOSPHERE);
+}
+
+static void graphics_hook(Flow& f, const char* group) {
+    if (str_eq(group, "Lighting")) atmosphere_row(f);
+}
+
 void page_settings_generic(const RectF& r, int page) {
     PageLayout L = page_layout(r, page);
     Flow f = list_begin(L);
     int pg = page == P_GRAPHICS ? PG_GRAPHICS : (page == P_AUDIO ? PG_AUDIO : PG_GAMEPLAY);
-    setting_groups(f, pg, page == P_GAMEPLAY ? gameplay_hook : 0);
+    setting_groups(f, pg, page == P_GAMEPLAY ? gameplay_hook : page == P_GRAPHICS ? graphics_hook : 0);
     advanced_link(f, pg);
     list_end(f);
     if (L.hasSide) draw_intel_panel(L.side);
@@ -1153,7 +1192,10 @@ static void status_link(const RectF& r, int icon, const char* title, const Str& 
     if (hov) {
         ui.hotNext = id;
         ui.cursor = 1;
-        if (ui.in.pressed[0]) app_go_to(page);
+        if (ui.in.pressed[0]) {
+            if (page == P_COUNT) open_tool(MODAL_ENGINE);
+            else app_go_to(page);
+        }
     }
     float ht = ui.approach(id, 0, hov ? 1.0f : 0.0f, 14);
     c.fill_grad_v(r, col_alpha(col, 0.14f * ht), col_alpha(col, 0));
@@ -1196,24 +1238,39 @@ void page_home(const RectF& r) {
     } else if (running) {
         ui_button(ui_id("home_play"), play, "Running", BTN_SECONDARY, false);
         ui_spinner(play.x + S(40), play.cy(), S(11), th::info);
-    } else if (ui_button(ui_id("home_play"), play, "Play Quake 4", BTN_PRIMARY, true, IC_PLAY)) {
+    } else if (ui_button(ui_id("home_play"), play, app.oq.active ? "Play openQ4" : "Play Quake 4", BTN_PRIMARY, true, IC_PLAY)) {
         app_launch();
     }
     if (app.inst.ok) {
         int ms = app.profile.ivalue("r_multiSamples");
         Str aa = ms > 1 ? Str::fmt("%dx MSAA", ms) : Str("MSAA off");
         Str options = Str::fmt("%d \xC3\x97 %d   /   %s   /   %d\xC2\xB0 FOV", d.w, d.h, aa.c(), app.profile.ivalue("g_fov"));
+        if (app.oq.active) {
+            const char* api = app.oq.values[OQ_API] ? OQ_OPTIONS[OQ_API].choices[app.oq.values[OQ_API]] : "In-game renderer";
+            const char* look = oq_look_name(app.oq);
+            if (str_ieq(look,"In game"))
+                options = app.oq.values[OQ_API] ? Str::fmt("%s   /   In-game visuals",api) : Str("Renderer and effects set in openQ4");
+            else options = Str::fmt("%s   /   %s visuals",api,look);
+        }
         Font* sf = F(FACE_BODY, 16);
         RectF summary(play.x - S(20), play.b() + S(5), play.w + S(40), S(30));
         draw_text_in(c, sf, summary, options.c(), th::text, ALIGN_CENTER);
         RectF mx(play.x, summary.b() + S(16) * scale, play.w, S(46));
-        if (maxed) {
+        if (app.oq.active) {
+            if (ui_button(ui_id("home_engine"),mx,"Engine setup",BTN_SECONDARY,!running,IC_SETTINGS)) open_tool(MODAL_ENGINE);
+        } else if (maxed) {
             ui_icon(IC_CHECK, RectF(mx.cx() - S(75), mx.cy() - S(11), S(22), S(22)), th::good);
             draw_text_in(c, F(FACE_BOLD, 17), mx.offset(S(12), 0), "MAXED OUT", th::good, ALIGN_CENTER, S(2));
         } else if (ui_button(ui_id("home_max"), mx, probing ? "Checking..." : "Max out", BTN_SECONDARY, !probing && !running, IC_MAX)) {
             app_max_out(MAX_ALL);
         }
         Str what = probing ? Str("Checking your graphics card...") : max_line(app.maxPlan);
+        if (app.oq.active) {
+            int n = app.oq.packs.active() ? app.oq.packs.ids.n : 0;
+            what = app.oqNeedsSetup ? Str("Check your openQ4 installation") :
+                   n ? Str::fmt("%d visual pack%s   /   Separate saves",n,n == 1 ? "" : "s") :
+                   Str("Separate settings and saves");
+        }
         summary.y = mx.b() + S(4);
         draw_text_in(c, sf, summary, text_ellipsize(sf, what.c(), summary.w).c(), th::textDim, ALIGN_CENTER);
     }
@@ -1224,10 +1281,21 @@ void page_home(const RectF& r) {
         c.fill_rect(RectF(f_floor(strip.x + cw * i), strip.y + S(20), 1, strip.h - S(40)), th::line);
     RectF cell(strip.x, strip.y, cw, strip.h);
     if (app.inst.ok)
-        status_link(cell, IC_FOLDER, "GAME", Str::fmt("%s  %s", app.inst.source.c(), app.inst.version.c()), app.inst.dir, th::good, P_SETTINGS);
+        status_link(cell, app.oqNeedsSetup ? IC_ERROR : IC_CHIP, "GAME ENGINE", app.oq.active ? Str("openQ4") : Str::fmt("%s  %s", app.inst.source.c(), app.inst.version.c()),
+                    app.oqNeedsSetup ? "Check installation" : app.oq.active ? "Choose engine" : "Try openQ4",
+                    app.oqNeedsSetup ? th::warn : th::good, P_COUNT);
     else
         status_link(cell, IC_ERROR, "GAME", "Not found", "Choose your game folder", th::bad, P_SETTINGS);
 
+    if (app.inst.ok && app.oq.active) {
+        int api = app.oq.values[OQ_API];
+        status_link(cell.offset(cw,0), IC_MONITOR, "RENDERER", api ? OQ_OPTIONS[OQ_API].choices[api] : "In game",
+                    "Change renderer", th::olive, P_COUNT);
+        status_link(cell.offset(2*cw,0), IC_GRAPHICS, "VISUALS",oq_look_name(app.oq),
+                    "Tune openQ4", th::olive, P_COUNT);
+        status_link(cell.offset(3*cw,0), IC_FOLDER, "GAME DATA",app.inst.source,app.inst.dir,th::olive,P_SETTINGS);
+        return;
+    }
     Str ds = MODE[rt_clamp(d.mode, 0, 2)];
     if (d.mode == DM_FULLSCREEN) ds += d.hz ? Str::fmt("  /  %d Hz", d.hz) : Str("  /  Desktop Hz");
     status_link(cell.offset(cw, 0), IC_MONITOR, "DISPLAY", Str::fmt("%d \xC3\x97 %d", d.w, d.h), ds, th::olive, P_DISPLAY);
@@ -1346,6 +1414,7 @@ static void mod_row(Flow& f, int i) {
         for (int k = 0; k < more.len(); k++) text += more[k] == '\n' ? ' ' : more[k];
         if (!text.empty()) text += " ";
         if (bad) text += m.problem;
+        else if (app.oq.active) text += "This mod uses the retail game. Choose Retail only to open Engine setup and switch to Quake 4.";
         else text += Str::fmt("Play starts Quake 4 with %s. The mod's files load ahead of the game's and your packs, and "
                               "your launcher settings go into the mod's own config first.",
                               mod_launch_args(m.folder.c()).trim().c());
@@ -1355,7 +1424,9 @@ static void mod_row(Flow& f, int i) {
     bool active = q4_session_active(app.session);
     if (active && app.sessionGame.ieq(m.folder.c()))
         ui_button(ui_id("mod_play", (int)id), ctrl, "Running", BTN_SECONDARY, false);
-    else if (ui_button(ui_id("mod_play", (int)id), ctrl, "Play", BTN_SECONDARY, !bad && app.inst.ok && !active, IC_PLAY))
+    else if (app.oq.active) {
+        if (ui_button(ui_id("mod_retail",(int)id),ctrl,"Retail only",BTN_GHOST,!active)) open_tool(MODAL_ENGINE);
+    } else if (ui_button(ui_id("mod_play", (int)id), ctrl, "Play", BTN_SECONDARY, !bad && app.inst.ok && !active, IC_PLAY))
         app_launch(m.folder.c());
 }
 
@@ -1393,9 +1464,8 @@ static const char* const RM_INTEL_ESRGAN =
     "Real-ESRGAN 0.2.5.0 (BSD-3-Clause, 45 MB) from its GitHub release. Choose folder uses a copy you have, unzipped "
     "with its models folder.";
 static const char* const RM_INTEL_WHAT =
-    "Weapons: guns, grenades and projectiles, a few minutes' work. Characters: marines, Strogg and vehicles. Levels: "
-    "the walls, floors and machines of every map. Menus: the main menu and every level's loading screen, a few "
-    "minutes' work. Everything: all of it, menus too; about an hour, and several GB.";
+    "Pick a part of the game or rebuild everything. Effects covers particles and decals. Reflections covers "
+    "environment maps. Menus includes the loading screens. Use Material Studio to inspect the textures in a group.";
 static const char* const RM_INTEL_DETAIL =
     "2x makes each texture twice as wide and tall, up to 2048 pixels; 4x four times, up to 4096, which needs about "
     "four times the graphics card's memory, takes longer and makes packs four times the size. If the game runs out "
@@ -1411,24 +1481,30 @@ static void remaster_section(Flow& f, float cw, float nx, float nw) {
         if (note_box(nx, f.y, nw, app.rmNoticeCol == th::bad ? IC_ERROR : IC_WARN, app.rmNoticeCol, app.rmNotice.c(), ui_id("rm_notice_x")))
             app.rmNotice.clear();
     }
-    if (app.esrganWhyNot && !app.docs) {
-        f.y += S(4);
-        note_box(nx, f.y, nw, IC_INFO, th::info, Str::fmt("Remastering textures uses Real-ESRGAN, an AI upscaler, and can't run "
-                 "on this PC. %s", app.esrganWhyNot).c());
-        return;
-    }
     RemasterStatus st;
     bool running = app_remaster_status(st);
     const EsrganDownload& dl = app.esrganDl;
-
-    // Real-ESRGAN
     {
+        static const char* const names[] = { "Local", "Real-ESRGAN" };
+        RectF ctrl = option_row(f, "rm_esrgan", "Upscaler", app.rmAI ? "AI detail on the GPU" : "Lanczos on the CPU",
+            "Local uses a high quality filter on the CPU and works offline. Real-ESRGAN needs a separate download "
+            "and a Vulkan graphics driver. Both methods use the same material finishes and comparison tools.", cw);
+        if (ctrl.w > 0) {
+            int sel = app.rmAI ? 1 : 0;
+            if (app.esrganWhyNot) draw_text_in(app.canvas, F(FACE_BODY, 15), ctrl, "Local only on this PC", th::textDim, ALIGN_RIGHT);
+            else if (ui_segmented(ui_id("rm_source_c"), ctrl, names, 2, &sel)) {
+                app.rmAI = sel == 1;
+                app_save_options();
+            }
+        }
+    }
+    if (app.rmAI || dl.thread) {
         bool ready = !app.esrganExe.empty();
         Str hint;
         if (dl.thread) hint = Str::fmt("Downloading  \xC2\xB7  %d%% of 45 MB", (int)dl.permille / 10);
         else if (ready) hint = app.esrganOwn ? Str("Ready  \xC2\xB7  downloaded by the launcher") : "Ready  \xC2\xB7  " + app.esrganDir;
         else hint = "Not here yet  \xC2\xB7  45 MB from GitHub";
-        RectF ctrl = option_row(f, "rm_esrgan", "Real-ESRGAN", hint.c(), RM_INTEL_ESRGAN, cw);
+        RectF ctrl = option_row(f, "rm_setup", "Real-ESRGAN", hint.c(), RM_INTEL_ESRGAN, cw);
         if (ctrl.w > 0) {
             float bw = (ctrl.w - S(10)) * 0.5f;
             if (dl.thread) {
@@ -1476,8 +1552,25 @@ static void remaster_section(Flow& f, float cw, float nx, float nw) {
         }
     }
 
-    // the run
     const char* blocked = app_remaster_blocked();
+    {
+        RectF ctrl = option_row(f, "rm_style", "Material Studio", app.rmStyle ? "Custom surface detail" : "Original surface response",
+            "Classic keeps the original remaster. Refined and Strong enhance local contrast, surface relief and highlights. "
+            "Preview the encoded result, inspect normal maps under a moving light and exclude individual textures.", cw);
+        if (ctrl.w > 0) {
+            float bw = S(130);
+            Vec<Str> choices;
+            for (int i = 0; i <= RM_STRONG; i++) choices.push(Str(rm_style(i)));
+            int sel = app.rmStyle;
+            if (ui_dropdown(ui_id("rm_style_c"), RectF(ctrl.x, ctrl.y, ctrl.w - bw - S(10), ctrl.h), choices, &sel)) {
+                app.rmStyle = sel;
+                app_save_options();
+            }
+            if (ui_button(ui_id("rm_studio"), RectF(ctrl.r() - bw, ctrl.y, bw, ctrl.h), "Preview", BTN_SECONDARY,
+                          !blocked && !running, IC_SEARCH)) open_tool(MODAL_STUDIO);
+        }
+    }
+    // the run
     if (running) {
         const RmPreset& pr = rm_preset(app.docs ? app.rmPreset : app.rmRunPreset);
         Str label = Str::fmt("Remastering %s", pr.label);
@@ -1507,7 +1600,7 @@ static void remaster_section(Flow& f, float cw, float nx, float nw) {
     } else if (app.rmPendingPacks.n) {
         const char* why = app_packs_blocked();
         const char* hint = app.rmAddFailed ? "It couldn't be added to your packs: see above"
-                         : why ? "It goes into your packs once Quake 4 is closed" : "Adding it to your packs";
+                         : why ? "The pack will be added after the game closes" : "Adding it to your packs";
         RectF ctrl = option_row(f, "rm_pending", Str::fmt("%s Is Ready", rm_preset(app.rmPendingPreset).packName).c(), hint, RM_INTEL_RUN, cw);
         if (ctrl.w > 0 && app.rmAddFailed && ui_button(ui_id("rm_retry"), ctrl, "Try again", BTN_SECONDARY, true, IC_REFRESH))
             app_remaster_retry_add();
@@ -1522,21 +1615,24 @@ static void remaster_section(Flow& f, float cw, float nx, float nw) {
         const RemasterSaved& sv = app.rmSaved;
         Str hint = Str::fmt("%s at %dx  \xC2\xB7  %s of %s textures done", rm_preset(sv.preset).label, sv.scale,
                             count_text(sv.texturesDone).c(), count_text(sv.textures).c());
+        if (sv.ai && (app.esrganWhyNot || app.esrganExe.empty())) hint = "Needs Real-ESRGAN to continue";
         RectF ctrl = option_row(f, "rm_saved", "Unfinished Remaster", hint.c(),
             "A remaster that was stopped, or that the launcher closed in the middle of. Carry on picks it up where it "
             "was, with its own choices; Discard deletes what it has made so far.", cw);
         if (ctrl.w > 0) {
             float bw = (ctrl.w - S(10)) * 0.5f;
-            if (ui_button(ui_id("rm_carry"), RectF(ctrl.x, ctrl.y, bw, ctrl.h), "Carry on", BTN_SECONDARY, !blocked, IC_PLAY))
+            if (ui_button(ui_id("rm_carry"), RectF(ctrl.x, ctrl.y, bw, ctrl.h), "Carry on", BTN_SECONDARY, !app_remaster_blocked(true), IC_PLAY))
                 app_remaster_start(true);
             if (ui_button(ui_id("rm_discard"), RectF(ctrl.x + bw + S(10), ctrl.y, bw, ctrl.h), "Discard", BTN_GHOST, true, IC_TRASH))
                 app_remaster_discard();
         }
     }
     f.y += S(12);
-    note_box(nx, f.y, nw, IC_INFO, th::info, "Real-ESRGAN redraws the game's images on your graphics card, then the launcher "
-             "rebuilds each texture from them the way Quake 4 does. The game's own files are only read, and you can stop "
-             "and carry on later.");
+    note_box(nx, f.y, nw, IC_INFO, th::info, app.rmAI ?
+        "Real-ESRGAN uses your GPU. Preview one texture before starting a full pack. You can stop and resume later. "
+        "The original game archives stay untouched." :
+        "Local works offline with no downloads. Try Refined to bring out surface detail, then compare in Preview. "
+        "You can stop and resume later. The original game archives stay untouched.");
 }
 
 void page_mods(const RectF& r) {
@@ -1564,7 +1660,17 @@ void page_mods(const RectF& r) {
 
     remaster_section(f, cw, nx, nw);
 
-    flow_section(f, "Asset Packs");
+    flow_section(f, app.oq.active ? "Retail asset packs" : "Asset Packs");
+    if (app.oq.active) {
+        RectF ctrl = option_row(f,"oq_packs","openQ4 visual packs","Choose your own load order for openQ4",
+            "Select image-only packs, including Atmosphere and remastered textures. You can use packs that are "
+            "off in retail. openQ4 uses its own selection and priority. Experimental, requires NTFS.",cw);
+        if (ctrl.w > 0 && ui_button(ui_id("oq_mods"),ctrl,"Visual packs",BTN_SECONDARY,true,IC_MODS)) {
+            open_tool(MODAL_ENGINE);
+            engine_show_packs();
+        }
+    }
+    atmosphere_row(f);
     if (!app.packNotice.empty()) {
         f.y += S(4);
         if (note_box(nx, f.y, nw, app.packNoticeCol == th::bad ? IC_ERROR : IC_WARN, app.packNoticeCol, app.packNotice.c(), ui_id("pack_notice_x")))
@@ -1694,6 +1800,14 @@ void page_launcher(const RectF& r) {
                     sys_explore_select(q4_user_file(app.inst, "Quake4Config.cfg").c());
             }
         }
+    }
+
+    {
+        RectF ctrl = option_row(f, "set_engine", "Game Engine", app.oq.active ? "openQ4   /   Windows x64" : "Retail Quake 4",
+            "Choose the original game or a separate openQ4 installation. Set the renderer and effects for openQ4 "
+            "here. The other settings pages control retail Quake 4.", cw);
+        if (ctrl.w > 0 && ui_button(ui_id("engine_setup"),ctrl,"Engine setup",BTN_SECONDARY,true,IC_CHIP))
+            open_tool(MODAL_ENGINE);
     }
 
     flow_section(f, "Settings Guard");

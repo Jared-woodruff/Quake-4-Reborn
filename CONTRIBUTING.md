@@ -135,6 +135,29 @@ To check that the game starts without a UAC prompt, it starts a copy of
 code runs. The exit code is the number of failures; the details are in
 `<dir>\selftest.log`.
 
+Material Studio checks compare the decoded preview and the texture inside
+a test pack pixel for pixel. The default run uses Local. To check the GPU
+path as well, run a second pass with `--selftest <dir> --test-esrgan <folder>`.
+Use a separate scratch directory and the folder containing the Real-ESRGAN
+executable and models. Only the small effects comparison uses the GPU.
+The UI checks and `--docs --modal studio` use an original sample panel.
+
+Atmosphere checks build a light pack in a temporary library, compare
+every TGA against the editor's output and verify that an update preserves
+the pack's position and enabled state. Use `--docs --modal atmosphere`
+for an original example scene and three synthetic light maps. Regenerate
+the still and recording with `python tools/docs/shots.py atmosphere lighting`.
+
+Engine tests use a synthetic openQ4 package to check layout, command
+arguments, startup files and switching back to retail. The tests never
+start openQ4. Use `--docs --modal engine` for a sample installation and
+`python tools/docs/shots.py home engine openq4 launcher switch-engine`
+for the stills and walkthrough. Use `--docs --modal visualpacks` for
+the pack list and `python tools/docs/shots.py visual-packs pack-order`
+to regenerate the priority example. On supported Windows systems, run
+the self-test on NTFS so it can create and unlink scratch packs.
+See [openQ4](docs/openq4.md) for the live checks and pack test plan.
+
 **Remaster without the window.** `--remaster <dir>` runs the texture
 remaster against the first Quake 4 install found and logs to
 `<dir>\remaster-cli.log`; the pack ends up in `<dir>\remaster\pack`:
@@ -143,12 +166,14 @@ remaster against the first Quake 4 install found and logs to
 build\Quake4Reborn.exe --remaster <dir> --preset weapons --esrgan <path to realesrgan-ncnn-vulkan.exe>
 ```
 
-`--preset` is `weapons`, `characters`, `levels`, `menus` or `everything`;
+Choose `weapons`, `characters`, `levels`, `menus`, `effects`, `reflections`
+or `everything` with `--preset`. Use `--finish classic|refined|strong` to
+select the material finish. The default is Classic.
 `--include "<globs>"` picks textures instead (`;` between them),
 `--rscale 2|4` sets the size and `--rmax <pixels>` the largest side
 (2048 at 2x and 4096 at 4x, as the Mods page picks them), and
-`--workers N` the threads. Without `--esrgan` the images are only resized, which is quick and
-tests everything else. `--plan` writes what would be made to `<dir>\plan.txt`:
+`--workers N` the threads. Without `--esrgan` the upscaler uses the same local Lanczos
+filter as the launcher. `--plan` writes what would be made to `<dir>\plan.txt`:
 one line per texture and source image. The textures the game ships as `.dds`
 are the same as in the Python kit's `jobs.json`; the lines with `-` for the
 game's format are images the game builds from `.tga` files as a level loads
@@ -191,7 +216,7 @@ build\Quake4Reborn.exe --data <dir> --screenshot shot.png --page graphics --fram
 | `--selftest <dir>` | run the self-test, see above |
 | `--screenshot <file.png>` | render to a PNG without a window |
 | `--page <name>` | `home`, `optimize`, `display`, `graphics`, `audio`, `controls`, `gameplay`, `mods` or `launcher` |
-| `--modal <name>` | `none`, `welcome`, `notfound`, `confirm`, `help`, `find`, `presets`, `report`, or a sample hardware change: `newdisplay`, `newgpu`, `newhardware` |
+| `--modal <name>` | `none`, `welcome`, `notfound`, `confirm`, `help`, `find`, `presets`, `engine`, `visualpacks`, `studio` and `atmosphere` (with `--docs`), `report`, or a sample hardware change: `newdisplay`, `newgpu`, `newhardware` |
 | `--demo-report` | show the after-play report with sample changes |
 | `--frames N` | frames to run before the picture is taken (default 30) |
 | `--size WxH`, `--scale S` | window size, and DPI scale (1.5 = 144 DPI) |
@@ -212,7 +237,7 @@ Positions are in 96-DPI units, so they work at any `--scale`:
 |---|---|
 | `move=x,y[,frames]` | glide the pointer there (12 frames unless given) |
 | `mouse=x,y` | put the pointer there |
-| `click` | press and release the left button |
+| `click`, `click=N` | hold the left button for one frame or N frames. Combine with `move` to drag a control |
 | `key=vk[,ctrl,shift]` | send a decimal Windows virtual-key code with optional modifier flags. For Ctrl+3 use `key=51,1` |
 | `text=string` | type into the focused input, for example `--modal find --script "2:text=mouse;4:key=68,1"` to search and pin |
 | `wheel=n` | turn the mouse wheel n notches (positive is up) |

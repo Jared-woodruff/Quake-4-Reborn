@@ -351,6 +351,12 @@ bool q4_launch(const Q4Install& in, const Profile& p, const LaunchOptions& o, Ga
         log_write("%s", err.c());
         return false;
     }
+    q4_watch(s, proc, pid, o.borderless, false);
+    return true;
+}
+
+void q4_watch(GameSession& s, HANDLE proc, DWORD pid, bool borderless, bool openQ4) {
+    s.openQ4 = openQ4;
     s.process = proc;
     s.pid = pid;
     s.startTime = sys_time();
@@ -358,11 +364,10 @@ bool q4_launch(const Q4Install& in, const Profile& p, const LaunchOptions& o, Ga
     s.exitCode = 0;
     s.windowFixes = 0;
     s.stop = 0;
-    s.borderless = o.borderless && pid != 0;
+    s.borderless = borderless && pid != 0;
     DWORD tid;
     s.thread = CreateThread(0, 0, monitor_thread, &s, 0, &tid);
-    log_write("Quake 4 started, pid %u%s", (unsigned)pid, s.borderless ? " (borderless)" : "");
-    return true;
+    log_write("%s started, pid %u%s", openQ4 ? "openQ4" : "Quake 4", (unsigned)pid, s.borderless ? " (borderless)" : "");
 }
 
 bool q4_session_active(const GameSession& s) { return s.process && s.running; }
