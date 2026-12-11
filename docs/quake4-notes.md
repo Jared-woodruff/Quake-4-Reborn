@@ -1,3 +1,5 @@
+[![Quake 4 Reborn — back to the README](media/masthead.svg)](../README.md)
+
 # Quake 4 notes
 
 What Quake 4 (GOG 1.4.3, `Quake4.exe` / `q4base\pak*.pk4`) does with its

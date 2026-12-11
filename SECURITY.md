@@ -1,3 +1,5 @@
+[![Quake 4 Reborn — back to the README](docs/media/masthead.svg)](README.md)
+
 # Security
 
 ## Supported versions

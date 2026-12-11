@@ -1,6 +1,8 @@
+[![Quake 4 Reborn — back to the README](../../docs/media/masthead.svg)](../../README.md)
+
 # Remaster kit
 
-> The launcher does this itself now: **Remaster Textures** on the Mods page
+> [Remaster Textures](../../docs/player-guide.md#remaster-textures) on the Mods page
 > runs the same steps in `Quake4Reborn.exe` (`src/game/q4remaster.cpp`) and
 > adds the pack to the library. This kit stays as the reference the launcher
 > is checked against (`--remaster <dir> --plan` writes the same jobs as

@@ -2,8 +2,8 @@
 //
 // README pictures are rendered with --docs so they come out the same on every
 // machine, show nobody's hardware or player name, and contain no Quake 4
-// artwork: the background is drawn in code (backdrop.cpp), crosshairs and mod
-// folders are left out, and nothing is read from a game folder. The profile is
+// artwork. Home uses the bundled illustration and settings use backdrop.cpp.
+// No files are read from a game folder. The profile is
 // the kind Quake 4 leaves behind: the in-game Video Quality option has reset
 // the resolution and anti-aliasing, and the video memory misread has turned on
 // texture downsizing, so the Optimize page has something to fix.

@@ -2,6 +2,9 @@
 #pragma once
 
 #define IDI_APP                 101
+#define IDR_MARINE              102
+#define IDR_WORDMARK            103
+#define IDR_EMBLEM              104
 #define IDR_FONT_ORBITRON       201
 #define IDR_FONT_RAJDHANI_BOLD  202
 #define IDR_FONT_RAJDHANI_MED   203

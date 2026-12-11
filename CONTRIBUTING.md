@@ -1,3 +1,5 @@
+[![Quake 4 Reborn — back to the README](docs/media/masthead.svg)](README.md)
+
 # Contributing to Quake 4 Reborn
 
 Thanks for wanting to help. Bug reports, ideas, testing and code are all
@@ -66,6 +68,16 @@ failed XP check fails the build. GitHub Actions runs the same script on every
 push and pull request. [CodeQL](.github/workflows/codeql.yml) scans the code
 from that build too, with the Python tools and the workflows; its findings are
 under the repository's **Security** tab.
+
+### Where to make a change
+
+| Source | What it handles |
+| --- | --- |
+| [app](src/app) | Windows, page layout, profiles, sessions and the launcher artwork |
+| [ui](src/ui) and [gfx](src/gfx) | Controls, text, animation and the software renderer |
+| [game](src/game) | Game discovery, settings, launch, asset packs, remastering and the in-game badge |
+| [core](src/core) | Files, hardware detection, archives and image processing |
+| [rt](src/rt) | Small runtime built on Win32, including memory, strings and containers |
 
 ## The rules that keep Windows XP working
 
@@ -184,8 +196,8 @@ build\Quake4Reborn.exe --data <dir> --screenshot shot.png --page graphics --fram
 | `--frames N` | frames to run before the picture is taken (default 30) |
 | `--size WxH`, `--scale S` | window size, and DPI scale (1.5 = 144 DPI) |
 | `--scroll px`, `--mouse x,y`, `--click N` | scroll the page, put the pointer somewhere, click on frame N |
-| `--art N` | which background picture, for comparable shots |
-| `--docs` | a made-up PC and Quake 4 install with a code-drawn background: no game art and nothing about your PC |
+| `--art N` | choose a settings page background for comparable shots |
+| `--docs` | use fictional hardware, a sample install and the launcher's own illustrations |
 | `--record <dir>` | save every frame as a PNG, for GIFs |
 | `--fps N` | frame rate the recording simulates (default 60) |
 | `--script "<timeline>"` | timed input for recordings, see below |
@@ -201,6 +213,7 @@ Positions are in 96-DPI units, so they work at any `--scale`:
 | `move=x,y[,frames]` | glide the pointer there (12 frames unless given) |
 | `mouse=x,y` | put the pointer there |
 | `click` | press and release the left button |
+| `key=vk[,ctrl,shift]` | send a decimal Windows virtual-key code with optional modifier flags. For Ctrl+3 use `key=51,1` |
 | `wheel=n` | turn the mouse wheel n notches (positive is up) |
 | `page=name`, `modal=name` | switch page, open a dialog |
 | `hide`, `show` | hide or show the pointer |
@@ -208,43 +221,44 @@ Positions are in 96-DPI units, so they work at any `--scale`:
 For example, open the Optimize page and press Fix all:
 
 ```
-build\Quake4Reborn.exe --docs --record frames --fps 20 --frames 80 --script "0:mouse=640,500;10:move=100,133;24:click;40:move=777,199;56:click"
+build\Quake4Reborn.exe --docs --record frames --fps 20 --frames 80 --script "0:mouse=640,500;10:move=100,142;24:click;40:move=777,179;56:click"
 ```
 
 **Frame cost.** Add `--bench 200` to a screenshot run (with `--data`) and the
-time per frame of every `PROF("name")` section goes to `launcher.log`. The
-home page takes about 3.5 ms per frame at 1240 × 760.
+time per frame of every `PROF("name")` section goes to `launcher.log`. Compare runs
+at the same window size and DPI, with the same page and background.
 
 ## The pictures in the README
 
-Everything in [`docs/media`](docs/media) is generated:
+The artwork in [`docs/media`](docs/media) is generated:
 
 ```
 python tools/docs/make_media.py          everything
-python tools/docs/make_media.py svg      banners, diagrams, the hero image and badges
+python tools/docs/make_media.py svg      README cover, navigation, section art and masthead
 python tools/docs/make_media.py shots    screenshots and GIFs
 python tools/docs/make_media.py social   the repository's social preview
 ```
 
-- `svg` needs **Inkscape 1.x**. It turns all text into outlines with the
+- `svg` needs **Inkscape 1.x** and **Pillow**. It turns all text into outlines with the
   bundled fonts, so the SVGs look the same in every browser. Inkscape is
   found in its default install folder, or set `INKSCAPE` to `inkscape.com`.
 - `shots` needs a build, **ffmpeg** on `PATH` and **Pillow**. It runs the
   launcher in `--docs` mode, so the pictures contain no game art and nothing
   about the machine that made them. The scripted GIFs are in
   [`tools/docs/shots.py`](tools/docs/shots.py).
-- `social` needs Inkscape, a build and Pillow. It writes
-  `docs/media/social-preview.jpg` (1280 × 640), the hero's look around the
-  home page. GitHub has no API for it: upload it in the repository's
+- `social` uses Inkscape and Pillow to render the separate 1280 × 640 card in
+  `docs/media/social-preview.jpg`. Upload the image in the repository's
   **Settings > General > Social preview**.
-- The logo, the Plate emblem and the QUAKE 4 letters, is designed in
-  [`tools/logo.py`](tools/logo.py).
-  [`tools/make_icon.py`](tools/make_icon.py) draws `res/app.ico` from it,
-  `svgkit.py` the README art, and `src/app/emblem.cpp` holds the launcher's
-  own copy. Change them together, then run `make_icon.py`, rebuild and
-  regenerate the pictures.
+- Edit the lettering and both sizes of the Q4 emblem in
+  [`tools/logo.py`](tools/logo.py). Run `python tools/make_icon.py` with
+  Inkscape and Pillow installed. Commit `assets/logo.png`, `assets/emblem.png`
+  and `res/app.ico` with the source. The script also exports standalone SVGs
+  in `build/`. Rebuild the launcher before regenerating the README pictures.
 
-Never add game art to the repository. That's what `--docs` mode is for.
+The launcher and documentation masthead use [the marine illustration](assets/marine.png).
+The README and social card use [the eclipse illustration](assets/eclipse.png).
+See [Artwork and credits](assets/ART.md) for the source files and prompts.
+Keep game art out of the repository by capturing screenshots in `--docs` mode.
 
 ## Code style
 
@@ -257,10 +271,9 @@ Never add game art to the repository. That's what `--docs` mode is for.
   `ui.request_frames()` only while something animates, or the idle CPU use
   goes up.
 - UI sizes are in 96-DPI units, scaled with `S()`.
-- The look follows Quake 4's menus: olive chrome (`th::olive`, `th::line`),
-  orange for what has focus, and the game's tabs, markers, corner brackets
-  and cross grid drawn in code (`ui_section`, `ui_marker`, `ui_brackets`,
-  `ui_grid`). `tools/docs/svgkit.py` copies the palette for the README art.
+- Use gunmetal panels, phosphor green for selections and primary actions,
+  and amber for recommendations. Keep the palette in `tools/docs/svgkit.py`
+  consistent with the launcher. Use `ui_section` and `ui_stripes` for section headers.
 - Before changing how settings are applied, read
   [`docs/quake4-notes.md`](docs/quake4-notes.md). If you find out something new
   about how the game behaves, add it there.

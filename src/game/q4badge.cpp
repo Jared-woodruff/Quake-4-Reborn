@@ -7,8 +7,8 @@
 // The game draws its GUIs in a 640x480 space stretched to the window, in
 // Latin-1. Positions below are in that space (docs/quake4-notes.md, "The
 // in-game badge").
-static const char* const ORANGE = "1,0.55,0.1,1";
-static const float ORANGE_V[4] = { 1, 0.55f, 0.1f, 1 };
+static const char* const PHOSPHOR = "0.7,0.91,0.27,1";
+static const float PHOSPHOR_V[4] = { 0.7f, 0.91f, 0.27f, 1 };
 static const char* const SEP = "  \xB7  ";   // middle dot
 // One character of the status line (fonts/marine at textscale 0.16), measured
 // in the game: lines are cut to the room they have.
@@ -249,9 +249,9 @@ static bool next_arg(const Str& s, int& i, Str& out) {
 static int mirror_title_fades(Str& gui, bool reborn) {
     struct Target { const char* var; float c[4]; };
     static const Target T[] = {
-        { "q4r_reborn::forecolor", { ORANGE_V[0], ORANGE_V[1], ORANGE_V[2], 1 } },
+        { "q4r_reborn::forecolor", { PHOSPHOR_V[0], PHOSPHOR_V[1], PHOSPHOR_V[2], 1 } },
         { "q4r_title::forecolor", { 1, 1, 1, 0.85f } },
-        { "q4r_status::forecolor", { ORANGE_V[0], ORANGE_V[1], ORANGE_V[2], 1 } },
+        { "q4r_status::forecolor", { PHOSPHOR_V[0], PHOSPHOR_V[1], PHOSPHOR_V[2], 1 } },
         { "q4r_emblem::matcolor", { 1, 1, 1, 1 } },
     };
     const char* KEY = "\"q4text::matcolor\"";
@@ -302,13 +302,13 @@ bool badge_patch_menu(Str& gui, const BadgeInfo& b) {
     if (reborn && (sx < 0.8f * sy || sx > 1.25f * sy)) reborn = false;
     if (reborn) {
         add_text(add, nl, "q4r_reborn", q[0] + (STOCK_REBORN[0] - STOCK_TITLE[0]) * sx, q[1] + (STOCK_REBORN[1] - STOCK_TITLE[1]) * sy,
-                 STOCK_REBORN[2] * sx, STOCK_REBORN[3] * sy, ORANGE, "R E B O R N", 0.3f * sy, true);
+                 STOCK_REBORN[2] * sx, STOCK_REBORN[3] * sy, PHOSPHOR, "R E B O R N", 0.3f * sy, true);
     }
     // the strip under the front page: emblem, name and version, what is enhanced
     float ew = square_w(b, 22), tx = 44 + ew + 6;
     add_emblem(add, nl, 44, 449, ew, 22);
     add_text(add, nl, "q4r_title", tx, 447, 636 - tx, 14, "1,1,1,0.85", Str("QUAKE 4 REBORN ") + b.version, 0.2f);
-    add_text(add, nl, "q4r_status", tx, 458, 636 - tx, 12, ORANGE, badge_status_text(b, (int)((636 - tx) / STATUS_CHAR_W)), 0.16f);
+    add_text(add, nl, "q4r_status", tx, 458, 636 - tx, 12, PHOSPHOR, badge_status_text(b, (int)((636 - tx) / STATUS_CHAR_W)), 0.16f);
     mirror_title_fades(gui, reborn);
     return insert_into(gui, "p_main", add);
 }
@@ -321,7 +321,7 @@ bool badge_patch_loading(Str& gui, const BadgeInfo& b) {
     float ew = square_w(b, 28), tx = 8 + ew + 6;
     add_emblem(add, nl, 8, 436, ew, 28);
     add_text(add, nl, "q4r_title", tx, 434, 232 - tx, 16, "1,1,1,0.9", "QUAKE 4 REBORN", 0.25f);
-    add_text(add, nl, "q4r_status", tx, 452, 232 - tx, 14, ORANGE, badge_status_text(b, (int)((232 - tx) / STATUS_CHAR_W)), 0.16f);
+    add_text(add, nl, "q4r_status", tx, 452, 232 - tx, 14, PHOSPHOR, badge_status_text(b, (int)((232 - tx) / STATUS_CHAR_W)), 0.16f);
     return insert_into(gui, "Desktop", add);
 }
 

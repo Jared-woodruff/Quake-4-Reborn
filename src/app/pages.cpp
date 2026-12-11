@@ -16,7 +16,7 @@ static const float INTEL_W = 292;
 // ============================================================ titles
 const char* page_title(int p) {
     switch (p) {
-    case P_HOME: return "Play";
+    case P_HOME: return "Home";
     case P_OPTIMIZE: return "Optimize";
     case P_DISPLAY: return "Display";
     case P_GRAPHICS: return "Graphics";
@@ -31,13 +31,13 @@ const char* page_title(int p) {
 
 const char* page_subtitle(int p) {
     switch (p) {
-    case P_OPTIMIZE: return "Checks your settings against this PC and fixes what Quake 4 gets wrong on modern hardware.";
+    case P_OPTIMIZE: return "Review fixes and recommendations for your hardware.";
     case P_DISPLAY: return "Resolution, window mode, anti-aliasing and field of view.";
-    case P_GRAPHICS: return "Texture quality, lighting and effects. Any PC from the last 15 years runs it all at maximum.";
+    case P_GRAPHICS: return "Texture quality, lighting, shadows and visual effects.";
     case P_AUDIO: return "Volume, OpenAL and EAX surround sound.";
     case P_CONTROLS: return "Mouse, movement and key bindings.";
     case P_GAMEPLAY: return "HUD, crosshair, weapon handling and your multiplayer name.";
-    case P_MODS: return "Asset packs that never touch your game folder, and full mods to play with a click.";
+    case P_MODS: return "Remaster textures, manage asset packs and launch installed mods.";
     case P_SETTINGS: return "How the launcher protects your settings and starts the game.";
     }
     return "";
@@ -45,12 +45,15 @@ const char* page_subtitle(int p) {
 
 static float page_header(const RectF& r, int p) {
     Canvas& c = app.canvas;
-    Font* tf = F(FACE_DISPLAY, 26, FW_BOLD);
+    Font* tf = F(FACE_DISPLAY, 25, FW_BOLD);
     Str t = Str(page_title(p)).upper();
-    draw_text_glow(c, tf, r.x, r.y, t.c(), th::text, col_alpha(rgba(255, 120, 20), 0.22f), f_iround(S(10)), S(7));
+    float w = draw_text(c, tf, r.x, r.y, t.c(), th::text, S(4));
+    float lineX = r.x + w + S(20);
+    c.fill_grad_h(RectF(lineX, r.y + S(15), r.r() - lineX, 1), th::lineStrong, th::line);
+    ui_stripes(RectF(r.r() - S(72), r.y + S(10), S(72), S(10)), col_alpha(th::olive, 0.65f));
     Font* sf = F(FACE_BODY, 17);
-    draw_text(c, sf, r.x + S(1), r.y + tf->height + S(4), text_ellipsize(sf, page_subtitle(p), r.w).c(), th::textDim);
-    return S(86);
+    draw_text(c, sf, r.x + S(1), r.y + S(34), text_ellipsize(sf, page_subtitle(p), r.w).c(), th::textDim);
+    return S(74);
 }
 
 // ============================================================ value labels
@@ -161,17 +164,17 @@ static RectF row_frame(Flow& f, float h, u32 id, const char* label, const char* 
     if (hovered) *hovered = hov;
     float ht = ui.approach(id, 7, hov ? 1.0f : 0.0f, 12);
     if (ht > 0.01f) {
-        c.fill_chamfer(row, S(6), rgba(255, 255, 255, (int)(9 * ht)), 0x5);
+        c.fill_grad_h(row, col_alpha(th::accent, 0.095f * ht), col_alpha(th::accent, 0.025f * ht));
         c.fill_rect(RectF(row.x, row.y + S(12), S(2), rt_min(h, S(ROW_H)) - S(24)), col_alpha(th::accent, 0.9f * ht));
     }
     float band = rt_min(h, S(ROW_H));
     Font* lf = F(FACE_BOLD, 17);
     float lx = row.x + S(20);
     float ly = hint ? row.y + band * 0.5f - S(19) : row.y + band * 0.5f - (lf->ascent - lf->capHeight * 0.5f);
-    float maxw = row.w - ctrlW - S(56);
-    Str lab = text_ellipsize(lf, label, maxw);
+    float maxw = row.w - ctrlW - S(46);
+    Str lab = text_ellipsize(lf, label, badge ? maxw - ui_badge_width(badge) - S(8) : maxw);
     float tw = draw_text(c, lf, lx, ly, lab.c(), th::text);
-    if (dot) c.fill_circle(row.x + S(10), ly + lf->ascent - lf->capHeight * 0.5f, S(2.6f), th::accent);
+    if (dot) c.fill_circle(row.x + S(10), ly + lf->ascent - lf->capHeight * 0.5f, S(2.6f), th::warn);
     if (badge) ui_badge(lx + tw + S(10), ly + lf->ascent - lf->capHeight * 0.5f - S(9), badge, badgeCol);
     if (hint) {
         Font* hf = F(FACE_BODY, 14);
@@ -353,14 +356,17 @@ static PageLayout page_layout(const RectF& r, int page) {
     PageLayout L;
     RectF b = r;
     b.cut_top(page_header(r, page));
-    L.hasSide = b.w >= S(860);
-    if (L.hasSide) { L.side = b.cut_right(S(INTEL_W)); b.cut_right(S(16)); }
+    L.hasSide = b.w >= S(792);
+    if (L.hasSide) {
+        L.side = b.cut_right(rt_clamp(b.w - S(544), S(262), S(INTEL_W)));
+        b.cut_right(S(14));
+    }
     L.list = b;
     return L;
 }
 
 static Flow list_begin(const PageLayout& L) {
-    ui_panel(L.list, 12, rgba(9, 11, 5, 214), col_alpha(th::olive, 0.22f));
+    ui_panel(L.list, 12);
     RectF view = L.list.inset(S(2), S(8));
     float y0 = ui_scroll_begin(ui_id("page_scroll", app.page), view, &app.scroll[app.page], g_contentH[app.page]);
     Flow f;
@@ -405,7 +411,7 @@ static bool note_box(float x, float& y, float w, int icon, u32 col, const char* 
     return closed;
 }
 
-static void draw_pack_intel(const RectF& r, float x, float y, float w, int idx) {
+static float draw_pack_intel(float x, float y, float w, int idx) {
     Canvas& c = app.canvas;
     const PackInfo& p = app.packs.packs[idx];
     Font* body = F(FACE_BODY, 16);
@@ -445,29 +451,38 @@ static void draw_pack_intel(const RectF& r, float x, float y, float w, int idx) 
                  ? "Has .dds normal maps: while it is on, Quake 4 loads textures and normal maps compressed, as Medium texture quality does."
                  : "Has .dds textures: while it is on, Quake 4 loads precompressed textures, as High texture quality does.");
     Font* mono = F(FACE_MONO, 13);
-    if (y < r.b() - S(44)) draw_text(c, mono, x, r.b() - S(38), text_ellipsize(mono, p.file.c(), w).c(), th::textFaint);
+    draw_text(c, mono, x, y + S(10), text_ellipsize(mono, p.file.c(), w).c(), th::textFaint);
+    return y + S(36);
 }
 
-void draw_intel_panel(const RectF& r) {
+static void side_panel(const RectF& r, const char* title, int icon) {
     Canvas& c = app.canvas;
-    ui_panel(r, 12, rgba(9, 11, 5, 220), col_alpha(th::olive, 0.22f));
-    float x = r.x + S(24), w = r.w - S(48);
-    float y = r.y + S(22);
-    draw_text(c, F(FACE_DISPLAY, 10, FW_BOLD), x, y, "INTEL", th::accent, S(3));
-    c.fill_rect(RectF(x + S(52), y + S(6), w - S(52), 1), th::line);
-    y += S(28);
+    ui_panel(r, 12, th::panel2, th::line);
+    RectF head(r.x, r.y, r.w, S(42));
+    c.fill_chamfer(head, S(12), col_alpha(th::olive, 0.085f), 0x1);
+    c.fill_rect(RectF(head.x, head.b() - 1, head.w, 1), th::line);
+    ui_icon(icon, RectF(head.x + S(22), head.cy() - S(9), S(18), S(18)), th::accent);
+    draw_text_in(c, F(FACE_BOLD, 15), RectF(head.x + S(52), r.y, head.w - S(54), head.h), title, th::text, ALIGN_LEFT, S(2.3f));
+    ui_stripes(RectF(head.r() - S(55), head.cy() - S(4), S(33), S(8)), th::lineStrong);
+}
+
+static float intel_body(float x, float y, float w) {
+    Canvas& c = app.canvas;
     if (app.page == P_MODS && !app.intel && app.intelTitle.empty() && app.intelPack >= 0 && app.intelPack < app.packs.packs.n) {
-        draw_pack_intel(r, x, y, w, app.intelPack);
-        return;
+        return draw_pack_intel(x, y, w, app.intelPack);
     }
     const Setting* st = app.intel;
     Font* tf = F(FACE_BOLD, 22);
     Font* body = F(FACE_BODY, 16);
     if (!st && app.intelTitle.empty()) {
-        ui_icon(IC_INFO, RectF(x, y + S(2), S(18), S(18)), th::textFaint);
-        wrap_draw(x + S(30), y, w - S(30), app.page == P_MODS ? "Point at a pack or a mod to see what is in it."
-                  : "Point at a setting to see what it does, what the launcher recommends and what it costs.", body, th::textDim, S(22));
-        return;
+        RectF target(x, y, w, S(122));
+        ui_grid(target, S(18), th::line);
+        ui_brackets(target, S(12), th::lineStrong);
+        c.stroke_circle(target.cx(), target.cy(), S(40), 1, th::lineStrong);
+        c.stroke_circle(target.cx(), target.cy(), S(33), 1, th::line);
+        ui_icon(IC_GAMEPLAY, RectF(target.cx() - S(23), target.cy() - S(23), S(46), S(46)), th::accent);
+        return wrap_draw(x, target.b() + S(22), w, app.page == P_MODS ? "Hover over a pack or mod to see its contents."
+                         : "Hover over a setting for details, recommendations and performance costs.", body, th::textDim, S(22));
     }
     const char* title = st ? st->label : app.intelTitle.c();
     const char* desc = st ? st->desc : app.intelText.c();
@@ -475,8 +490,8 @@ void draw_intel_panel(const RectF& r) {
     y += S(6);
     c.fill_rect(RectF(x, y, S(36), S(2)), th::accent);
     y += S(14);
-    y = wrap_draw(x, y, w, desc, body, th::textDim, S(22), 9);
-    if (!st) return;
+    y = wrap_draw(x, y, w, desc, body, th::textDim, S(21));
+    if (!st) return y;
     y += S(14);
     Font* lab = F(FACE_BOLD, 12);
     Font* val = F(FACE_MONO, 15);
@@ -502,13 +517,13 @@ void draw_intel_panel(const RectF& r) {
     kv("RECOMMENDED", rec, hasRec ? th::good : th::textDim);
     kv("YOURS", yours, differs ? th::accentHi : th::text);
     y += S(6);
-    draw_text(c, lab, x, y + S(2), "PERFORMANCE COST", th::textFaint, S(1.5f));
+    draw_text(c, lab, x, y + S(2), w < S(248) ? "COST" : "PERFORMANCE COST", th::textFaint, S(1.2f));
     static const char* const PERF[] = { "None", "Low", "Medium", "High" };
     int perf = rt_clamp(st->perf, 0, 3);
     u32 pc = perf <= 1 ? th::good : (perf == 2 ? th::warn : th::bad);
     float bx = x + w - S(3 * 16 + 2 * 4);
     for (int i = 0; i < 3; i++) c.fill_chamfer(RectF(bx + i * S(20), y + S(4), S(16), S(8)), S(2), i < perf ? pc : rgba(255, 255, 255, 22), 0x5);
-    draw_text_in(c, F(FACE_BODY, 14), RectF(x + S(120), y - S(4), bx - x - S(130), S(24)), PERF[perf], th::textDim, ALIGN_RIGHT);
+    draw_text_in(c, F(FACE_BODY, 14), RectF(x + S(100), y - S(4), bx - x - S(110), S(24)), PERF[perf], th::textDim, ALIGN_RIGHT);
     y += S(34);
     if (st->flags & SF_NOARCHIVE)
         note_box(x, y, w, IC_INFO, th::info, "Quake 4 forgets this setting at every restart. The launcher passes it on the command line, so it sticks.");
@@ -516,9 +531,9 @@ void draw_intel_panel(const RectF& r) {
     if (str_eq(st->id, "textures") || str_eq(st->id, "image_usePrecompressedTextures") || str_eq(st->id, "image_useNormalCompression")) {
         if (!app.packs.scanned) app_packs_refresh();
         if (pack_any_normals(app.packs))
-            note_box(x, y, w, IC_INFO, th::info, "A pack with .dds normal maps is on, so Quake 4 loads textures and normal maps compressed, as at Medium.");
+            note_box(x, y, w, IC_INFO, th::info, "With this DDS pack, Quake 4 loads compressed textures and normal maps as on Medium.");
         else if (pack_any_dds(app.packs))
-            note_box(x, y, w, IC_INFO, th::info, "A pack with .dds textures is on, so Quake 4 loads precompressed textures, as at High.");
+            note_box(x, y, w, IC_INFO, th::info, "This DDS pack uses precompressed textures, as on High.");
     }
     if (differs) {
         if (ui_button(ui_id("intel_rec"), RectF(x, y, w, S(40)), "Use recommended", BTN_SECONDARY)) apply_recommended(*st);
@@ -533,7 +548,39 @@ void draw_intel_panel(const RectF& r) {
     } else {
         cv = Str::fmt("seta %s \"%s\"", st->id, app.profile.value(st->id).c());
     }
-    if (y < r.b() - S(44)) draw_text(c, mono, x, r.b() - S(38), text_ellipsize(mono, cv.c(), w).c(), th::textFaint);
+    c.fill_rect(RectF(x, y, w, 1), th::line);
+    draw_text(c, mono, x, y + S(10), text_ellipsize(mono, cv.c(), w).c(), th::textFaint);
+    return y + S(32);
+}
+
+// Explanations and hardware lists can be taller than the launcher. Keep
+// their heading fixed and reset the offset when a different row is inspected.
+struct SideScroll {
+    u32 last = 0;
+    float pos = 0, height = 0;
+    float begin(const RectF& r, u32 id, u32 item) {
+        if (last != item) {
+            last = item;
+            pos = height = ui.anim(id, 1) = 0;
+        }
+        RectF view = r.inset(S(2), S(6));
+        view.cut_top(S(38));
+        return ui_scroll_begin(id, view, &pos, height);
+    }
+    void end(float content) {
+        height = content + S(12);
+        ui_scroll_end();
+    }
+};
+
+void draw_intel_panel(const RectF& r) {
+    side_panel(r, "INTEL", IC_INFO);
+    static SideScroll scroll;
+    u32 item = ui_id(app.intel ? app.intel->id : app.intelTitle.c(), app.intelPack + 1);
+    float start = scroll.begin(r, ui_id("intel_scroll"), item);
+    float pad = r.w < S(INTEL_W) ? S(16) : S(22);
+    float end = intel_body(r.x + pad, start + S(16), r.w - pad * 2);
+    scroll.end(end - start);
 }
 
 // ============================================================ display
@@ -924,7 +971,7 @@ static Str max_line(const MaxPlan& m) {
     return s;
 }
 
-static u32 sev_col(int s) { return s >= 2 ? th::bad : (s == 1 ? th::accent : th::info); }
+static u32 sev_col(int s) { return s >= 2 ? th::bad : (s == 1 ? th::warn : th::info); }
 static const char* sev_name(int s) { return s >= 2 ? "Problem" : (s == 1 ? "Recommended" : "Tip"); }
 
 static void fix_issue(const Issue& is) {
@@ -935,16 +982,14 @@ static void fix_issue(const Issue& is) {
 
 static void system_card(const RectF& r) {
     Canvas& c = app.canvas;
-    ui_panel(r, 12, rgba(9, 11, 5, 220), col_alpha(th::olive, 0.22f));
+    side_panel(r, "THIS PC", IC_CHIP);
     float x = r.x + S(24), w = r.w - S(48);
-    float y = r.y + S(22);
-    draw_text(c, F(FACE_DISPLAY, 10, FW_BOLD), x, y, "THIS PC", th::accent, S(3));
-    c.fill_rect(RectF(x + S(66), y + S(6), w - S(66), 1), th::line);
-    y += S(26);
+    static SideScroll scroll;
+    float start = scroll.begin(r, ui_id("system_scroll"), 0);
+    float y = start + S(12);
     Font* lab = F(FACE_BOLD, 12);
     Font* val = F(FACE_BODY, 16);
     auto row = [&](const char* k, const Str& v, u32 col) {
-        if (y > r.b() - S(40)) return;
         draw_text(c, lab, x, y, k, th::textFaint, S(1.5f));
         y += S(16);
         y = wrap_draw(x, y, w, v.c(), val, col, S(20), 2);
@@ -972,6 +1017,7 @@ static void system_card(const RectF& r) {
         row("QUAKE 4", Str::fmt("%s %s", app.inst.version.empty() ? "version unknown" : app.inst.version.c(), app.inst.source.c()), th::text);
         row("OPENAL", Str(app.sys.openal ? "Installed" : "Not found"), app.sys.openal ? th::text : th::warn);
     }
+    scroll.end(y - start);
 }
 
 void page_optimize(const RectF& r) {
@@ -982,22 +1028,24 @@ void page_optimize(const RectF& r) {
         counts[rt_clamp(app.issues[i].severity, 0, 2)]++;
         if (app.issues[i].severity >= 1 && app.issues[i].fixes.n) fixable++;
     }
-    ui_panel(L.list, 12, rgba(9, 11, 5, 214), col_alpha(th::olive, 0.22f));
+    ui_panel(L.list, 12);
     // summary bar
     RectF bar = L.list.inset(S(20), 0);
     bar.y += S(16);
     bar.h = S(46);
-    Font* sf = F(FACE_BOLD, 15);
+    bool compact = bar.w < S(584);
+    Font* sf = F(FACE_BOLD, compact ? 14.0f : 15.0f);
     float sx = bar.x;
     for (int s = 2; s >= 0; s--) {
         Str t = Str::fmt("%d %s%s", counts[s], s == 2 ? "problem" : (s == 1 ? "recommended" : "tip"), (counts[s] != 1 && s != 1) ? "s" : "");
         c.fill_circle(sx + S(5), bar.cy(), S(4), counts[s] ? sev_col(s) : th::textFaint);
         sx += S(16);
         sx += draw_text(c, sf, sx, bar.cy() - sf->ascent + sf->capHeight * 0.5f, t.upper().c(), counts[s] ? th::text : th::textFaint, S(1.2f));
-        sx += S(26);
+        sx += compact ? S(14) : S(26);
     }
     if (fixable) {
-        RectF fb(bar.r() - S(190), bar.y, S(190), S(42));
+        float bw = rt_min(S(190), bar.r() - sx);
+        RectF fb(bar.r() - bw, bar.y, bw, S(42));
         if (ui_button(ui_id("fix_all"), fb, Str::fmt("Fix all (%d)", fixable).c(), BTN_PRIMARY)) {
             int n = 0;
             for (int i = 0; i < app.issues.n; i++)
@@ -1032,10 +1080,11 @@ void page_optimize(const RectF& r) {
             c.stroke_chamfer(mc, S(8), 1, col_alpha(th::accent, 0.5f), 0x5);
             c.fill_rect(RectF(mc.x, mc.y + S(10), S(3), mc.h - S(20)), th::accent);
             ui_icon(IC_MAX, RectF(mc.x + S(22), mc.y + S(20), S(22), S(22)), th::accent);
-            float tw = mc.w - S(64) - S(20) - S(150) - S(16);
+            float bw = compact ? S(118) : S(150);
+            float tw = mc.w - S(64) - S(20) - bw - S(16);
             draw_text(c, tf, mc.x + S(64), mc.y + S(14), "Max out for this PC", th::text);
-            draw_text(c, df, mc.x + S(64), mc.y + S(46), text_ellipsize(df, max_line(app.maxPlan).c(), tw).c(), th::textDim);
-            RectF mb(mc.r() - S(20) - S(150), mc.cy() - S(19), S(150), S(38));
+            wrap_draw(mc.x + S(64), mc.y + S(41), tw, max_line(app.maxPlan).c(), df, th::textDim, S(19), 2);
+            RectF mb(mc.r() - S(20) - bw, mc.cy() - S(19), bw, S(38));
             if (ui_button(ui_id("opt_max"), mb, "Max out", BTN_SECONDARY, !q4_session_active(app.session), IC_MAX))
                 app_max_out(MAX_ALL);
         }
@@ -1076,120 +1125,108 @@ void page_optimize(const RectF& r) {
 }
 
 // ============================================================ home
-static void status_card(const RectF& r, const char* key, int icon, const char* title, const Str& value, const Str& sub, u32 col, int page) {
+static void status_link(const RectF& r, int icon, const char* title, const Str& value, const Str& sub, u32 col, int page) {
     Canvas& c = app.canvas;
-    u32 id = ui_id(key);
+    u32 id = ui_id(title);
     bool hov = ui.hover(r);
     if (hov) {
         ui.hotNext = id;
         ui.cursor = 1;
-        if (ui.in.pressed[0]) { app.page = page; app.pageT = 0; app.intel = 0; }
+        if (ui.in.pressed[0]) app_go_to(page);
     }
-    float ht = ui.approach(id, 0, hov ? 1.0f : 0.0f, 12);
-    RectF rr = r.offset(0, -S(3) * ht);
-    c.shadow_rect(rr, 0, S(18), rgba(0, 0, 0, 120));
-    c.fill_chamfer_grad_v(rr, S(10), rgba(25, 30, 15, 228), rgba(10, 12, 6, 238), 0x5);
-    c.stroke_chamfer(rr, S(10), 1, col_lerp(col_alpha(th::olive, 0.25f), col_alpha(col, 0.7f), ht), 0x5);
-    c.fill_rect(RectF(rr.x + S(10), rr.y, rr.w * 0.4f, S(2)), col);
-    if (ht > 0) c.glow_rect(RectF(rr.x + S(10), rr.y, rr.w * 0.4f, S(2)), S(10), col_alpha(col, 0.5f * ht));
-    ui_icon(icon, RectF(rr.x + S(20), rr.y + S(20), S(18), S(18)), col);
-    draw_text(c, F(FACE_BOLD, 13), rr.x + S(48), rr.y + S(19), title, th::textFaint, S(1.6f));
-    Font* vf = F(FACE_BOLD, 22);
-    draw_text(c, vf, rr.x + S(20), rr.y + S(46), text_ellipsize(vf, value.c(), rr.w - S(40)).c(), th::text);
-    Font* sf = F(FACE_BODY, 14);
-    draw_text(c, sf, rr.x + S(20), rr.y + S(78), text_ellipsize(sf, sub.c(), rr.w - S(40)).c(), th::textDim);
+    float ht = ui.approach(id, 0, hov ? 1.0f : 0.0f, 14);
+    c.fill_grad_v(r, col_alpha(col, 0.14f * ht), col_alpha(col, 0));
+    bool compact = r.w < S(229);
+    float pad = compact ? S(13) : S(20);
+    float x = r.x + pad, w = r.w - pad * 2;
+    c.fill_rect(RectF(x, r.y, S(32) + ht * (w - S(32)), S(2)), col);
+    ui_icon(icon, RectF(x, r.y + S(21), S(18), S(18)), col);
+    draw_text_in(c, F(FACE_BOLD, compact ? 13.0f : 14.0f), RectF(x + S(26), r.y + S(15), w, S(30)), title, th::textDim, ALIGN_LEFT, S(1.4f));
+    if (!compact)
+        ui_icon(IC_ARROW_RIGHT, RectF(r.r() - pad - S(14) + ht * S(4), r.y + S(22), S(15), S(15)), col_lerp(th::textFaint, col, ht));
+    Font* vf = F(FACE_BOLD, compact ? 19.0f : 22.0f);
+    draw_text(c, vf, x, r.y + S(46), text_ellipsize(vf, value.c(), w).c(), th::text);
+    Font* sf = F(FACE_BODY, compact ? 14.0f : 15.0f);
+    draw_text(c, sf, x, r.y + S(77), text_ellipsize(sf, sub.c(), w).c(), th::textDim);
 }
 
 void page_home(const RectF& r) {
     Canvas& c = app.canvas;
-    // darken the art behind the text so it reads on any background
-    RectF scrim(r.x - S(40), r.y - S(30), r.w * 0.75f, r.h + S(46));
-    c.fill_grad_h(scrim, rgba(0, 0, 0, 150), rgba(0, 0, 0, 0));
-    float x = r.x + S(6);
-    float top = r.y + rt_max(S(10), (r.h - S(560)) * 0.35f);
-    RectF wm = draw_wordmark(c, x, top, 1.0f, ui.time);
-    float y = wm.b() + S(22);
-    Font* tag = F(FACE_BODY, 21);
-    draw_text(c, tag, x + S(2), y, "Your settings, locked in. Your game, at its best.", th::textDim);
-    y += S(62);
-    bool running = q4_session_active(app.session);
-    RectF play(x, y, S(330), S(74));
-    if (running) {
-        ui_button(ui_id("home_play"), play, "Running", BTN_SECONDARY, false);
-        ui_spinner(play.x + S(36), play.cy(), S(11), th::info);
-    } else if (ui_button(ui_id("home_play"), play, "Play Quake 4", BTN_PRIMARY, app.inst.ok)) {
-        app_launch();
-    }
-    // launch summary next to the button
     DisplaySel d;
     q4_display_get(app.profile, app.borderless, d);
     static const char* const MODE[] = { "Fullscreen", "Borderless", "Windowed" };
-    float ix = play.r() + S(30);
-    Font* lf = F(FACE_BOLD, 13);
-    Font* vf = F(FACE_BODY, 17);
+    bool running = q4_session_active(app.session);
+    bool probing = app.gpuProbing;
+    bool maxed = !probing && !app.maxPlan.fixes.n;
+
+    // Keep the mark, both actions and their live settings together to the
+    // left of the helmet. Let the artwork take the extra space on big screens.
+    float pad = rt_clamp(r.w * 0.033f, S(20), S(56));
+    RectF strip(r.x + pad, r.b() - S(143), r.w - 2 * pad, S(115));
+    float heroH = strip.y - r.y;
+    float scale = rt_clamp(rt_min(r.w / S(1020), heroH / S(565)), 0.76f, 1.35f);
+    float cx = r.x + rt_min(r.w * 0.268f, S(530));
+    float top = r.y + (heroH - S(392) * scale) * 0.52f;
+    RectF wm = draw_wordmark(c, cx, top, scale);
+    float bw = S(330) * rt_max(0.92f, scale);
+    RectF play(wm.cx() - bw * 0.5f, wm.b() + S(32) * scale, bw, S(66) * rt_max(0.9f, scale));
+    if (!app.inst.ok) {
+        if (ui_button(ui_id("locate"), play, "Find Quake 4", BTN_PRIMARY, true, IC_FOLDER)) app_select_folder();
+    } else if (running) {
+        ui_button(ui_id("home_play"), play, "Running", BTN_SECONDARY, false);
+        ui_spinner(play.x + S(40), play.cy(), S(11), th::info);
+    } else if (ui_button(ui_id("home_play"), play, "Play Quake 4", BTN_PRIMARY, true, IC_PLAY)) {
+        app_launch();
+    }
     if (app.inst.ok) {
-        draw_text(c, lf, ix, play.y + S(10), "LAUNCHES WITH", th::textFaint, S(1.6f));
-        Str l1 = Str::fmt("%s  \xC2\xB7  %d \xC3\x97 %d", MODE[rt_clamp(d.mode, 0, 2)], d.w, d.h);
-        if (d.mode == DM_FULLSCREEN && d.hz) l1 += Str::fmt("  \xC2\xB7  %d Hz", d.hz);
-        draw_text(c, vf, ix, play.y + S(28), l1.c(), th::text);
         int ms = app.profile.ivalue("r_multiSamples");
-        Str l2 = Str::fmt("FOV %d  \xC2\xB7  %s", app.profile.ivalue("g_fov"), ms > 1 ? Str::fmt("%dx anti-aliasing", ms).c() : "no anti-aliasing");
-        draw_text(c, vf, ix, play.y + S(49), l2.c(), th::textDim);
-    }
-    // max out: one click to the best this PC can show
-    RectF mx(x, play.b() + S(18), S(330), S(52));
-    if (app.inst.ok) {
-        const MaxPlan& mp = app.maxPlan;
-        bool probing = app.gpuProbing;
-        Str what = max_line(mp);
-        if (mp.fixes.n || probing) {
-            if (ui_button(ui_id("home_max"), mx, probing ? "Checking..." : "Max out", BTN_SECONDARY, !probing && !running, IC_MAX))
-                app_max_out(MAX_ALL);
-            draw_text(c, lf, ix, mx.y + S(6), "MAX OUT FOR THIS PC", th::textFaint, S(1.6f));
-            draw_text(c, vf, ix, mx.y + S(24), probing ? "Checking your graphics card..." : what.c(), th::textDim);
-        } else {
-            c.fill_chamfer(mx, S(8), col_alpha(th::good, 0.07f), 0x5);
-            c.stroke_chamfer(mx, S(8), 1, col_alpha(th::good, 0.45f), 0x5);
-            Font* bf = F(FACE_BOLD, 15);
-            const char* t = "MAXED OUT";
-            float tw = text_width(bf, t, S(1.2f)), isz = S(16);
-            float bx = f_floor(mx.cx() - (isz + S(9) + tw) * 0.5f);
-            ui_icon(IC_CHECK, RectF(bx, f_floor(mx.cy() - isz * 0.5f), isz, isz), th::good);
-            draw_text_in(c, bf, RectF(bx + isz + S(9), mx.y, tw + S(4), mx.h), t, th::good, ALIGN_LEFT, S(1.2f));
-            draw_text(c, lf, ix, mx.y + S(6), "THE BEST THIS PC CAN SHOW", th::textFaint, S(1.6f));
-            draw_text(c, vf, ix, mx.y + S(24), what.c(), th::textDim);
+        Str aa = ms > 1 ? Str::fmt("%dx MSAA", ms) : Str("MSAA off");
+        Str options = Str::fmt("%d \xC3\x97 %d   /   %s   /   %d\xC2\xB0 FOV", d.w, d.h, aa.c(), app.profile.ivalue("g_fov"));
+        Font* sf = F(FACE_BODY, 16);
+        RectF summary(play.x - S(20), play.b() + S(5), play.w + S(40), S(30));
+        draw_text_in(c, sf, summary, options.c(), th::text, ALIGN_CENTER);
+        RectF mx(play.x, summary.b() + S(16) * scale, play.w, S(46));
+        if (maxed) {
+            ui_icon(IC_CHECK, RectF(mx.cx() - S(75), mx.cy() - S(11), S(22), S(22)), th::good);
+            draw_text_in(c, F(FACE_BOLD, 17), mx.offset(S(12), 0), "MAXED OUT", th::good, ALIGN_CENTER, S(2));
+        } else if (ui_button(ui_id("home_max"), mx, probing ? "Checking..." : "Max out", BTN_SECONDARY, !probing && !running, IC_MAX)) {
+            app_max_out(MAX_ALL);
         }
+        Str what = probing ? Str("Checking your graphics card...") : max_line(app.maxPlan);
+        summary.y = mx.b() + S(4);
+        draw_text_in(c, sf, summary, text_ellipsize(sf, what.c(), summary.w).c(), th::textDim, ALIGN_CENTER);
     }
-    // status cards
-    float gap = S(16);
-    float ch = S(112);
-    float cw = (r.w - gap * 3) / 4;
-    float cy = r.b() - ch;
-    if (cy < mx.b() + S(30)) cy = mx.b() + S(30);
-    RectF c0(r.x, cy, cw, ch), c1(r.x + (cw + gap), cy, cw, ch), c2(r.x + (cw + gap) * 2, cy, cw, ch), c3(r.x + (cw + gap) * 3, cy, cw, ch);
-    if (app.inst.ok) {
-        Str v = Str::fmt("%s  %s", app.inst.source.c(), app.inst.version.c());
-        status_card(c0, "card_game", IC_FOLDER, "GAME", v, app.inst.dir, th::good, P_SETTINGS);
-    } else {
-        status_card(c0, "card_game", IC_ERROR, "GAME", Str("Not found"), Str("Click to choose your Quake 4 folder"), th::bad, P_SETTINGS);
-    }
-    Str dv = Str::fmt("%d \xC3\x97 %d", d.w, d.h);
-    Str ds = Str(MODE[rt_clamp(d.mode, 0, 2)]);
-    if (d.mode == DM_FULLSCREEN) ds += d.hz ? Str::fmt("  \xC2\xB7  %d Hz", d.hz) : Str("  \xC2\xB7  desktop refresh");
-    status_card(c1, "card_display", IC_MONITOR, "DISPLAY", dv, ds, th::info, P_DISPLAY);
+
+    ui_panel(strip, 12, rgba(12, 17, 16, 228), th::lineStrong);
+    float cw = strip.w / 4;
+    for (int i = 1; i < 4; i++)
+        c.fill_rect(RectF(f_floor(strip.x + cw * i), strip.y + S(20), 1, strip.h - S(40)), th::line);
+    RectF cell(strip.x, strip.y, cw, strip.h);
+    if (app.inst.ok)
+        status_link(cell, IC_FOLDER, "GAME", Str::fmt("%s  %s", app.inst.source.c(), app.inst.version.c()), app.inst.dir, th::good, P_SETTINGS);
+    else
+        status_link(cell, IC_ERROR, "GAME", "Not found", "Choose your game folder", th::bad, P_SETTINGS);
+
+    Str ds = MODE[rt_clamp(d.mode, 0, 2)];
+    if (d.mode == DM_FULLSCREEN) ds += d.hz ? Str::fmt("  /  %d Hz", d.hz) : Str("  /  Desktop Hz");
+    status_link(cell.offset(cw, 0), IC_MONITOR, "DISPLAY", Str::fmt("%d \xC3\x97 %d", d.w, d.h), ds, th::olive, P_DISPLAY);
     int cv = 0;
     for (int i = 0; i < app.profile.cfg.e.n; i++) if (app.profile.cfg.e[i].kind == CfgEntry::CVAR) cv++;
     Vec<KeyBind> b;
     app.profile.binds(b);
-    status_card(c2, "card_guard", IC_SHIELD, "SETTINGS GUARD", Str(app.guardHook ? "Active everywhere" : "Active in launcher"),
-                Str::fmt("%d settings, %d key bindings", cv, b.n), th::accent, P_SETTINGS);
+    const char* guard = !app.inst.ok ? "Inactive" : app.guardHook ? "Active everywhere" : "Launcher only";
+    status_link(cell.offset(2 * cw, 0), IC_SHIELD, "SETTINGS GUARD", guard,
+                Str::fmt("%d settings, %d bindings", cv, b.n), app.inst.ok ? th::good : th::textFaint, P_SETTINGS);
     int probs = 0, recs = 0;
-    for (int i = 0; i < app.issues.n; i++) { if (app.issues[i].severity >= 2) probs++; else if (app.issues[i].severity == 1) recs++; }
+    for (int i = 0; i < app.issues.n; i++) {
+        if (app.issues[i].severity >= 2) probs++;
+        else if (app.issues[i].severity == 1) recs++;
+    }
     if (probs + recs)
-        status_card(c3, "card_opt", IC_OPTIMIZE, "OPTIMIZER", Str::fmt("%d to fix", probs + recs),
+        status_link(cell.offset(3 * cw, 0), IC_OPTIMIZE, "OPTIMIZER", Str::fmt("%d to fix", probs + recs),
                     Str::fmt("%d problem%s, %d recommended", probs, probs == 1 ? "" : "s", recs), probs ? th::bad : th::warn, P_OPTIMIZE);
     else
-        status_card(c3, "card_opt", IC_CHECK, "OPTIMIZER", Str("All good"), Str("Tuned for this PC"), th::good, P_OPTIMIZE);
+        status_link(cell.offset(3 * cw, 0), IC_CHECK, "OPTIMIZER", "All good", "Tuned for this PC", th::good, P_OPTIMIZE);
 }
 
 // ============================================================ mods
@@ -1329,7 +1366,7 @@ static void progress_bar(const RectF& bar, float frac) {
     c.fill_rect(RectF(bar.x, bar.y, bar.w * f_clamp01(frac), bar.h), th::accent);
 }
 
-// Intel texts: the panel shows 9 lines, so each stays under about 250 characters.
+// Keep Intel descriptions concise so the comparisons stay in view.
 static const char* const RM_INTEL_ESRGAN =
     "The AI upscaler that redraws the game's images at four times the size, on your graphics card. Download gets "
     "Real-ESRGAN 0.2.5.0 (BSD-3-Clause, 45 MB) from its GitHub release. Choose folder uses a copy you have, unzipped "
@@ -1378,6 +1415,7 @@ static void remaster_section(Flow& f, float cw, float nx, float nw) {
                 if (ui_button(ui_id("rm_dl_cancel"), RectF(ctrl.r() - S(96), ctrl.y, S(96), ctrl.h), "Cancel", BTN_GHOST))
                     app_esrgan_cancel();
             } else if (ready) {
+                bw = rt_max(bw, S(160));
                 if (ui_button(ui_id("rm_choose"), RectF(ctrl.r() - bw, ctrl.y, bw, ctrl.h), "Choose folder", BTN_GHOST, !running, IC_FOLDER))
                     app_esrgan_choose();
             } else {
@@ -1780,7 +1818,7 @@ void page_launcher(const RectF& r) {
         float lineH = S(20), paraGap = S(6), btnH = S(36);
         float h = S(34) + nLines * lineH + (nAbout - 1) * paraGap + S(12) + btnH + S(18);
         if (flow_visible(f, f.y, h)) {
-            draw_emblem(c, x, f.y + S(8), S(56), 0.5f);
+            draw_emblem(c, x, f.y + S(8), S(56));
             draw_text(c, tf, tx, f.y + S(8), "QUAKE 4 REBORN  " Q4R_VERSION_STR, th::text, S(2));
             float y = f.y + S(34);
             for (int i = 0; i < nAbout; i++) {

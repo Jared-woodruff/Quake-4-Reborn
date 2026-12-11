@@ -3,24 +3,24 @@
 UI ui;
 
 namespace th {
-// Quake 4's menus: olive drab over black, orange for what has focus
-u32 bg = rgba(6, 7, 4);
-u32 panel = rgba(15, 18, 9, 224);
-u32 panel2 = rgba(22, 27, 13, 236);
-u32 panelHi = rgba(32, 39, 19, 240);
-u32 line = rgba(170, 184, 92, 30);
-u32 lineStrong = rgba(170, 184, 92, 74);
-u32 text = rgba(236, 238, 226);
-u32 textDim = rgba(160, 167, 140);
-u32 textFaint = rgba(106, 113, 90);
-u32 accent = rgba(255, 138, 30);
-u32 accentHi = rgba(255, 178, 77);
-u32 accentLo = rgba(196, 90, 8);
-u32 good = rgba(140, 212, 84);
-u32 warn = rgba(255, 176, 32);
-u32 bad = rgba(255, 77, 77);
-u32 info = rgba(69, 200, 230);
-u32 olive = rgba(144, 154, 73);
+// Phosphor green marks interactive elements, amber flags a recommendation.
+u32 bg = rgba(10, 13, 12);
+u32 panel = rgba(12, 16, 16, 241);
+u32 panel2 = rgba(21, 27, 26, 245);
+u32 panelHi = rgba(40, 48, 42, 250);
+u32 line = rgba(178, 199, 173, 43);
+u32 lineStrong = rgba(183, 205, 179, 98);
+u32 text = rgba(241, 244, 233);
+u32 textDim = rgba(187, 198, 185);
+u32 textFaint = rgba(144, 158, 146);
+u32 accent = rgba(179, 232, 70);
+u32 accentHi = rgba(211, 255, 121);
+u32 accentLo = rgba(106, 154, 39);
+u32 good = rgba(161, 227, 95);
+u32 warn = rgba(255, 170, 68);
+u32 bad = rgba(255, 107, 77);
+u32 info = rgba(120, 201, 222);
+u32 olive = rgba(158, 179, 126);
 }
 
 // key-name callbacks provided by the application (Quake 4 key names)
@@ -39,6 +39,7 @@ void UI::begin_frame(Canvas* canvas, float frameDt) {
     cursor = 0;
     animating = false;
     layer = 0;
+    popupVisible = false;
     scrollStack.clear();
     captureDone = false;
     captured.clear();
@@ -68,7 +69,7 @@ bool UI::mouse_in(const RectF& r) const { return r.contains(in.mx, in.my); }
 
 bool UI::hover(const RectF& r) {
     if (modal && layer == 0) return false;
-    if (popupId && layer < 2 && popupRect.contains(in.mx, in.my)) return false;
+    if (popupId && layer < 2 && !popupAnchor.contains(in.mx, in.my)) return false;
     if (scrollStack.n && !scrollStack.back().view.contains(in.mx, in.my)) return false;
     return mouse_in(r);
 }
@@ -85,7 +86,7 @@ float& UI::anim(u32 id, int slot, float init) {
 
 float UI::approach(u32 id, int slot, float target, float speed) {
     float& v = anim(id, slot, target);
-    v = f_approach(v, target, speed, dt);
+    v = motion ? f_approach(v, target, speed, dt) : target;
     if (f_abs(v - target) > 0.002f) animating = true;
     else v = target;
     return v;
@@ -101,38 +102,34 @@ static Str upper(const char* s) { return Str(s).upper(); }
 void ui_panel(const RectF& r, float cut, u32 fill, u32 stroke) {
     float k = cut * ui.s;
     u32 f = fill ? fill : th::panel;
-    // a little olive light at the top, like the game's panels
-    u32 top = col_lerp(f, col_with_alpha(th::olive, col_a(f)), 0.10f);
-    ui.c->fill_chamfer_grad_v(r, k, top, f, 0x5);
-    ui.c->stroke_chamfer(r, k, 1, stroke ? stroke : th::line, 0x5);
+    u32 top = col_lerp(f, col_with_alpha(th::olive, col_a(f)), 0.055f);
+    ui.c->fill_chamfer_grad_v(r, k, top, f);
+    ui.c->stroke_chamfer(r, k, 1, stroke ? stroke : th::line);
+    ui.c->fill_grad_h(RectF(r.x + k, r.y, r.w * 0.48f, 1), th::lineStrong, col_alpha(th::line, 0));
 }
 
-// A slanted edge one pixel wide, from (x, y0) down to (x + (y1 - y0), y1).
-static void slant(Canvas& c, float x, float y0, float y1, u32 col) {
-    float w = rt_max(1.0f, ui.s);
-    V2 q[4] = { { x, y0 }, { x + w, y0 }, { x + w + (y1 - y0), y1 }, { x + (y1 - y0), y1 } };
-    c.fill_poly(q, 4, col);
+// Inclined cuts shared by section labels, housings and the primary action.
+void ui_stripes(const RectF& r, u32 col) {
+    float pitch = r.h * 0.89f;
+    if (pitch < 1) return;
+    ui.c->push_clip(r);
+    for (float x = r.x - pitch; x < r.r(); x += pitch) {
+        V2 v[4] = { {x, r.b()}, {x + pitch * 0.5f, r.b()}, {x + pitch * 1.25f, r.y}, {x + pitch * 0.75f, r.y} };
+        ui.c->fill_poly(v, 4, col);
+    }
+    ui.c->pop_clip();
 }
 
 void ui_section(float x, float y, float w, const char* title) {
     Canvas& c = *ui.c;
-    Font* f = font_get(FACE_DISPLAY, f_iround(11 * ui.s), FW_BOLD);
+    float s = ui.s;
+    Font* f = fb(15);
     Str t = upper(title);
-    float tw = text_width(f, t.c(), 2.0f * ui.s);
-    // Quake 4's tab: a rule with a raised piece behind the title, cut at 45 degrees
-    float base = f_floor(y + f->ascent + 6 * ui.s), top = f_floor(y - 5 * ui.s);
-    float x0 = x - 10 * ui.s, x1 = f_floor(x + tw + 8 * ui.s), h = base - top;
-    V2 tab[4] = { { x0, base }, { x0, top }, { x1, top }, { x1 + h, base } };
-    c.fill_poly(tab, 4, col_alpha(th::olive, 0.15f));
-    c.fill_rect(RectF(x0, top, x1 - x0, 1), col_alpha(th::olive, 0.6f));
-    slant(c, x1, top, base, col_alpha(th::olive, 0.6f));
-    c.fill_grad_h(RectF(x0, base, x + w - x0, 1), col_alpha(th::olive, 0.6f), col_alpha(th::olive, 0.06f));
-    draw_text(c, f, x, y, t.c(), th::accent, 2.0f * ui.s);
-}
-
-void ui_marker(float x, float y, float size, u32 col) {
-    V2 p[3] = { { x, y }, { x + size, y }, { x + size, y + size } };
-    ui.c->fill_poly(p, 3, col);
+    float mid = f_floor(y + 6 * s);
+    ui_stripes(RectF(x, mid - 5 * s, 23 * s, 10 * s), th::accent);
+    float tx = x + 33 * s;
+    float end = tx + draw_text(c, f, tx, mid - f->ascent + f->capHeight * 0.5f, t.c(), th::accent, 1.8f * s) + 14 * s;
+    c.fill_grad_h(RectF(end, mid, x + w - end, 1), th::lineStrong, th::line);
 }
 
 void ui_brackets(const RectF& r, float len, u32 col) {
@@ -200,7 +197,18 @@ void ui_icon(int icon, const RectF& r, u32 col) {
     Canvas& c = *ui.c;
     float t = rt_max(1.5f, r.w * 0.09f);
     switch (icon) {
-    case IC_PLAY: { static const float p[] = { 0.22f, 0.1f, 0.9f, 0.5f, 0.22f, 0.9f }; poly(r, p, 3, col); } break;
+    case IC_HOME: {
+        static const float p[] = { 0.03f,0.45f, 0.5f,0.06f, 0.97f,0.45f, 0.84f,0.45f, 0.84f,0.90f,
+                                   0.60f,0.90f, 0.60f,0.61f, 0.40f,0.61f, 0.40f,0.90f, 0.16f,0.90f, 0.16f,0.45f };
+        poly(r, p, 11, col);
+    } break;
+    case IC_MAXIMIZE: c.stroke_rect(r.inset(r.w * 0.22f), t, col); break;
+    case IC_RESTORE:
+        c.stroke_rect(RectF(r.x + r.w * 0.17f, r.y + r.h * 0.35f, r.w * 0.48f, r.h * 0.48f), t, col);
+        ln(r, 0.33f, 0.17f, 0.83f, 0.17f, t, col);
+        ln(r, 0.83f, 0.13f, 0.83f, 0.67f, t, col);
+        break;
+    case IC_PLAY: { static const float p[] = { 0.18f, 0.06f, 0.92f, 0.5f, 0.18f, 0.94f }; poly(r, p, 3, col); } break;
     case IC_OPTIMIZE: { static const float p[] = { 0.58f, 0.04f, 0.18f, 0.56f, 0.46f, 0.56f, 0.38f, 0.96f, 0.82f, 0.42f, 0.53f, 0.42f };
         poly(r, p, 6, col); } break;
     case IC_DISPLAY: case IC_MONITOR:
@@ -297,6 +305,7 @@ void ui_icon(int icon, const RectF& r, u32 col) {
     case IC_SHIELD: {
         static const float p[] = { 0.5f, 0.04f, 0.9f, 0.18f, 0.86f, 0.56f, 0.5f, 0.96f, 0.14f, 0.56f, 0.1f, 0.18f };
         poly(r, p, 6, col);
+        ui_icon(IC_CHECK, r.inset(r.w * 0.17f).offset(0, -r.h * 0.06f), th::bg);
     } break;
     case IC_CHIP:
         c.stroke_rect(RectF(r.x + r.w * 0.22f, r.y + r.h * 0.22f, r.w * 0.56f, r.h * 0.56f), t, col);
@@ -361,32 +370,42 @@ bool ui_button(u32 id, const RectF& r, const char* label, int style, bool enable
     float ht = ui.approach(id, 0, hov ? 1.0f : 0.0f, 14);
     bool pressed = ui.active == id && hov;
     Canvas& c = *ui.c;
-    float cut = rt_min(8 * ui.s, r.h * 0.3f);
+    float s = ui.s;
+    bool large = r.h >= 58 * s;
+    float cut = (large ? 13 : 6) * s;
     Str t = upper(label);
-    Font* f = fb(r.h > 44 * ui.s ? 20.0f : 15.0f);
-    RectF rr = pressed ? r.offset(0, 1) : r;
-    if (style == BTN_PRIMARY) {
-        if (enabled) {
-            c.glow_rect(rr.inset(3 * ui.s), (14 + 10 * ht) * ui.s, col_alpha(th::accent, 0.22f + 0.3f * ht));
-            u32 top = col_lerp(rgba(255, 154, 46), rgba(255, 186, 90), ht);
-            u32 bot = col_lerp(rgba(222, 98, 10), rgba(242, 122, 26), ht);
-            c.fill_chamfer_grad_v(rr, cut, top, bot, 0x5);
-            c.fill_rect(RectF(rr.x + cut, rr.y, rr.w - cut * 2, 1), rgba(255, 236, 200, 150));
-            button_label(c, f, rr, t, rgba(26, 12, 0), 1.4f * ui.s, icon, rgba(26, 12, 0));
-        } else {
-            c.fill_chamfer(rr, cut, rgba(50, 54, 38), 0x5);
-            button_label(c, f, rr, t, th::textFaint, 1.4f * ui.s, icon, th::textFaint);
+    Font* f = fb(large ? 26.0f : r.h > 44 * s ? 18.0f : 15.0f);
+    float track = (large ? 2.5f : 1.1f) * s;
+    // Leave room for the icon on short buttons and at fractional DPI.
+    float room = r.w - 12 * s - (icon ? f->capHeight * 2.1f : 0);
+    if (text_width(f, t.c(), track) > room) track = 0;
+    if (text_width(f, t.c()) > room) f = fb(13);
+    if (text_width(f, t.c()) > room) t = text_ellipsize(f, t.c(), room);
+    RectF rr = pressed ? r.offset(0, s) : r;
+    if (style == BTN_PRIMARY && enabled) {
+        u32 top = col_lerp(rgba(202, 249, 94), rgba(232, 255, 155), ht);
+        u32 bot = col_lerp(rgba(138, 193, 40), th::accent, ht);
+        if (pressed) { top = th::accentLo; bot = th::accent; }
+        c.glow_rect(rr.inset(3 * s), (13 + 9 * ht) * s, col_alpha(th::accent, 0.18f + 0.26f * ht));
+        c.fill_chamfer(rr.inset(-2 * s), cut + s, rgba(6, 10, 4));
+        c.stroke_chamfer(rr.inset(-2 * s), cut + s, 1, col_alpha(th::accent, 0.55f + 0.35f * ht));
+        c.fill_chamfer_grad_v(rr, cut, top, bot);
+        c.fill_rect(RectF(rr.x + cut, rr.y, rr.w - cut, 1), rgba(248, 255, 205, 200));
+        if (large) {
+            ui_stripes(RectF(rr.r() - 38 * s, rr.y + 2 * s, 36 * s, 10 * s), rgba(43, 70, 4, 80));
+            ui_stripes(RectF(rr.x + 2 * s, rr.b() - 12 * s, 36 * s, 10 * s), rgba(43, 70, 4, 80));
         }
-    } else if (style == BTN_GHOST) {
-        if (ht > 0) c.fill_chamfer(rr, cut, rgba(144, 154, 73, (int)(26 * ht)), 0x5);
-        u32 tc = enabled ? col_lerp(th::textDim, th::text, ht) : th::textFaint;
-        button_label(c, f, rr, t, tc, 1.2f * ui.s, icon, tc);
+        button_label(c, f, rr, t, th::bg, track, icon, th::bg);
     } else {
         u32 base = style == BTN_DANGER ? th::bad : th::accent;
-        c.fill_chamfer(rr, cut, rgba(144, 154, 73, 16 + (int)(20 * ht)), 0x5);
-        c.stroke_chamfer(rr, cut, 1, enabled ? col_lerp(th::lineStrong, base, ht) : th::line, 0x5);
-        u32 tc = !enabled ? th::textFaint : (style == BTN_DANGER ? col_lerp(th::text, th::bad, ht) : col_lerp(th::text, th::accentHi, ht));
-        button_label(c, f, rr, t, tc, 1.2f * ui.s, icon, enabled ? col_lerp(th::accent, th::accentHi, ht) : th::textFaint);
+        u32 tc = style == BTN_DANGER ? th::bad : style == BTN_GHOST ? th::textDim : th::text;
+        if (style == BTN_GHOST) {
+            if (ht > 0) c.fill_chamfer(rr, cut, col_alpha(base, 0.09f * ht));
+        } else {
+            c.fill_chamfer_grad_v(rr, cut, col_lerp(rgba(43, 51, 46, 242), col_mul(base, 0.26f), ht), rgba(18, 24, 22, 246));
+            c.stroke_chamfer(rr, cut, 1, enabled ? col_lerp(th::lineStrong, base, ht) : th::line);
+        }
+        button_label(c, f, rr, t, enabled ? col_lerp(tc, base, ht) : th::textFaint, track, icon, enabled ? base : th::textFaint);
     }
     return click && enabled;
 }
@@ -418,15 +437,16 @@ bool ui_toggle(u32 id, const RectF& r, bool* v) {
     float t = ui.approach(id, 0, *v ? 1.0f : 0.0f, 16);
     float ht = ui.approach(id, 1, hov ? 1.0f : 0.0f, 14);
     Canvas& c = *ui.c;
-    float rad = r.h * 0.5f;
-    if (t > 0.01f) c.glow_rect(r.inset(rad * 0.6f), 10 * ui.s * t, col_alpha(th::accent, 0.25f * t));
-    u32 track = col_lerp(col_lerp(rgba(40, 46, 26), rgba(54, 62, 34), ht), th::accent, t);
-    c.fill_rrect(r, rad, track);
-    if (t < 0.99f) c.stroke_rrect(r, rad, 1, col_alpha(th::lineStrong, 1 - t));
-    float kr = rad - 3 * ui.s;
-    float kx = f_lerp(r.x + rad, r.r() - rad, t);
-    c.fill_circle(kx, r.cy() + 1, kr, rgba(0, 0, 0, 90));
-    c.fill_circle(kx, r.cy(), kr, col_lerp(rgba(196, 200, 180), rgba(255, 255, 255), t));
+    float s = ui.s;
+    RectF well = r.inset(0, 2 * s);
+    c.fill_chamfer(well, 3 * s, col_lerp(th::bg, rgba(47, 65, 23), t));
+    c.stroke_chamfer(well, 3 * s, 1, col_lerp(col_lerp(th::lineStrong, th::accentLo, t), th::accentHi, ht));
+    float w = r.w * 0.46f;
+    RectF knob(f_lerp(r.x + 3 * s, r.r() - w - 3 * s, t), well.y + 3 * s, w, well.h - 6 * s);
+    u32 light = col_lerp(th::textFaint, th::accentHi, t);
+    c.fill_chamfer_grad_v(knob, 2 * s, light, col_mul(light, 0.75f));
+    for (int i = -1; i <= 1; i++)
+        c.fill_rect(RectF(f_floor(knob.cx() + i * 3 * s), knob.y + 3 * s, 1, knob.h - 6 * s), rgba(0, 0, 0, 96));
     return click;
 }
 
@@ -470,18 +490,17 @@ bool ui_slider(u32 id, const RectF& r, float* v, float minv, float maxv, float s
     float t = f_clamp01((*v - minv) / (maxv - minv));
     float ht = ui.approach(id, 0, (hov || ui.active == id) ? 1.0f : 0.0f, 14);
     Canvas& c = *ui.c;
-    c.fill_rrect(track, track.h * 0.5f, col_alpha(th::olive, 0.3f));
-    RectF fill(track.x, track.y, track.w * t, track.h);
-    if (fill.w > 0.5f) c.fill_rrect(fill, track.h * 0.5f, col_lerp(th::accentLo, th::accent, 0.6f + 0.4f * ht));
-    float kx = track.x + track.w * t, ky = track.cy();
-    float kr = (7 + 1.5f * ht) * ui.s;
-    if (ui.active == id) c.fill_circle(kx, ky, kr + 6 * ui.s, col_alpha(th::accent, 0.25f), true);
-    c.fill_circle(kx, ky + 1, kr, rgba(0, 0, 0, 100));
-    c.fill_circle(kx, ky, kr, rgba(255, 255, 255));
-    c.fill_circle(kx, ky, kr * 0.45f, th::accent);
+    c.fill_rect(track, col_alpha(th::olive, 0.26f));
+    float kx = track.x + track.w * t, ky = track.cy(), s = ui.s;
+    c.fill_grad_h(RectF(track.x, track.y, track.w * t, track.h), th::accentLo, th::accent);
+    for (int i = 0; i <= 10; i++)
+        c.fill_rect(RectF(f_floor(track.x + track.w * i * 0.1f), track.b() + 3 * s, 1, (i % 5 ? 2 : 4) * s), th::lineStrong);
+    RectF knob(kx - 5 * s, ky - 9 * s, 10 * s, 18 * s);
+    c.fill_chamfer(knob.inset(-s), 3 * s, th::bg);
+    c.fill_chamfer_grad_v(knob, 2 * s, col_lerp(th::accentHi, th::text, ht), th::accent);
     RectF vr(r.r() - valW, r.y, valW, r.h);
-    c.fill_chamfer(vr.inset(0, 6 * ui.s), 4 * ui.s, rgba(0, 0, 0, 70), 0x5);
-    draw_text_in(c, fmono(15), vr, valueText, ui.active == id ? th::accentHi : th::text, ALIGN_CENTER);
+    c.fill_chamfer(vr.inset(0, 4 * s), 4 * s, rgba(0, 0, 0, 110));
+    draw_text_in(c, fmono(15), vr, valueText, th::accentHi, ALIGN_CENTER);
     return changed;
 }
 
@@ -492,17 +511,18 @@ bool ui_segmented(u32 id, const RectF& r, const char* const* labels, int n, int*
     c.stroke_chamfer(r, cut, 1, th::line, 0x5);
     float sw = r.w / n;
     bool changed = false;
-    float target = *sel >= 0 ? sw * *sel : -1;
-    float& pos = ui.anim(id, 0, target);
-    if (*sel >= 0) {
-        if (pos < 0) pos = target;
-        pos = f_approach(pos, target, 18, ui.dt);
-        if (f_abs(pos - target) > 0.3f) ui.animating = true; else pos = target;
-        RectF hl(r.x + pos + 2 * ui.s, r.y + 2 * ui.s, sw - 4 * ui.s, r.h - 4 * ui.s);
-        c.glow_rect(hl.inset(2 * ui.s), 8 * ui.s, col_alpha(th::accent, 0.25f));
-        c.fill_chamfer_grad_v(hl, cut - 1, th::accentHi, th::accent, 0x5);
+    if (*sel >= 0 && *sel < n) {
+        RectF hl(r.x + sw * *sel + 2 * ui.s, r.y + 2 * ui.s, sw - 4 * ui.s, r.h - 4 * ui.s);
+        c.fill_chamfer_grad_v(hl, cut - 1, rgba(64, 85, 37), rgba(40, 54, 26));
+        c.stroke_chamfer(hl, cut - 1, 1, col_alpha(th::accent, 0.7f));
     }
     Font* f = fb(14);
+    float tracking = ui.s;
+    for (int i = 0; i < n; i++) {
+        Str t = upper(labels[i]);
+        if (text_width(f, t.c(), tracking) > sw - 12 * ui.s) tracking = 0;
+        if (text_width(f, t.c()) > sw - 10 * ui.s) f = fb(13);
+    }
     for (int i = 0; i < n; i++) {
         RectF sr(r.x + sw * i, r.y, sw, r.h);
         u32 sid = ui_id2(id, i);
@@ -510,9 +530,9 @@ bool ui_segmented(u32 id, const RectF& r, const char* const* labels, int n, int*
         bool click = button_logic(sid, sr, true, hov);
         if (click && *sel != i) { *sel = i; changed = true; }
         float ht = ui.approach(sid, 0, hov ? 1.0f : 0.0f, 14);
-        u32 tc = (*sel == i) ? rgba(26, 12, 0) : col_lerp(th::textDim, th::text, ht);
+        u32 tc = (*sel == i) ? th::accentHi : col_lerp(th::textDim, th::text, ht);
         if (*sel != i && ht > 0) c.fill_chamfer(sr.inset(2 * ui.s), cut - 1, rgba(144, 154, 73, (int)(24 * ht)), 0x5);
-        draw_text_in(c, f, sr, upper(labels[i]).c(), tc, ALIGN_CENTER, 1.0f * ui.s);
+        draw_text_in(c, f, sr, upper(labels[i]).c(), tc, ALIGN_CENTER, tracking);
     }
     return changed;
 }
@@ -531,12 +551,16 @@ bool ui_dropdown(u32 id, const RectF& r, const Vec<Str>& items, int* sel, const 
         if (open) ui.popupId = 0;
         else {
             ui.popupId = id;
-            ui.popupAnchor = r;
             ui.popupItems = items;
             ui.popupSel = *sel;
             ui.popupScroll = -1;
-            ui.popupT = 0;
+            ui.popupHighlight = -1;
         }
+    }
+    open = ui.popupId == id;
+    if (open) {
+        ui.popupAnchor = r;
+        ui.popupVisible = true;
     }
     float ht = ui.approach(id, 0, (hov || open) ? 1.0f : 0.0f, 14);
     Canvas& c = *ui.c;
@@ -549,7 +573,8 @@ bool ui_dropdown(u32 id, const RectF& r, const Vec<Str>& items, int* sel, const 
     Str shown = text_ellipsize(f, txt, tr.w);
     draw_text_in(c, f, tr, shown.c(), *sel >= 0 ? th::text : th::textDim);
     float isz = 14 * ui.s;
-    ui_icon(IC_CHEVRON_DOWN, RectF(r.r() - 26 * ui.s, r.cy() - isz * 0.5f, isz, isz), open ? th::accent : th::textDim);
+    c.fill_rect(RectF(r.r() - 36 * ui.s, r.y + 6 * ui.s, 1, r.h - 12 * ui.s), th::line);
+    ui_icon(open ? IC_CHEVRON_UP : IC_CHEVRON_DOWN, RectF(r.r() - 26 * ui.s, r.cy() - isz * 0.5f, isz, isz), open ? th::accent : th::textDim);
     return changed;
 }
 
@@ -633,12 +658,13 @@ bool ui_textbox(u32 id, const RectF& r, Str* s, int maxLen, bool q4colors, const
     RectF tr(r.x + 12 * ui.s, r.y, r.w - 24 * ui.s, r.h);
     c.push_clip(tr.inset(0, 2));
     float baseY = f_floor(tr.cy() + f->capHeight * 0.5f + 0.5f) - f->ascent;
+    float caretX = focused ? text_width(f, s->sub(0, ui.caret).c()) : 0;
+    float left = tr.x - rt_max(0.0f, caretX + 2 * ui.s - tr.w);
     if (s->empty() && !focused && placeholder) draw_text(c, f, tr.x, baseY, placeholder, th::textFaint);
     else if (q4colors && !focused) draw_text_q4(c, f, tr.x, baseY, s->c(), th::text);
-    else draw_text(c, f, tr.x, baseY, s->c(), th::text);
+    else draw_text(c, f, left, baseY, s->c(), th::text);
     if (focused && f_fmod(ui.time - ui.caretTime, 1.0f) < 0.55f) {
-        Str pre = s->sub(0, ui.caret);
-        float cx = tr.x + text_width(f, pre.c());
+        float cx = left + caretX;
         c.fill_rect(RectF(cx, tr.cy() - f->capHeight * 0.8f, 1.5f * ui.s, f->capHeight * 1.6f), th::accentHi);
     }
     c.pop_clip();
@@ -663,7 +689,7 @@ bool ui_keyslot(u32 id, const RectF& r, const char* key, Str& out) {
     if (capturing) {
         float pulse = 0.5f + 0.5f * f_sin(ui.time * 7);
         c.glow_rect(r.inset(2), 10 * ui.s, col_alpha(th::accent, 0.2f + 0.25f * pulse));
-        c.fill_chamfer(r, cut, rgba(60, 30, 5, 220), 0x5);
+        c.fill_chamfer(r, cut, rgba(39, 56, 20, 240), 0x5);
         c.stroke_chamfer(r, cut, 1.5f, col_lerp(th::accentLo, th::accentHi, pulse), 0x5);
         draw_text_in(c, fb(13), r, "PRESS A KEY", th::accentHi, ALIGN_CENTER, 1.0f * ui.s);
         ui.animating = true;
@@ -682,7 +708,7 @@ bool ui_keyslot(u32 id, const RectF& r, const char* key, Str& out) {
 float ui_scroll_begin(u32 id, const RectF& view, float* pos, float contentH) {
     float maxs = rt_max(0.0f, contentH - view.h);
     float& target = ui.anim(id, 1, *pos);
-    if (ui.mouse_in(view) && !(ui.modal && ui.layer == 0) && !(ui.popupId && ui.popupRect.contains(ui.in.mx, ui.in.my)) && ui.in.wheel != 0) {
+    if (ui.mouse_in(view) && !(ui.modal && ui.layer == 0) && !ui.popupId && ui.in.wheel != 0) {
         target -= ui.in.wheel * 70 * ui.s;
         ui.in.wheel = 0;
     }
@@ -696,7 +722,7 @@ float ui_scroll_begin(u32 id, const RectF& view, float* pos, float contentH) {
     }
     if (contentH > 0) {   // 0 = not measured yet (first frame): keep the requested position
         target = rt_clamp(target, 0.0f, maxs);
-        *pos = f_approach(*pos, target, 16, ui.dt);
+        *pos = ui.motion ? f_approach(*pos, target, 16, ui.dt) : target;
         if (f_abs(*pos - target) > 0.3f) ui.animating = true; else *pos = target;
         *pos = rt_clamp(*pos, 0.0f, maxs);
     }
@@ -723,31 +749,55 @@ void ui_scroll_end() {
     bool hov = ui.hover(hit);
     if (hov && ui.in.pressed[0]) { ui.active = bid; ui.anim(sc.id, 2, 0) = ui.in.my - ty; }
     if (ui.active == bid && !ui.in.down[0]) ui.active = 0;
-    ui.c->fill_rrect(bar, bar.w * 0.5f, col_alpha(th::olive, 0.12f));
-    ui.c->fill_rrect(thumb, bar.w * 0.5f, (hov || ui.active == bid) ? rgba(255, 170, 80, 170) : col_alpha(th::olive, 0.5f));
+    ui.c->fill_rect(bar, th::line);
+    ui.c->fill_rect(thumb, (hov || ui.active == bid) ? th::accent : col_alpha(th::olive, 0.68f));
+    if (hov || ui.active == bid) ui.cursor = 1;
 }
 
 // ============================================================ popups
 void UI::end_frame() {
-    if (!popupId) { popupRect = RectF(); return; }
-    // the anchor's widget must still exist; it re-registers every frame via popupAnchor
+    if (!popupId || !popupVisible || !popupItems.n) { popupId = 0; popupRect = RectF(); return; }
     Canvas& cv = *c;
     float itemH = 30 * s;
-    int vis = rt_min(popupItems.n, 10);
+    float below = cv.h - popupAnchor.b() - 12 * s;
+    float above = popupAnchor.y - 12 * s;
+    int fit = (int)((rt_max(below, above) - 8 * s) / itemH);
+    int vis = rt_min(popupItems.n, rt_clamp(fit, 1, 10));
     float h = vis * itemH + 8 * s;
     RectF r(popupAnchor.x, popupAnchor.b() + 4 * s, rt_max(popupAnchor.w, 160 * s), h);
-    if (r.b() > cv.h - 8 * s) r.y = popupAnchor.y - h - 4 * s;
+    if (h > below) r.y = popupAnchor.y - h - 4 * s;
+    r.x = rt_min(r.x, cv.w - r.w - 8 * s);
     popupRect = r;
-    popupT = f_approach(popupT, 1, 20, dt);
-    if (popupT < 0.99f) animating = true;
     float content = popupItems.n * itemH;
     float maxs = rt_max(0.0f, content - vis * itemH);
-    if (popupScroll < 0) popupScroll = rt_clamp((popupSel - vis / 2) * itemH, 0.0f, maxs);
+    if (popupScroll < 0) popupScroll = (popupSel - vis / 2) * itemH;
+    popupScroll = rt_clamp(popupScroll, 0.0f, maxs);
+    for (int i = 0; i < in.keys.n; i++) {
+        const KeyEvent& key = in.keys[i];
+        if (!key.down) continue;
+        int next = popupHighlight < 0 ? popupSel : popupHighlight;
+        switch (key.vk) {
+        case VK_UP: next--; break;
+        case VK_DOWN: next++; break;
+        case VK_HOME: next = 0; break;
+        case VK_END: next = popupItems.n - 1; break;
+        case VK_RETURN:
+            popupResult = next;
+            popupResultId = popupId;
+            popupId = 0;
+            request_frames();
+            return;
+        case VK_ESCAPE: popupId = 0; return;
+        default: continue;
+        }
+        popupHighlight = rt_clamp(next, 0, popupItems.n - 1);
+        popupScroll = rt_clamp(popupScroll, (popupHighlight - vis + 1) * itemH, popupHighlight * itemH);
+    }
     int oldLayer = layer;
     layer = 2;
     if (r.contains(in.mx, in.my) && in.wheel != 0) { popupScroll = rt_clamp(popupScroll - in.wheel * itemH * 2, 0.0f, maxs); in.wheel = 0; }
     cv.shadow_rect(r, 0, 18 * s, rgba(0, 0, 0, 160));
-    cv.fill_chamfer(r, 6 * s, rgba(18, 21, 11, 250), 0x5);
+    cv.fill_chamfer(r, 6 * s, rgba(18, 24, 22, 255), 0x5);
     cv.stroke_chamfer(r, 6 * s, 1, th::accentLo, 0x5);
     RectF inner = r.inset(4 * s);
     cv.push_clip(inner);
@@ -756,7 +806,8 @@ void UI::end_frame() {
         RectF ir(inner.x, inner.y + i * itemH - popupScroll, inner.w, itemH);
         if (ir.b() < inner.y || ir.y > inner.b()) continue;
         bool hov = ir.contains(in.mx, in.my) && inner.contains(in.mx, in.my);
-        if (hov) { cursor = 1; cv.fill_rect(ir, rgba(255, 138, 30, 40)); }
+        if (hov) cursor = 1;
+        if (hov || popupHighlight == i) cv.fill_rect(ir, col_alpha(th::accent, 0.14f));
         if (i == popupSel) {
             cv.fill_rect(RectF(ir.x, ir.y + 6 * s, 3 * s, ir.h - 12 * s), th::accent);
         }
@@ -765,6 +816,7 @@ void UI::end_frame() {
             popupResult = i;
             popupResultId = popupId;
             popupId = 0;
+            request_frames();
         }
     }
     cv.pop_clip();
@@ -774,9 +826,7 @@ void UI::end_frame() {
         cv.fill_rrect(RectF(inner.r() - 3 * s, ty, 3 * s, th2), 1.5f * s, rgba(255, 255, 255, 60));
     }
     layer = oldLayer;
-    // close on outside click / escape
+    // Consume the outside click without toggling the control under it.
     bool outside = (in.pressed[0] || in.pressed[1]) && !r.contains(in.mx, in.my) && !popupAnchor.contains(in.mx, in.my);
-    bool esc = false;
-    for (int i = 0; i < in.keys.n; i++) if (in.keys[i].down && in.keys[i].vk == VK_ESCAPE) esc = true;
-    if (outside || esc) popupId = 0;
+    if (outside) { popupId = 0; request_frames(); }
 }

@@ -14,11 +14,11 @@
 namespace th {
 extern u32 bg, panel, panel2, panelHi, line, lineStrong;
 extern u32 text, textDim, textFaint, accent, accentHi, accentLo, good, warn, bad, info;
-extern u32 olive;   // the chrome of Quake 4's menus: tabs, markers, corner brackets, grid
+extern u32 olive;
 }
 
 // ---------------------------------------------------------------- input
-struct KeyEvent { UINT vk; LPARAM lp; bool down; };
+struct KeyEvent { UINT vk; LPARAM lp; bool down; bool ctrl = false, shift = false; };
 struct Input {
     float mx = -1, my = -1;
     bool down[5] = {}, pressed[5] = {}, released[5] = {};
@@ -26,7 +26,6 @@ struct Input {
     float wheel = 0;                // notches, positive = up
     Vec<u32> chars;                 // WM_CHAR code points
     Vec<KeyEvent> keys;             // key presses this frame
-    bool shift = false, ctrl = false;
 };
 
 enum BtnStyle { BTN_PRIMARY, BTN_SECONDARY, BTN_GHOST, BTN_DANGER };
@@ -42,13 +41,16 @@ struct UI {
     bool modal = false;             // a modal dialog is open (base layer blocked)
     int layer = 0;                  // current drawing layer: 0 base, 1 modal
     bool animating = false;         // something wants another frame soon
+    bool motion = true;             // slow transitions can be turned off in Launcher
     // popup (dropdown) state
     u32 popupId = 0;
     RectF popupAnchor, popupRect;
     Vec<Str> popupItems;
     int popupSel = -1, popupResult = -1;
     u32 popupResultId = 0;
-    float popupScroll = 0, popupT = 0;
+    float popupScroll = 0;
+    int popupHighlight = -1;
+    bool popupVisible = false;
     // key capture
     u32 capturing = 0;
     Str captured;                   // key name captured this frame
@@ -106,7 +108,7 @@ void  ui_scroll_end();
 void ui_panel(const RectF& r, float cut = 10, u32 fill = 0, u32 stroke = 0);
 void ui_section(float x, float y, float w, const char* title);    // group heading on a tab, like the game's
 // Quake 4's menu chrome, drawn in code
-void ui_marker(float x, float y, float size, u32 col);            // the small triangle at the end of its menu bars
+void ui_stripes(const RectF& r, u32 col);                       // diagonal paint or vent slots
 void ui_brackets(const RectF& r, float len, u32 col);             // L-shaped corner brackets
 void ui_grid(const RectF& r, float step, u32 col);                // a small cross every step
 void ui_badge(float x, float y, const char* text, u32 col, bool filled = false);  // returns nothing; small pill
@@ -118,5 +120,5 @@ enum Icon {
     IC_NONE, IC_PLAY, IC_OPTIMIZE, IC_DISPLAY, IC_GRAPHICS, IC_AUDIO, IC_CONTROLS, IC_GAMEPLAY, IC_MODS,
     IC_SETTINGS, IC_CLOSE, IC_MINIMIZE, IC_CHECK, IC_WARN, IC_ERROR, IC_INFO, IC_FOLDER, IC_CHEVRON_DOWN,
     IC_SHIELD, IC_CHIP, IC_MONITOR, IC_REFRESH, IC_ARROW_RIGHT, IC_UNDO, IC_DOT, IC_MAX,
-    IC_CHEVRON_UP, IC_PLUS, IC_TRASH,
+    IC_CHEVRON_UP, IC_PLUS, IC_TRASH, IC_MAXIMIZE, IC_RESTORE, IC_HOME,
 };

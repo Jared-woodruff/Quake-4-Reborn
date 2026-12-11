@@ -109,6 +109,7 @@ struct App {
     Str intelTitle, intelText;       // custom intel (non-setting rows)
 
     // background art
+    Image marine, cover;               // embedded illustration and the Play page's fitted copy
     Vec<Image> art;                   // decoded source images
     volatile LONG artReady = 0;
     HANDLE artThread = 0;
@@ -130,7 +131,6 @@ struct App {
     float pageT = 1;                  // page transition 0..1
     double sessionStart = 0;
     Str sessionGame, sessionTitle;    // the mod folder (fs_game) of the last launch and its title; "" = Quake 4
-    Str titleStatus;
 
     // screenshot / test mode
     bool headless = false;
@@ -177,6 +177,7 @@ extern App app;
 void app_init_state();
 void app_update(float dt);                 // session / probe / autosave (also while minimized)
 void app_frame(float dt);                  // draw one frame
+void app_go_to(int page);
 void app_shutdown();
 void app_resize(int w, int h);
 void app_set_dpi(UINT dpi);
@@ -253,6 +254,6 @@ const char* page_title(int p);
 const char* page_subtitle(int p);
 
 // emblem.cpp
-void draw_emblem(Canvas& c, float x, float y, float size, float glow);
+void draw_emblem(Canvas& c, float x, float y, float size);
 void emblem_image(Image& out, int size);   // with alpha, for the in-game badge
-RectF draw_wordmark(Canvas& c, float x, float y, float scale, float time);   // returns bounds
+RectF draw_wordmark(Canvas& c, float cx, float top, float scale);   // returns bounds

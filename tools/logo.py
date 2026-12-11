@@ -1,239 +1,211 @@
-"""The Quake 4 Reborn logo (original artwork): the Plate emblem and the chiseled letters.
+"""Original SVG artwork for Quake 4 Reborn. All lettering is drawn here.
 
-The Plate is a black plate with two corners cut, like the launcher's panels, an olive rim with a
-soft glow, a faint cross grid and a warm "4" with an orange glow: the game's menu chrome. The
-letters are an original chiseled, flared alphabet drawn as polygons.
-
-Design space: the plate is 100 x 100 units, y down. Letters have a cap height of 100 (0 = cap
-line, 100 = baseline). Each glyph is (advance, [shape, ...]): a shape is ("poly", points) or
-("ring", outer, inner) for a letter with a counter.
-
-tools/make_icon.py draws res/app.ico from this, tools/docs/svgkit.py the README art, and
-src/app/emblem.cpp draws the same design in the launcher: keep the three in step.
+Run tools/make_icon.py to export the transparent artwork shared by the app,
+badge, taskbar and README. The Q and 4 also form a compact, square monogram.
 """
-import math
-
-# ------------------------------------------------------------------ the plate
-CUT = 14.0                    # the cut corners (top left, bottom right)
-PLATE_STOPS = (("#232a12", 0.0), ("#11150a", 0.5), ("#070805", 1.0))
-BAND = ("#6f7f2c", 0.55, (50.0, 42.0), 60.0)   # olive light behind the 4: colour, alpha, centre, radius
-GRID = ("#7d8c3a", 0.22, 10.0, 1.6, 0.45)      # crosses: colour, alpha, step, arm, line width
-SHADE = (0.5, 0.9, 5.0)                        # dark ring inside: alpha, scale about the centre, width
-EDGE = ("#050603", 3.4)                        # dark outer border, on the plate's edge
-HALO = ("#6f7f2c", 0.55, 2.6, 1.6)             # olive glow on the edge: colour, alpha, width, blur
-RIM = ("#b9c86a", 0.9)                         # the thin olive rim
-HILITE = ("#c9d58c", 0.45, 0.7, 16.5, 98.0, 1.9)   # light along the top: colour, alpha, width, x0, x1, y
-
-# ------------------------------------------------------------------ the 4 on the plate
-FOUR_CAP, FOUR_TOP = 62.0, 19.0               # cap height and cap line of the 4, centred across
-WARM_STOPS = (("#fffaf0", 0.0), ("#f4dcae", 0.5), ("#d48c45", 1.0))   # each piece of the 4, top to bottom
-GLOW = ("#ff7418", 0.95, 3.2)                  # glow of the 4: colour, alpha, blur
-
-# ------------------------------------------------------------------ the wordmark
-WORD = "QUAKE 4"
-WORD_TRACK, WORD_SPACE = 40.0, 60.0            # in letter units
-WORD_STOPS = (("#fffaf0", 0.0), ("#f4dcae", 0.55), ("#d48c45", 1.0))  # across the whole word
-WORD_GLOW = ("#ff7418", 0.8, 0.06)             # colour, alpha, blur as a share of the cap height
-REBORN = "#ff8a1e"                             # R E B O R N under the 4, in Orbitron: the launcher's accent
+import random
 
 
-def chamfer(x0, y0, x1, y1, c):
-    """A square with its top-left and bottom-right corners cut by c."""
-    return [(x0 + c, y0), (x1, y0), (x1, y1 - c), (x1 - c, y1), (x0, y1), (x0, y0 + c)]
+# Depth, polished edge, metal face, then the facets cut into each face.
+STEEL = """<linearGradient id="steel" x2="0" y2="100%">
+    <stop stop-color="#f7f4de"/>
+    <stop offset=".17" stop-color="#c3c6b8"/>
+    <stop offset=".35" stop-color="#f7f5e3"/>
+    <stop offset=".48" stop-color="#c0c3b6"/>
+    <stop offset=".56" stop-color="#828578"/>
+    <stop offset=".76" stop-color="#b8b7ac"/>
+    <stop offset="1" stop-color="#e6d8b3"/>
+  </linearGradient>
+  <linearGradient id="reflection" gradientUnits="userSpaceOnUse" x1="0" x2="173" y1="0" y2="82" spreadMethod="reflect">
+    <stop stop-color="#fafadf" stop-opacity=".4"/>
+    <stop offset=".25" stop-color="#252a21" stop-opacity=".29"/>
+    <stop offset=".65" stop-color="#1c2419" stop-opacity=".05"/>
+    <stop offset=".85" stop-color="#fff" stop-opacity=".48"/>
+    <stop offset="1" stop-color="#fffffa" stop-opacity=".2"/>
+  </linearGradient>
+  <linearGradient id="edge" x2="0" y2="100%">
+    <stop stop-color="#fffce8"/>
+    <stop offset=".36" stop-color="#bcbbae"/>
+    <stop offset=".55" stop-color="#40483e"/>
+    <stop offset=".78" stop-color="#e9dfbd"/>
+    <stop offset="1" stop-color="#635644"/>
+  </linearGradient>
+  <linearGradient id="side">
+    <stop stop-color="#151813"/>
+    <stop offset=".3" stop-color="#736b55"/>
+    <stop offset=".32" stop-color="#191c17"/>
+    <stop offset=".86" stop-color="#3c3d33"/>
+    <stop offset="1" stop-color="#0a0c0a"/>
+  </linearGradient>
+  <linearGradient id="green" x2="0" y2="100%">
+    <stop stop-color="#f2ffbc"/>
+    <stop offset=".32" stop-color="#d4ff6d"/>
+    <stop offset=".49" stop-color="#b4f441"/>
+    <stop offset=".56" stop-color="#72a81a"/>
+    <stop offset=".76" stop-color="#c5fa44"/>
+    <stop offset="1" stop-color="#648920"/>
+  </linearGradient>
+  <linearGradient id="lime" x2="0" y2="100%">
+    <stop stop-color="#e6ff9b"/>
+    <stop offset=".6" stop-color="#bcf33d"/>
+    <stop offset="1" stop-color="#8aca23"/>
+  </linearGradient>
+  <radialGradient id="glow">
+    <stop stop-color="#baff1b" stop-opacity=".58"/>
+    <stop offset=".38" stop-color="#94e10d" stop-opacity=".23"/>
+    <stop offset="1" stop-color="#81cd03" stop-opacity="0"/>
+  </radialGradient>"""
 
 
-def plate(d=0.0):
-    """The plate's outline moved inward by d (outward when negative), keeping the 45 degree cuts
-    exactly d away from the original."""
-    return chamfer(d, d, 100 - d, 100 - d, CUT - (2 - math.sqrt(2)) * d)
+def wear():
+    """A repeatable tile of pitting, fine grain and score marks on the metal."""
+    rng = random.Random(43)
+    marks = []
+    for color, opacity, n, length in (("#272c27", .44, 385, 3.2), ("#141807", .72, 57, 5.2),
+                                      ("#fff9cf", .67, 100, 2.7), ("#030904", .55, 22, 19)):
+        d = []
+        for _ in range(n):
+            x, y = rng.randrange(97), rng.randrange(93)
+            w = rng.uniform(.5, length)
+            h = rng.uniform(.4, 1.9)
+            slope = rng.choice((-.5, 1.25, -.08)) * w
+            d.append(f"M{x} {y}l{w:.1f} {slope:.1f}l{-w*.8:.1f} {h-slope:.1f}Z")
+        marks.append(f'<path fill="{color}" opacity="{opacity}" d="{"".join(d)}"/>')
+    return '<pattern id="wear" patternUnits="userSpaceOnUse" width="97" height="93">' + "".join(marks) + '</pattern>'
 
 
-def shade_ring():
-    """The dark ring inside the plate: the outline scaled about the centre, stroked (outer, inner)."""
-    _, k, w = SHADE
-    o = 50 * (1 - k)                  # the scaled outline's offset
-    c = CUT * k
-    half = w * k / 2
-    f = 2 - math.sqrt(2)
-    return (chamfer(o - half, o - half, 100 - o + half, 100 - o + half, c + f * half),
-            chamfer(o + half, o + half, 100 - o - half, 100 - o - half, c - f * half))
+def metal(d, light="", dark="", *, green=False):
+    """Cut rim and lower edge lit separately from the main planes."""
+    face = "green" if green else "steel"
+    rim = "#d3ff70" if green else "url(#edge)"
+    shade = "#304908" if green else "#212722"
+    return f"""
+  <g stroke-linejoin="round" fill-rule="evenodd">
+    <path d="{d}" transform="translate(1 6)" stroke="#030600" stroke-width="7" fill="#030600" opacity=".85"/>
+    <path d="{d}" transform="translate(0 4)" stroke="#090c08" stroke-width="3" fill="url(#side)"/>
+    <path d="{d}" stroke="{rim}" stroke-width="2" fill="url(#{face})"/>
+    <path d="{d}" fill="url(#reflection)" opacity="{.38 if green else 1}"/>
+    <path d="{dark}" fill="{shade}" opacity=".68"/>
+    <path d="{light}" fill="#ffffea" opacity=".8"/>
+    <path d="{d}" fill="url(#wear)" opacity="{.52 if green else 1}"/>
+  </g>"""
 
 
-def grid_crosses():
-    """(x, y) of each cross that sits inside the plate."""
-    _, _, step, arm, _ = GRID
-    out = []
-    v = step / 2
-    while v < 100:
-        u = step / 2
-        while u < 100:
-            if u + v - arm > CUT and u + v + arm < 200 - CUT:
-                out.append((u, v))
-            u += step
-        v += step
-    return out
+# Both arcs have their own highlights, with a split at the top and a socket at the foot.
+ARC = ("M94 18 C43 27 15 67 15 109 C15 161 52 194 93 202 L89 177 "
+       "C62 167 49 139 49 110 C49 76 61 42 94 18Z")
+ARC_LIGHT = ("M94 18 C43 27 15 67 15 109 C20 69 41 39 81 25Z "
+             "M43 118 Q49 164 89 177 L88 183 Q51 170 43 118Z")
+ARC_DARK = ("M94 18 C61 42 49 76 49 110 Q49 154 89 177 C39 157 29 71 94 18Z "
+            "M15 109 C15 161 52 194 93 202 L87 193 Q27 176 15 109Z")
+
+FOUR = "M841 15 L750 128 H805 L807 85 L840 41 L839 128 H863 L879 113 L873 155 H839 L836 208 L819 273 L807 210 L805 155 H714 L722 132 L806 26Z"
+FOUR_LIGHT = "M841 15 L727 136 L722 132 L806 26Z M807 85 L840 41 L813 90 L811 134 L805 128Z M714 155 L722 132 L728 137 L722 150Z M839 128 H863 L879 113 L865 135 H832Z M805 155 L811 150 L819 273 L807 210Z"
+FOUR_DARK = "M841 15 L750 128 L738 134Z M840 41 L839 128 L832 135 L833 57Z M879 113 L873 155 H839 L836 208 L819 273 L830 203 L832 148 H868Z M714 155 L722 148 H811 L805 155Z"
 
 
-def detail(px):
-    """What shows on a plate px pixels across: (cap height of the 4, its cap line, the full design,
-    the grid). The full design adds the dark edge, the edge's glow, the fine rim and the light along
-    the top; small plates get a bigger 4 and a plain one-pixel rim instead. make_icon.py and
-    svgkit.py pick with this, and emblem.cpp's plate_spec() is the same."""
-    if px >= 128:
-        return FOUR_CAP, FOUR_TOP, True, True
-    if px >= 48:
-        return 64.0, 18.0, True, px >= 64
-    cap = 66.0 if px >= 40 else 68.0 if px >= 32 else 70.0 if px > 16 else 72.0
-    return cap, (100 - cap) / 2 - 2, False, False
+def ring():
+    arc = metal(ARC, ARC_LIGHT, ARC_DARK)
+    return arc + '<g transform="translate(214 0) scale(-1 1)">' + arc + '</g>'
 
 
-# ------------------------------------------------------------------ letters
-T = 9      # thin stroke
-S = 17     # thick stroke
+def quake():
+    spike = metal(
+        "M107 273 L91 165 L91 114 L76 89 L138 89 L123 114 L123 165Z",
+        "M76 89 H138 L124 96 H90Z M91 114 L99 109 V166 L107 273 L91 165Z",
+        "M138 89 L123 114 V165 L107 273 L115 164 V110Z M76 89 L90 96 L99 109 L91 114Z")
+    u = metal(
+        "M209 54 H258 L250 68 V154 L261 166 H287 L298 155 V68 L290 54 H333 L325 68 V163 L301 188 H244 L218 162 V68Z",
+        "M209 54 H258 L246 61 H220Z M218 68 L225 66 V159 L247 182 L244 188 L218 162Z M290 54 H333 L320 61 H302Z M298 68 L304 66 V157 L290 172 H258 L261 166 H287 L298 155Z",
+        "M258 54 L250 68 V154 L261 166 L243 157 V66Z M333 54 L325 68 V163 L301 188 H244 L247 182 H298 L319 160 V66Z")
+    a = metal(
+        "M335 188 L345 173 L386 54 H417 L457 174 L468 188 H416 L422 175 L416 155 H374 L368 176 L373 188Z M381 133 H409 L395 85Z",
+        "M335 188 L345 173 L386 54 H417 L411 60 H391 L350 179Z M381 133 H409 L416 139 H373Z M395 85 L409 133 L416 139 L396 68Z",
+        "M417 54 L457 174 L468 188 H416 L428 181 H448 L411 60Z M335 188 L350 179 H362 L369 149 H420 L416 155 H374 L368 176 L373 188Z M381 133 L395 85 L396 68 L373 139Z")
+    k = metal(
+        "M468 54 H517 L509 68 V112 L559 54 H599 L539 118 L586 176 L601 188 H550 L509 131 V174 L517 188 H468 L477 174 V68Z",
+        "M468 54 H517 L505 61 H480Z M477 68 L484 65 V178 L468 188 L477 174Z M509 112 L559 54 H599 L583 61 H562 L502 124Z M539 118 L586 176 L601 188 L574 179 L531 119Z",
+        "M517 54 L509 68 V112 L502 124 V66Z M599 54 L539 118 L531 119 L583 61Z M468 188 L484 178 H501 L502 124 H512 L554 181 H586 L601 188 H550 L509 131 V174 L517 188Z")
+    e = metal(
+        "M602 54 H716 L708 91 L696 76 H643 V107 H678 L690 99 V137 L677 129 H643 V166 H694 L712 148 L716 188 H602 L611 174 V68Z",
+        "M602 54 H716 L707 61 H615Z M611 68 L618 65 V178 L602 188 L611 174Z M643 107 H678 L690 99 L684 114 H636Z M643 166 H694 L712 148 L699 173 H636Z",
+        "M716 54 L708 91 L696 76 H643 V107 L636 114 V69 H700 L707 78 L707 61Z M690 99 V137 L677 129 H643 V166 L636 173 V122 H680 L684 125 V114Z M712 148 L716 188 H602 L618 178 H707Z")
+    return (ring() + spike + """
+    <path fill="#273413" d="M99 103 H115 L111 165 L107 208 L103 165Z"/>
+    <path fill="url(#lime)" d="M102 106 H112 L107 190Z"/>
+    <ellipse cx="107" cy="110" rx="62" ry="16" fill="url(#glow)"/>
+    <ellipse cx="107" cy="114" rx="15" ry="44" fill="url(#glow)"/>
+    """ + u + f"""
+    <g transform="translate(17 0) scale(.94 1)">{a}</g>
+    <g transform="translate(25 0) scale(.94 1)">{k}</g>
+    <g transform="translate(33 0) scale(.94 1)">{e}</g>
+    <g transform="translate(9 0)">{metal(FOUR, FOUR_LIGHT, FOUR_DARK, green=True)}</g>""")
 
 
-def stem(x0, x1, y0=0.0, y1=100.0, f=3.0, k=8.0, top=True, bot=True):
-    """A vertical stem x0..x1 that flares by f at its ends (cut at k from each end)."""
-    ft = f if top else 0.0
-    fb = f if bot else 0.0
-    return ("poly", [(x0 - ft, y0), (x1 + ft, y0), (x1, y0 + k), (x1, y1 - k), (x1 + fb, y1), (x0 - fb, y1),
-                     (x0, y1 - k), (x0, y0 + k)])
+# Squared counters and small diagonal cuts echo the controls in the launcher.
+R = "M0 40 V0 H42 L49 7 V21 L42 28 H37 L51 40 H35 L22 28 H10 V40Z M10 9 V19 H37 L39 17 V11 L37 9Z"
+E = "M0 40 V0 H48 L44 9 H11 V16 H40 L36 24 H11 V31 H48 L44 40Z"
+B = "M0 40 V0 H42 L49 7 V16 L45 20 L50 24 V33 L43 40Z M11 8 V16 H36 L38 14 V10 L36 8Z M11 24 V32 H37 L39 30 V26 L37 24Z"
+O = "M0 32 V8 L8 0 H43 L51 8 V32 L43 40 H8Z M11 28 L14 31 H37 L40 28 V12 L37 9 H14 L11 12Z"
+N = "M0 40 V0 H11 L41 26 V0 H51 V40 H40 L10 14 V40Z"
 
 
-def P(*pts):
-    return ("poly", list(pts))
+def reborn():
+    letters = "".join(f'<path transform="translate({251 + 73*i} 215)" d="{d}"/>'
+                      for i, d in enumerate((R, E, B, O, R, N)))
+    return f"""
+  <ellipse cx="459" cy="236" rx="360" ry="44" fill="url(#glow)" opacity=".38"/>
+  <path d="M141 235 L224 230 L232 235 L224 240Z M777 235 L694 230 L686 235 L694 240Z" fill="url(#lime)"/>
+  <g fill-rule="evenodd">
+    <g fill="#040a02" stroke="#040a02" stroke-width="4" transform="translate(0 3)">{letters}</g>
+    <g fill="url(#lime)">{letters}</g>
+  </g>"""
 
 
-def octa(x0, y0, x1, y1, c):
-    return [(x0 + c, y0), (x1 - c, y0), (x1, y0 + c), (x1, y1 - c), (x1 - c, y1), (x0 + c, y1), (x0, y1 - c),
-            (x0, y0 + c)]
+def svg(title, size, body):
+    w, h = size
+    body = "\n".join(line for line in body.splitlines() if line.strip())
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">
+  <title>{title}</title>
+  <defs>
+  {STEEL}
+  {wear()}
+  </defs>
+{body}
+</svg>
+"""
 
 
-def ring(outer, inner):
-    return ("ring", outer, inner)
+def wordmark():
+    return svg("Quake 4 Reborn", (900, 290), """
+  <ellipse cx="821" cy="133" rx="80" ry="145" fill="url(#glow)" opacity=".8"/>"""
+               + quake() + reborn())
 
 
-G = {}
-
-# E: flared stem, beak serifs on the top and bottom arms, an arrow-cut middle arm
-G["E"] = (62, [
-    stem(0, S),
-    P((8, 0), (60, 0), (56, 19), (51, T), (8, T)),
-    P((8, 45), (43, 45), (49, 49.5), (43, 54), (8, 54)),
-    P((8, 100 - T), (51, 100 - T), (56, 81), (60, 100), (8, 100)),
-])
-
-# K: thin upper arm, thick lower leg
-G["K"] = (74, [
-    stem(0, S),
-    P((S - 1, 50), (56, 0), (72, 0), (S - 1, 67)),
-    P((26, 52), (39, 42), (77, 100), (54, 100)),
-])
-
-# A: flat-topped apex, thin left leg, thick right leg, low crossbar
-G["A"] = (80, [
-    P((33, 0), (47, 0), (82, 100), (61, 100)),
-    P((33, 0), (41, 0), (11, 100), (-2, 100)),
-    P((17, 63), (55, 63), (57.5, 71), (14.5, 71)),
-])
-
-# U: thick left stem, thin right stem running to a spurred foot, chamfered bowl
-G["U"] = (76, [
-    P((-3, 0), (S + 3, 0), (S, 8), (S, 73), (S + 9, 83), (56, 83), (56, 8), (53, 0), (69, 0), (66, 8),
-      (66, 92), (70, 100), (22, 100), (0, 81), (0, 8)),
-])
-
-# Q and O: octagonal rings, heavy at the sides; Q has a blade tail
-_O_OUT = octa(0, 0, 90, 100, 27)
-_O_IN = octa(S, 8, 90 - S, 92, 21)
-G["O"] = (90, [ring(_O_OUT, _O_IN)])
-G["Q"] = (90, [ring(_O_OUT, _O_IN), P((49, 79), (62, 72), (95, 115), (79, 115))])
-
-# 4: thin diagonal into a flared stem, beaked crossbar
-G["4"] = (78, [
-    stem(47, 47 + S, y0=0, f=3.5, top=False),
-    P((47, 0), (47 + S, 0), (12, 67), (-1, 67)),
-    P((-1, 65), (68, 65), (77, 56), (75, 75), (-1, 75)),
-])
-
-# R: octagonal bowl, thick diagonal leg
-G["R"] = (76, [
-    stem(0, S),
-    ring([(8, 0), (52, 0), (67, 15), (67, 38), (52, 53), (8, 53)],
-         [(8, T), (48, T), (57, 18), (57, 35), (48, 44), (8, 44)]),
-    P((30, 50), (45, 46), (79, 100), (57, 100)),
-])
-
-# B: two octagonal bowls, the lower one wider
-G["B"] = (74, [
-    stem(0, S),
-    ring([(8, 0), (50, 0), (62, 12), (62, 36), (52, 46), (8, 46)],
-         [(8, T), (46, T), (53, 16), (53, 33), (48, 38), (8, 38)]),
-    ring([(8, 45), (55, 45), (70, 60), (70, 86), (56, 100), (8, 100)],
-         [(8, 54), (51, 54), (60, 63), (60, 83), (52, 91), (8, 91)]),
-])
-
-# N: thin flared stems, thick diagonal
-G["N"] = (80, [
-    stem(0, T, bot=True),
-    stem(80 - T, 80, top=True),
-    P((0, 0), (S + 2, 0), (80, 100), (80 - S - 2, 100)),
-])
-
-G[" "] = (34, [])
+def emblem():
+    # The 4 passes through the gap at the foot of the Q.
+    return svg("Q4", (214, 214), """
+  <ellipse cx="107" cy="107" rx="96" ry="94" fill="url(#glow)"/>
+  <g transform="translate(-11 -5) scale(1.1 .93)">""" + ring() + """</g>
+  """ + metal(
+        "M116 15 L77 101 H94 V77 L120 48 V101 H146 L160 86 L155 124 H120 L117 167 L107 204 L97 167 L94 124 H50 L54 105 L94 22Z",
+        "M116 15 L59 109 L54 105 L94 22Z M94 77 L120 48 L99 80 V106 L94 101Z M50 124 L54 105 L59 109 L56 119Z M120 101 H146 L160 86 L148 107 H115Z M94 124 L99 119 L107 204 L97 167Z",
+        "M116 15 L77 101 L67 107Z M120 48 V101 L115 107 V61Z M160 86 L155 124 H120 L117 167 L107 204 L111 166 L115 118 H150Z M50 124 L56 118 H99 L94 124Z",
+        green=True))
 
 
-def layout(text, track=30.0, space=None):
-    """Glyph placements [(x, shapes)] and the total width, for a string at cap height 100."""
-    x = 0.0
-    out = []
-    for i, ch in enumerate(text):
-        adv, shapes = G[ch]
-        if ch == " " and space is not None:
-            adv = space
-        out.append((x, shapes))
-        x += adv + (track if i < len(text) - 1 and ch != " " else 0)
-    return out, x
-
-
-def area(pts):
-    return sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
-               for i in range(len(pts))) / 2
-
-
-def wound(pts, positive=True):
-    """The points turning the given way, so outer contours add and counters cut."""
-    return list(pts) if (area(pts) > 0) == positive else list(reversed(pts))
-
-
-def pieces(text, x0, y0, scale, track=30.0, space=None):
-    """Each shape of a string as a list of contours (an outline and, for a ring, its counter wound
-    the other way), placed with the cap line at y0."""
-    placed, width = layout(text, track, space)
-    out = []
-    for gx, shapes in placed:
-        for sh in shapes:
-            conts = [wound(sh[1])] + ([wound(sh[2], False)] if sh[0] == "ring" else [])
-            out.append([[(x0 + (gx + px) * scale, y0 + py * scale) for px, py in c] for c in conts])
-    return out, width * scale
-
-
-def svg_paths(text, x0, y0, scale, track=30.0, space=None, attrs=""):
-    """SVG <path> elements for a string with its cap line at y0, and its width."""
-    shapes, width = pieces(text, x0, y0, scale, track, space)
-    parts = []
-    for conts in shapes:
-        d = " ".join("M" + " L".join("%.2f,%.2f" % p for p in c) + " Z" for c in conts)
-        parts.append('<path d="%s" %s/>' % (d, attrs))
-    return "\n".join(parts), width
-
-
-def four_placement(cap=FOUR_CAP, top=FOUR_TOP):
-    """Left edge, cap line and scale of the 4 on the plate, centred across."""
-    k = cap / 100.0
-    return 50 - G["4"][0] * k / 2, top, k
-
-
-def word_size(cap):
-    """Width of the wordmark at a cap height."""
-    return layout(WORD, WORD_TRACK, WORD_SPACE)[1] * cap / 100.0
+def small_emblem():
+    # At 16-24 px, leave a full dark pixel between the 4 and the crescent.
+    # Align the crossbar and stem to whole pixels at the smallest size.
+    arc = "M6.5 1 C-1 3 -1.3 12 6.6 14 L6.3 11.6 C2 10 2 5 6.5 1Z"
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <title>Q4</title>
+  <defs>{STEEL}</defs>
+  <ellipse cx="8" cy="7.15" rx="5" ry="6.05" fill="#0b0f05"/>
+  <g fill="url(#steel)" stroke="#0b0f05" stroke-width=".65" stroke-linejoin="round">
+    <path d="{arc}"/><path d="{arc}" transform="translate(16 0) scale(-1 1)"/>
+  </g>
+  <path d="M8.9 .6 L4.75 8 H7 V6.25 L9 3 V8 H12 V10 H9 L8 15.5 L7 10 H3 L3.5 7 L6.9 1.6Z"
+        fill="url(#lime)" stroke="#0b0f05" stroke-width="1.25" stroke-linejoin="round" paint-order="stroke fill"/>
+</svg>
+"""

@@ -1,3 +1,5 @@
+[![Quake 4 Reborn — back to the README](docs/media/masthead.svg)](README.md)
+
 # Changelog
 
 All notable changes to Quake 4 Reborn are listed here. The format follows
@@ -5,6 +7,26 @@ All notable changes to Quake 4 Reborn are listed here. The format follows
 follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+### Changed
+
+- Reworked the README around a three-step setup and a separate
+  [player guide](docs/player-guide.md). Added new cover art, illustrated
+  sections, a shared documentation header and a social preview.
+- Redesigned the launcher and setup screens with original marine artwork
+  and green controls.
+- Redrew the wordmark with a split steel Q, a luminous 4 and custom REBORN
+  lettering. The window, Windows icon and in-game badge share a compact
+  Q4 emblem with a simpler version for 16 to 24 pixel icons.
+- Home shows the current launch settings alongside the Max out preset.
+  Each section of the status strip opens the relevant settings page.
+- Intel and hardware details scroll independently on short displays.
+  Turning off animations also disables transitions between pages.
+
+### Added
+
+- A maximize and restore button, page shortcuts with Ctrl+1 through Ctrl+9,
+  Ctrl+Tab and Ctrl+Shift+Tab, and keyboard selection in open dropdowns.
 
 ## [1.1.0] - 2026-12-11
 

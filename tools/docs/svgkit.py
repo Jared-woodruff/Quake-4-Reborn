@@ -8,14 +8,11 @@ Inkscape call, measured, and then placed.
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 FONTS = os.path.join(ROOT, "assets", "fonts")
-sys.path.insert(0, os.path.join(ROOT, "tools"))
-import logo  # noqa: E402
 
 INKSCAPE_CANDIDATES = [
     os.environ.get("INKSCAPE", ""),
@@ -27,11 +24,11 @@ INKSCAPE_CANDIDATES = [
 
 # The launcher's theme (src/ui/ui.cpp)
 C = {
-    "bg": "#060704", "panel": "#0F1209", "panel2": "#161B0D", "panelHi": "#202713",
-    "text": "#ECEEE2", "dim": "#A0A78C", "faint": "#6A715A",
-    "accent": "#FF8A1E", "accentHi": "#FFB24D", "accentLo": "#C45A08",
-    "good": "#8CD454", "warn": "#FFB020", "bad": "#FF4D4D", "info": "#45C8E6",
-    "olive": "#909A49", "line": "#AAB85C",
+    "bg": "#0A0D0C", "panel": "#0C1010", "panel2": "#151B1A", "panelHi": "#28302A",
+    "text": "#F1F4E9", "dim": "#BBC6B9", "faint": "#909E92",
+    "accent": "#B3E846", "accentHi": "#D3FF79", "accentLo": "#6A9A27",
+    "good": "#A1E35F", "warn": "#FFAA44", "bad": "#FF6B4D", "info": "#78C9DE",
+    "olive": "#9EB37E", "line": "#B2C7AD",
 }
 
 FAMILY = {"display": "Orbitron", "body": "Rajdhani", "mono": "Share Tech Mono"}
@@ -319,102 +316,6 @@ def icon(name, x, y, size, color, width=2.0, opacity=1.0):
     return (f'<path transform="translate({x:.1f} {y:.1f}) scale({k:.4f})" d="{ICONS[name]}" fill="none" '
             f'stroke="{color}" stroke-width="{width / k:.3f}" stroke-linecap="round" stroke-linejoin="round" '
             f'opacity="{opacity}"/>')
-
-
-# The logo (tools/logo.py): the Plate emblem and the chiseled QUAKE 4, as the launcher draws them
-def _d(poly):
-    return "M" + " L".join("%.3f,%.3f" % p for p in poly) + " Z"
-
-
-def _stops(stops):
-    return "".join('<stop offset="%g" stop-color="%s"/>' % (o, c) for c, o in stops)
-
-
-def emblem(x, y, size, uid="em"):
-    """The Plate with its plate at (x, y), size pixels wide (the edge and its glow reach a little
-    past), with what the launcher shows at that size (logo.detail()). The README's plates are 48 px
-    and up, which have the full design."""
-    cap, top, full, grid = logo.detail(size)
-    if not full:
-        raise ValueError("emblem(): a plate under 48 px has the small design, which this doesn't draw")
-    px = 100.0 / size                  # one pixel, in units
-    plate = _d(logo.plate())
-    shade_out, shade_in = logo.shade_ring()
-    fx, ftop, fk = logo.four_placement(cap, top)
-    four, _ = logo.svg_paths("4", fx, ftop, fk)
-    band_c, band_a, (bcx, bcy), br = logo.BAND
-    grid_c, grid_a, _, arm, gw = logo.GRID
-    crosses = "".join("M%g,%g H%g M%g,%g V%g" % (u - arm, v, u + arm, u, v - arm, v + arm)
-                      for u, v in logo.grid_crosses())
-    grid_path = (f'\n      <path d="{crosses}" fill="none" stroke="{grid_c}" stroke-width="{gw}" opacity="{grid_a}"/>'
-                 if grid else "")
-    # as in the launcher, the dark edge is at least 1.5 px wide and the rim at least one
-    edge_c, edge_w = logo.EDGE
-    edge_w = round(max(edge_w, 1.5 * px), 3)
-    halo_c, halo_a, halo_w, halo_s = logo.HALO
-    rim_c, rim_w = logo.RIM
-    rim_w = round(max(rim_w, px), 3)
-    hl_c, hl_a, hl_w, hl_x0, hl_x1, hl_y = logo.HILITE
-    glow_c, glow_a, glow_s = logo.GLOW
-    return f'''
-  <defs>
-    <linearGradient id="{uid}Plate" x1="0" y1="0" x2="0" y2="1">{_stops(logo.PLATE_STOPS)}</linearGradient>
-    <radialGradient id="{uid}Band" gradientUnits="userSpaceOnUse" cx="{bcx}" cy="{bcy}" r="{br}">
-      <stop offset="0" stop-color="{band_c}" stop-opacity="{band_a}"/><stop offset="1" stop-color="{band_c}" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="{uid}Warm" x1="0" y1="0" x2="0" y2="1">{_stops(logo.WARM_STOPS)}</linearGradient>
-    <filter id="{uid}Glow" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="{glow_s}" result="b"/>
-      <feFlood flood-color="{glow_c}" flood-opacity="{glow_a}"/><feComposite in2="b" operator="in" result="g"/>
-      <feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
-    <filter id="{uid}Halo" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="{halo_s}"/></filter>
-    <clipPath id="{uid}Clip"><path d="{plate}"/></clipPath>
-  </defs>
-  <g transform="translate({x:.2f} {y:.2f}) scale({size / 100.0:.5f})">
-    <path d="{plate}" fill="url(#{uid}Plate)"/>
-    <g clip-path="url(#{uid}Clip)"><rect width="100" height="100" fill="url(#{uid}Band)"/>{grid_path}</g>
-    <path d="{_d(shade_out)} {_d(shade_in)}" fill="#000" fill-rule="evenodd" opacity="{logo.SHADE[0]}"/>
-    <path d="{plate}" fill="none" stroke="{edge_c}" stroke-width="{edge_w}"/>
-    <path d="{plate}" fill="none" stroke="{halo_c}" stroke-width="{halo_w}" opacity="{halo_a}" filter="url(#{uid}Halo)"/>
-    <path d="{plate}" fill="none" stroke="{rim_c}" stroke-width="{rim_w}"/>
-    <path d="M{hl_x0},{hl_y} H{hl_x1}" stroke="{hl_c}" stroke-width="{hl_w}" opacity="{hl_a}"/>
-    <g filter="url(#{uid}Glow)" fill="url(#{uid}Warm)">{four}</g>
-  </g>'''
-
-
-class LogoWord:
-    """QUAKE 4 in the logo's own letters, placed like a Text (baseline at y, ink left edge at x)."""
-
-    def __init__(self, cap, s=logo.WORD):
-        self.s, self.cap = s, cap
-        shapes, _ = logo.pieces(s, 0, -cap, cap / 100.0, logo.WORD_TRACK, logo.WORD_SPACE)
-        conts = [c for piece in shapes for c in piece]
-        self.d = " ".join(_d(c) for c in conts)     # outlines one way, counters the other: nonzero fill
-        xs = [p[0] for c in conts for p in c]
-        ys = [p[1] for c in conts for p in c]
-        self.bbox = (min(xs), min(ys), max(xs), max(ys))
-
-    @property
-    def width(self):
-        return self.bbox[2] - self.bbox[0]
-
-    def gradient(self, uid):
-        """The title's warm fill from its cap line to its baseline, in the path's own space."""
-        return (f'<linearGradient id="{uid}" gradientUnits="userSpaceOnUse" x1="0" y1="{-self.cap:.1f}" x2="0" y2="0">'
-                f'{_stops(logo.WORD_STOPS)}</linearGradient>')
-
-    def glow(self, uid):
-        """A filter for the orange glow behind it (logo.WORD_GLOW)."""
-        return (f'<filter id="{uid}" x="-10%" y="-40%" width="120%" height="180%">'
-                f'<feGaussianBlur stdDeviation="{logo.WORD_GLOW[2] * self.cap:.2f}"/></filter>')
-
-    def place(self, x, y, anchor="start", fill="#fff", extra="", title=True):
-        x0, _, x1, _ = self.bbox
-        dx = x - ((x0 + x1) / 2 if anchor == "middle" else x1 if anchor == "end" else x0)
-        tt = f"<title>{esc(self.s)}</title>" if title else ""
-        return (f'<path transform="translate({dx:.1f} {y:.1f})" fill="{fill}" {extra} '
-                f'd="{self.d}">{tt}</path>')
 
 
 REDUCED_MOTION = "@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }"

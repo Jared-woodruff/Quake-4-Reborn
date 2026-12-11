@@ -1,0 +1,48 @@
+[![Quake 4 Reborn — back to the README](../docs/media/masthead.svg)](../README.md)
+
+# Artwork and credits
+
+The [wordmark](logo.png) and [Q4 emblem](emblem.png) use original vector lettering. The Windows icon has a separate drawing for 16, 20 and 24 px. [The design source](../tools/logo.py) produces all three. See the [export instructions](../CONTRIBUTING.md#the-pictures-in-the-readme) to rebuild them.
+
+The launcher uses Orbitron, Rajdhani and Share Tech Mono under the SIL Open Font License 1.1. The [font directory](fonts) includes their licence texts.
+
+## Repository artwork
+
+[![A marine overlooks an industrial city beneath an eclipse](../docs/media/social-preview.jpg)](eclipse.png)
+
+The [eclipse panorama](eclipse.png) was generated with the built-in OpenAI image generation tool, using [the original marine](marine.png) as the design reference. The [README cover](../docs/media/hero.svg) and [1280 × 640 social card](../docs/media/social-preview.jpg) use separate compositions. [The media generator](../tools/docs/make_media.py) adds the vector lettering and interface details.
+
+<details>
+<summary><b>Panorama prompt</b></summary>
+
+> Use case: stylized-concept
+>
+> Asset type: a new superwide cinematic panoramic illustration for the Quake 4 Reborn launcher repository and social card, 2:1 horizontal wide composition. Full bleed artwork only. No logo or typography.
+>
+> The provided launcher painting is a visual reference for armor design and palette only. Make a completely new scene and silhouette. The same anonymous, helmeted space marine is now seen from BEHIND, his scratched olive-armored shoulders and back in the foreground at the far RIGHT, head turned left in strong profile with one sliver of acid-green visor glowing. Capture the moment he first beholds an alien metropolis from a high ridge. Heavy curved pauldron, black ribbed hoses, subtle green equipment lights, grimy chipped metal with stunning fine tactile detail. Torso and helmet only. No weapon. No game logos or symbols. The medium closeup helmet sits at 80 percent across and 38 percent down the frame with generous space above. Crop his shoulder at right.
+>
+> An enormous industrial alien ring in the distant ash sky frames a white-hot burnt orange eclipsed sun, behind impossible gothic refinery spires. Distinct spiked, broken mechanical architecture around the distant ring, chains and cables, industrial fire, sparks and silhouettes of a few small dropships in the distance. The luminous ring is visible at about 63 percent across, to the left of the marine, so it is a dramatic second focal point. Deep perspective, enormous scale, sharp rim lighting through atmospheric smoke. The darkness of the olive armor pops against the incandescent amber backlight. Strong military sci-fi horror, lavish 2005 PC game box art with modern photorealistic concept illustration craftsmanship.
+>
+> CRITICAL negative space: keep entire LEFT 48 percent much darker and very quiet, blackened industrial ruins fading into shadow and deep dirty olive smoke for an overlaid logo to be added later. Keep all vivid light and action in the right half, center the eclipse at x=63%, y=40%. Top and bottom will be slightly cropped for wide banners. Controlled values, smoky blacks, tarnished greens, amber fire, haunting. No writing, no text, no HUD, no branding, no frame, no recognizable copyrighted characters.
+
+</details>
+
+## Launcher artwork
+
+[The marine illustration](marine.png) was created with the built-in OpenAI image generation tool without reference images or game artwork. Home, first-run setup and the documentation header use this illustration. The executable embeds it as IDR_MARINE.
+
+The launcher anchors the crop near the helmet. Keep the left side clear for the wordmark and controls. The native decoder accepts non-interlaced 8-bit RGB and RGBA PNGs.
+
+<details>
+<summary><b>Marine prompt</b></summary>
+
+> Use case: stylized-concept
+> Asset type: widescreen 16:9 full bleed background key art for a Windows game launcher. Landscape, 2048x1152.
+> Create a stunning ORIGINAL cinematic military sci-fi illustration with the mood of Quake 4's gritty 2005 industrial alien war. High end AAA pre-rendered box art, tactile photoreal hard surface materials, chiaroscuro. No actual characters, symbols or assets from existing games. A single imposing anonymous battle-worn heavy space marine in three-quarter profile, upper torso, his helmet turned to look down and left. Distinctive heavy thick segmented scratched olive-drab metal plated armor, huge curved pauldron on the right, bulky exposed neck hydraulics, ribbed black tubes. Fully enclosed ominous hard edged helmet with a short brow over two razor thin glowing acid green slit optics and a mechanical black respirator mask, worn and detailed with paint chips. No exposed skin. Dark shadows. Brilliant amber rim light from distant industrial fires outlines his silhouette. In the background, an immense brutal alien refinery with spiked towers, exhaust stacks and suspended cables fading into a smoky ash sky, toxic green haze against smouldering orange furnace fire, delicate sparks and atmospheric depth.
+> CRITICAL composition: place the whole marine entirely in the RIGHT 45% of the frame. Helmet center at x=73 percent, y=35 percent. Leave headroom above helmet. Head occupies a third of the picture height, shoulder cropped by the right edge, bottom fades to black. Left half is quiet, shadowy black-green negative space with faint distant silhouettes in the smoke. Brightest warm glow BEHIND the head on the right. Dark cinematic black vignette at edges. Controlled palette of oily black, gunmetal, desaturated army green and intense points of molten amber. No weapons. No lettering, logos, text, interface elements or borders.
+
+</details>
+
+## Screenshots
+
+The screenshots and recordings show the actual launcher in its documentation mode with a fictional PC, sample installation and code-drawn settings backdrop. The launcher reads the rotating backgrounds, crosshairs and default bindings from each player's own copy of Quake 4 at runtime. The repository contains no game files.

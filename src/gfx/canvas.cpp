@@ -721,12 +721,12 @@ void img_scale(const Image& src, Image& dst, int W, int H) {
     scale_region(src, 0, 0, (float)src.w, (float)src.h, dst, W, H);
 }
 
-void img_scale_cover(const Image& src, Image& dst, int W, int H, float srcAspect) {
+void img_scale_cover(const Image& src, Image& dst, int W, int H, float srcAspect, float anchorX, float anchorY) {
     // the source pixels represent an image of aspect srcAspect (e.g. 4:3 art stored as 512x512)
     float vw = (float)src.h * srcAspect, vh = (float)src.h;
     float scale = rt_max((float)W / vw, (float)H / vh);
     float cw = W / scale, ch = H / scale;               // visible part in virtual units
-    float cx = (vw - cw) * 0.5f, cy = (vh - ch) * 0.5f;
+    float cx = (vw - cw) * anchorX, cy = (vh - ch) * anchorY;
     float kx = (float)src.w / vw;                         // virtual -> source pixels
     scale_region(src, cx * kx, cy, cw * kx, ch, dst, W, H);
 }

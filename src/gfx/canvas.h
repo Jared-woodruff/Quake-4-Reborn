@@ -103,5 +103,6 @@ struct Canvas {
 // ---------------------------------------------------------------- image ops
 void img_box_blur(Image& img, int radius, int passes = 2);
 void img_scale(const Image& src, Image& dst, int W, int H);                    // bilinear, fixed point
-void img_scale_cover(const Image& src, Image& dst, int W, int H, float srcAspect);   // crop to fill
+void img_scale_cover(const Image& src, Image& dst, int W, int H, float srcAspect,
+                     float anchorX = 0.5f, float anchorY = 0.5f);  // crop to fill, preserving a focal point
 void mask_box_blur(Vec<u8>& m, int w, int h, int radius, int passes = 2);

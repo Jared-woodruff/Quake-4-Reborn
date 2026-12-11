@@ -979,9 +979,12 @@ static void remaster_checks(const Str& root, const Q4Install& in) {
 
     // Real-ESRGAN's folder
     Str ed = path_join(root.c(), "esrgan");
-    fs_mkdirs(path_join(ed.c(), "models").c());
+    // A previous run can leave the populated fixture in place.
+    Str emptyDir = path_join(root.c(), "esrgan-empty");
+    fs_mkdirs(path_join(emptyDir.c(), "models").c());
     Str exe;
-    bool missing = !esrgan_check_dir(ed.c(), exe, err);
+    bool missing = !esrgan_check_dir(emptyDir.c(), exe, err);
+    fs_mkdirs(path_join(ed.c(), "models").c());
     const char* names[] = { "realesrgan-ncnn-vulkan.exe", "vcomp140.dll", "models\\realesrgan-x4plus.param", "models\\realesrgan-x4plus.bin" };
     for (int i = 0; i < 4; i++) fs_write_text(path_join(ed.c(), names[i]).c(), Str("x"));
     bool found = esrgan_check_dir(ed.c(), exe, err) && path_ieq(exe.c(), path_join(ed.c(), names[0]).c());
@@ -1018,7 +1021,7 @@ static void badge_checks(const Str& root, const Q4Install& real) {
     int pm = m.find("windowDef p_main"), st = m.find("windowDef q4r_status"), an = m.find("windowDef anim");
     check(patched && pm >= 0 && st > m.find("\"}{\"") && st < an && m.find("\"QUAKE 4 REBORN 9.9.9\"") >= 0,
           "the badge goes inside the main menu's front page");
-    check(m.find("transition \"q4r_reborn::forecolor\" \"1,0.55,0.1,0\" \"1,0.55,0.1,1\" \"150\" ;") >= 0 &&
+    check(m.find("transition \"q4r_reborn::forecolor\" \"0.7,0.91,0.27,0\" \"0.7,0.91,0.27,1\" \"150\" ;") >= 0 &&
           m.find("transition \"q4r_emblem::matcolor\" \"1,1,1,1\" \"1,1,1,0.4\" \"200\" ;") >= 0,
           "the badge fades and dims with the game's title");
     bool crlf = true;

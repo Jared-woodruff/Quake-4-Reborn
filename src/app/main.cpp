@@ -222,7 +222,6 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         app.focused = LOWORD(wp) != WA_INACTIVE;
         if (!app.focused) {
             for (int b = 0; b < 5; b++) in.down[b] = false;
-            in.shift = in.ctrl = false;
         }
         return 0;
     case WM_MOUSEMOVE: {
@@ -267,18 +266,16 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
-        KeyEvent k = { (UINT)wp, lp, true };
+        // A quick chord can be released before the next frame is drawn.
+        KeyEvent k = { (UINT)wp, lp, true, (GetKeyState(VK_CONTROL) & 0x8000) != 0,
+                       (GetKeyState(VK_SHIFT) & 0x8000) != 0 };
         in.keys.push(k);
-        in.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-        in.ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         if (m == WM_SYSKEYDOWN && (wp == VK_F4)) break;   // Alt+F4 closes
         if (m == WM_SYSKEYDOWN) return 0;                 // no menu beeps / F10 menu
         return 0;
     }
     case WM_KEYUP:
     case WM_SYSKEYUP:
-        in.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-        in.ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         if (wp == VK_SNAPSHOT) {   // Print Screen only reports key-up
             KeyEvent k = { (UINT)wp, lp, true };
             in.keys.push(k);
@@ -325,7 +322,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         DragFinish(drop);
         if (files.n && app.modal == MODAL_NONE) {
-            if (app.page != P_MODS) { app.page = P_MODS; app.pageT = 0; app.intel = 0; }
+            app_go_to(P_MODS);
             app_packs_add(files);
             ui.request_frames();
         }
@@ -467,6 +464,7 @@ struct ShotOptions {
 //   mouse=x,y           put the pointer there
 //   click               press and release the left button (with a ripple)
 //   wheel=n             turn the mouse wheel n notches (positive = up)
+//   key=vk[,ctrl,shift] virtual key code and optional modifiers, for one frame
 //   page=name           switch page directly
 //   modal=name          none, welcome, notfound, confirm, report, newdisplay, newgpu or newhardware
 //   hide / show         the pointer
@@ -539,9 +537,12 @@ static void run_script_event(const ShotEvent& e, int f, ShotState& st) {
         st.releaseAt = f + 1;
         st.rippleAt = f; st.rippleX = ui.in.mx; st.rippleY = ui.in.my;
     } else if (e.cmd.ieq("wheel")) ui.in.wheel = e.arg.to_float();
-    else if (e.cmd.ieq("page")) {
+    else if (e.cmd.ieq("key") && a.n) {
+        ui.in.keys.push(KeyEvent{ (UINT)a[0].to_int(), 0, true, a.n > 1 && a[1].to_int() != 0,
+                                 a.n > 2 && a[2].to_int() != 0 });
+    } else if (e.cmd.ieq("page")) {
         int pg = page_from_name(e.arg);
-        if (pg >= 0 && pg != app.page) { app.page = pg; app.pageT = 0; app.intel = 0; }
+        app_go_to(pg);
     } else if (e.cmd.ieq("modal")) { open_modal(e.arg); app.modalT = 0; }
     else if (e.cmd.ieq("hide")) st.cursor = false;
     else if (e.cmd.ieq("show")) st.cursor = true;

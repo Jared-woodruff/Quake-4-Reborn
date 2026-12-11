@@ -11,6 +11,10 @@ Run Quake4Reborn.exe. It finds Quake 4 (GOG and Steam installs are found
 automatically), imports your settings and key bindings, and offers to max
 everything out for your PC. Then press Play.
 
+Use Ctrl+1 through Ctrl+9 to go straight to a page in sidebar order.
+Ctrl+Tab and Ctrl+Shift+Tab cycle through pages. Esc closes an open
+menu or returns to Home when you are browsing settings.
+
 There is no installer and nothing else to install. It runs on Windows XP SP3
 to Windows 11, 32-bit or 64-bit.
 

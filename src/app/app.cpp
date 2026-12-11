@@ -11,7 +11,8 @@
 static float S(float v) { return v * app.s; }
 static Font* F(int face, float sz, int weight = 0) { return font_get(face, f_iround(sz * app.s), weight); }
 
-static const float TITLE_H = 46, NAV_W = 236, FOOTER_H = 68;
+static const float TITLE_H = 44, FOOTER_H = 68;
+static float nav_width() { return f_floor(S(app.bw < S(1134) ? 172.0f : 210.0f) + 0.5f); }
 
 // ============================================================ options
 // Screenshot and test runs (headless) never write anything: not the game
@@ -911,9 +912,10 @@ static void update_background(float dt) {
     if (!curOk) request_bg(app.artIndex, W, H);
     else if (!nextOk && n > 1) request_bg(nextIdx, W, H);
     if (!curOk) return;
-    if (!app.bgStill) app.artTime += dt;
+    if (app.animations && !app.bgStill) app.artTime += dt;
+    if (!nextOk) app.fading = false;
     if (!app.fading && app.artTime > 26 && nextOk && app.animations) { app.fading = true; app.artFade = 0; }
-    if (app.fading) {
+    if (app.fading && app.animations) {
         app.artFade += dt / 2.5f;
         ui.request_frames();
         if (app.artFade >= 1) {
@@ -936,6 +938,23 @@ static void pan_offset(const BgSlot& b, float t, int dir, int& ox, int& oy) {
     oy = rt_clamp(oy, 0, my);
 }
 
+// The helmet stays above the status strip, even on a narrow window. Bake
+// the gradients into the resized copy so an idle frame is just a blit.
+static void draw_cover(const RectF& stage) {
+    int w = f_iround(stage.w), h = f_iround(stage.h);
+    if (w <= 0 || h <= 0) return;
+    Image& cover = app.cover;
+    const Image& art = app.marine;
+    if (cover.w != w || cover.h != h) {
+        img_scale_cover(art, cover, w, h, (float)art.w / art.h, 0.69f, 0.33f);
+        Canvas c;
+        c.bind(cover);
+        c.fill_grad_h(RectF(0, 0, w * 0.62f, (float)h), rgba(3, 6, 4, 186), rgba(3, 6, 4, 0));
+        c.fill_grad_v(RectF(0, h * 0.50f, (float)w, h * 0.50f), rgba(5, 8, 7, 0), rgba(5, 8, 7, 249));
+    }
+    app.canvas.blit_rect(cover, 0, 0, w, h, f_iround(stage.x), f_iround(stage.y));
+}
+
 static void draw_background() {
     Canvas& c = app.canvas;
     bool curOk = app.bgCur.index >= 0 && app.bgCur.w == app.bw && app.bgCur.h == app.bh;
@@ -951,10 +970,10 @@ static void draw_background() {
         int nx, ny;
         pan_offset(app.bgNext, 0, (app.artIndex + 1) & 1, nx, ny);
         int a = rt_clamp(f_iround(f_smooth(app.artFade) * 256), 0, 256), ia = 256 - a;
-        for (int y = 0; y < app.bh; y++) {
+        for (int y = c.cy0; y < c.cy1; y++) {
             u32* d = app.bits + y * app.bw;
             const u32* sn = app.bgNext.img.row(y + ny) + nx;
-            for (int x = 0; x < app.bw; x++) {
+            for (int x = c.cx0; x < c.cx1; x++) {
                 u32 p = d[x], q = sn[x];
                 u32 rb = (((p & 0xFF00FF) * ia + (q & 0xFF00FF) * a) >> 8) & 0xFF00FF;
                 u32 g = (((p & 0xFF00) * ia + (q & 0xFF00) * a) >> 8) & 0xFF00;
@@ -974,11 +993,11 @@ static void step_particles(float dt, float tm) {
         if (p.life >= p.max) {
             p.max = 5 + frand() * 7;
             p.life = 0;
-            p.x = S(NAV_W) + frand() * (W - S(NAV_W));
+            p.x = nav_width() + frand() * (W - nav_width());
             p.y = H - S(20) + frand() * S(40);
             p.vx = (frand() - 0.5f) * S(18);
             p.vy = -(S(14) + frand() * S(46));
-            p.size = S(0.7f + frand() * 1.6f);
+            p.size = S(0.45f + frand() * 0.94f);
             p.flick = frand() * 6.28f;
         }
         p.x += p.vx * dt + f_sin(tm * 0.9f + p.flick) * S(6) * dt;
@@ -997,8 +1016,8 @@ static void draw_particles(float dt) {
             p.max = 0;
         }
         app.particlesInit = true;
-        // Recordings hold the embers still (drifting ones bloat GIFs), spread out as if 10 s in.
-        if (app.bgStill) for (int k = 0; k < 600; k++) step_particles(1.0f / 60, k / 60.0f);
+        // Pre-roll so that embers are scattered on the first frame.
+        for (int k = 0; k < 600; k++) step_particles(1.0f / 60, k / 60.0f);
     }
     float tm = app.bgStill ? 0 : ui.time;
     if (!app.bgStill) step_particles(dt, tm);
@@ -1008,43 +1027,78 @@ static void draw_particles(float dt) {
         float a = (t < 0.15f ? t / 0.15f : (t > 0.7f ? (1 - t) / 0.3f : 1));
         a *= 0.65f + 0.35f * f_sin(tm * 7 + p.flick);
         if (a <= 0.01f) continue;
-        c.fill_circle(p.x, p.y, p.size * 4.5f, col_alpha(rgba(255, 110, 20), 0.10f * a), true);
-        c.fill_circle(p.x, p.y, p.size, col_alpha(rgba(255, 196, 110), 0.9f * a), true);
+        a *= f_clamp01((app.bh - p.y - S(90)) / S(100));
+        if (a <= 0.01f) continue;
+        float dx = f_sin(p.flick) * p.size;
+        for (int k = 4; k > 1; k--)
+            c.fill_circle(p.x, p.y, p.size * k, col_alpha(rgba(255, 92, 8), 0.24f * a / k), true);
+        c.line(p.x, p.y, p.x + dx, p.y - p.size * 2, p.size, col_alpha(rgba(255, 175, 62), a));
     }
 }
 
 // ============================================================ chrome
+void app_go_to(int page) {
+    if (page < 0 || page >= P_COUNT || app.page == page) return;
+    app.page = page;
+    app.pageT = 0;
+    app.intel = 0;
+    app.intelTitle.clear();
+    app.intelText.clear();
+    app.intelPack = -1;
+    ui.popupId = ui.focus = ui.active = ui.capturing = 0;
+    ui.request_frames();
+}
+
+static void navigation_keys() {
+    if (ui.modal || ui.popupId || ui.focus || ui.capturing || ui.active) return;
+    for (int i = 0; i < ui.in.keys.n; i++) {
+        const KeyEvent& key = ui.in.keys[i];
+        if (!key.down || (key.lp & (1 << 30))) continue;
+        if (key.ctrl && key.vk == VK_TAB) app_go_to((app.page + (key.shift ? P_COUNT - 1 : 1)) % P_COUNT);
+        if (key.ctrl && key.vk >= '1' && key.vk < '1' + P_COUNT) app_go_to(key.vk - '1');
+        if (key.vk == VK_ESCAPE) app_go_to(P_HOME);
+    }
+}
+
+static const int CAPTION_BUTTON = 44;
+
 bool app_title_hit(int x, int y) {
-    return y >= 0 && y < S(TITLE_H) && x < app.bw - S(46) * 2;
+    return y >= 0 && y < S(TITLE_H) && x < app.bw - S(CAPTION_BUTTON * 3);
 }
 
 static void draw_titlebar() {
     Canvas& c = app.canvas;
     RectF r(0, 0, (float)app.bw, S(TITLE_H));
-    c.fill_grad_v(r, rgba(3, 4, 2, 240), rgba(6, 7, 4, 214));
-    // the edge steps down under the name, like the game's top bar
-    float step = S(5), sx = S(NAV_W) - S(1);
-    V2 lip[4] = { { 0, r.b() }, { sx, r.b() }, { sx + step, r.b() + step }, { 0, r.b() + step } };
-    c.fill_poly(lip, 4, rgba(4, 5, 3, 236));
-    c.fill_rect(RectF(0, r.b() + step - 1, sx, 1), col_alpha(th::olive, 0.55f));
-    V2 cut[4] = { { sx, r.b() - 1 }, { sx + S(1), r.b() - 1 }, { sx + S(1) + step, r.b() + step }, { sx + step, r.b() + step } };
-    c.fill_poly(cut, 4, col_alpha(th::olive, 0.55f));
-    c.fill_rect(RectF(sx + S(1), r.b() - 1, r.w - sx, 1), col_alpha(th::olive, 0.22f));
-    draw_emblem(c, S(14), S(9), S(28), 0.6f);
+    c.fill_grad_v(r, rgba(28, 34, 31), rgba(13, 17, 16));
+    c.fill_rect(RectF(0, 0, r.w, 1), th::line);
+    c.fill_rect(RectF(0, r.b() - 1, r.w, 1), th::lineStrong);
+    draw_emblem(c, S(14), S(6), S(32));
     Font* f = F(FACE_DISPLAY, 13, FW_BOLD);
-    float x = S(52);
-    x += draw_text(c, f, x, r.cy() - f->ascent + f->capHeight * 0.5f, "QUAKE 4", th::text, S(3));
-    x += S(8);
-    x += draw_text(c, f, x, r.cy() - f->ascent + f->capHeight * 0.5f, "REBORN", th::accent, S(3));
-    Font* m = F(FACE_MONO, 12);
-    draw_text(c, m, x + S(12), r.cy() - m->ascent + m->capHeight * 0.5f, "v" Q4R_VERSION_STR, th::textFaint);
-    if (!app.titleStatus.empty()) {
-        Font* sf = F(FACE_BOLD, 13);
-        draw_text_in(c, sf, RectF(0, 0, (float)app.bw - S(110), r.h), app.titleStatus.c(), th::textDim, ALIGN_RIGHT, S(1));
-    }
-    RectF bmin(app.bw - S(92), 0, S(46), r.h), bclose(app.bw - S(46), 0, S(46), r.h);
-    if (ui_icon_button(ui_id("win_min"), bmin, IC_MINIMIZE)) ShowWindow(app.hwnd, SW_MINIMIZE);
-    if (ui_icon_button(ui_id("win_close"), bclose, IC_CLOSE)) PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
+    float x = S(55);
+    float y = r.cy() - f->ascent + f->capHeight * 0.5f;
+    x += draw_text(c, f, x, y, "QUAKE 4", th::text, S(2.5f)) + S(8);
+    x += draw_text(c, f, x, y, "REBORN", th::accent, S(2.5f));
+    draw_text_in(c, F(FACE_MONO, 13), RectF(x + S(15), 0, S(100), r.h), "v" Q4R_VERSION_STR, th::textFaint);
+    float w = S(CAPTION_BUTTON);
+    RectF buttons = r.cut_right(3 * w);
+    c.fill_rect(RectF(buttons.x, S(10), 1, r.h - S(20)), th::line);
+    bool running = q4_session_active(app.session);
+    bool missing = app.modal == MODAL_NOTFOUND || !app.inst.ok;
+    const char* state = missing ? "GAME NOT FOUND" : running ? "IN GAME" : app.profileDirty ? "SAVING" : "READY TO PLAY";
+    u32 col = missing ? th::warn : running ? th::info : th::accent;
+    Font* sf = F(FACE_BOLD, 13);
+    float end = buttons.x - S(22);
+    draw_text_in(c, sf, RectF(0, 0, end, r.h), state, th::textDim, ALIGN_RIGHT, S(1.6f));
+    RectF led(end - text_width(sf, state, S(1.6f)) - S(16), r.cy() - S(3), S(6), S(6));
+    c.glow_rect(led, S(7), col_alpha(col, 0.36f));
+    c.fill_circle(led.cx(), led.cy(), S(3.3f), col);
+    // Post window changes so WM_SIZE doesn't re-enter this frame mid-draw.
+    bool zoomed = app.hwnd && IsZoomed(app.hwnd);
+    if (ui_icon_button(ui_id("win_min"), buttons.cut_left(w), IC_MINIMIZE))
+        PostMessageW(app.hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+    if (ui_icon_button(ui_id("win_zoom"), buttons.cut_left(w), zoomed ? IC_RESTORE : IC_MAXIMIZE))
+        PostMessageW(app.hwnd, WM_SYSCOMMAND, zoomed ? SC_RESTORE : SC_MAXIMIZE, 0);
+    if (ui_icon_button(ui_id("win_close"), buttons, IC_CLOSE)) PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
 }
 
 static int issue_badge(u32* col) {
@@ -1054,82 +1108,99 @@ static int issue_badge(u32* col) {
     return n;
 }
 
-static void draw_nav() {
-    Canvas& c = app.canvas;
-    RectF r(0, S(TITLE_H), S(NAV_W), app.bh - S(TITLE_H));
-    c.fill_grad_h(r, rgba(4, 5, 2, 238), rgba(8, 10, 5, 212));
-    c.fill_rect(RectF(r.r() - 1, r.y, 1, r.h), col_alpha(th::olive, 0.2f));
-    struct Item { int page; const char* label; int icon; };
-    static const Item items[] = {
-        { P_HOME, "Play", IC_PLAY }, { P_OPTIMIZE, "Optimize", IC_OPTIMIZE }, { -1, 0, 0 },
-        { P_DISPLAY, "Display", IC_DISPLAY }, { P_GRAPHICS, "Graphics", IC_GRAPHICS }, { P_AUDIO, "Audio", IC_AUDIO },
-        { P_CONTROLS, "Controls", IC_CONTROLS }, { P_GAMEPLAY, "Gameplay", IC_GAMEPLAY }, { -1, 0, 0 },
-        { P_MODS, "Mods", IC_MODS },
-    };
-    float y = r.y + S(18);
-    float ih = S(46);
-    Font* f = F(FACE_BOLD, 16);
-    auto item = [&](const Item& it, float yy) {
-        RectF ir(0, yy, r.w - 1, ih);
-        u32 id = ui_id("nav", it.page);
-        bool hov = ui.hover(ir);
-        if (hov) { ui.hotNext = id; ui.cursor = 1; }
-        if (hov && ui.in.pressed[0] && app.page != it.page) { app.page = it.page; app.pageT = 0; app.intel = 0; }
-        bool sel = app.page == it.page;
-        float ht = ui.approach(id, 0, hov ? 1.0f : 0.0f, 14);
-        float st = ui.approach(id, 1, sel ? 1.0f : 0.0f, 12);
-        // a bar that fades out to the right, cut at 45 degrees on the left, as in the game's menu
-        RectF bar(S(8), ir.y + S(5), ir.w - S(8), ih - S(10));
-        V2 cutq[4] = { { bar.x + bar.h * 0.5f, bar.y }, { bar.x + S(60), bar.y }, { bar.x + S(60), bar.b() }, { bar.x, bar.b() } };
-        c.fill_poly(cutq, 4, rgba(0, 0, 0, 70));
-        c.fill_grad_h(RectF(bar.x + S(60), bar.y, bar.w - S(60), bar.h), rgba(0, 0, 0, 70), rgba(0, 0, 0, 0));
-        if (st > 0) {   // the game's focus bar
-            c.fill_grad_h(bar, col_alpha(th::accent, 0.30f * st), col_alpha(th::accent, 0));
-            c.fill_grad_h(RectF(bar.x, bar.y, bar.w, 1), col_alpha(th::accentHi, 0.6f * st), col_alpha(th::accentHi, 0));
-            c.fill_grad_h(RectF(bar.x, bar.b() - 1, bar.w, 1), col_alpha(th::accent, 0.5f * st), col_alpha(th::accent, 0));
-        }
-        if (ht > 0 && !sel) c.fill_grad_h(bar, col_alpha(th::olive, 0.2f * ht), col_alpha(th::olive, 0));
-        ui_marker(S(11), ir.cy() - S(3.5f), S(7), col_lerp(col_alpha(th::olive, 0.75f), th::accent, st));
-        u32 col = sel ? th::text : col_lerp(th::textDim, th::text, ht);
-        float isz = S(19);
-        ui_icon(it.icon, RectF(S(26), ir.cy() - isz * 0.5f, isz, isz), sel ? th::accent : col);
-        draw_text_in(c, f, RectF(S(60), ir.y, ir.w - S(60), ih), Str(it.label).upper().c(), col, ALIGN_LEFT, S(1.6f));
-        if (it.page == P_OPTIMIZE) {
-            u32 bc;
-            int n = issue_badge(&bc);
-            if (n) {
-                Str t = str_from_int(n);
-                float bwid = S(22);
-                RectF br(ir.r() - S(20) - bwid, ir.cy() - S(10), bwid, S(20));
-                c.fill_chamfer(br, S(4), bc, 0x5);
-                draw_text_in(c, F(FACE_BOLD, 13), br, t.c(), rgba(20, 10, 4), ALIGN_CENTER);
+// A worn metal rail. The grain stays registered to the surface on resize.
+static void nav_housing(const RectF& r) {
+    static Image metal;
+    int w = f_iround(r.w), h = f_iround(r.h);
+    if (w <= 0 || h <= 0) return;
+    if (metal.w != w || metal.h != h) {
+        metal.alloc(w, h);
+        u32 seed = 7327;
+        for (int y = 0; y < h; y++) {
+            seed = seed * 1664525 + 1013904223;
+            int base = 12 + 11 * (h - y) / h + (seed >> 31);
+            for (int x = 0; x < w; x++) {
+                seed = seed * 1664525 + 1013904223;
+                int v = base + (int)(seed >> 29) - 4 - x * 6 / w;
+                metal.row(y)[x] = rgba(v, v + 4, v + 2);
             }
         }
-    };
-    for (int i = 0; i < COUNTOF(items); i++) {
-        if (items[i].page < 0) {
-            c.fill_grad_h(RectF(S(14), y + S(10), r.w - S(28), 1), col_alpha(th::olive, 0.3f), col_alpha(th::olive, 0));
-            y += S(21);
-            continue;
-        }
-        item(items[i], y);
-        y += ih;
     }
-    Item set = { P_SETTINGS, "Launcher", IC_SETTINGS };
-    item(set, r.b() - ih - S(14));
+    Canvas& c = app.canvas;
+    c.blit_rect(metal, 0, 0, w, h, 0, f_iround(r.y));
+    c.fill_rect(RectF(r.r() - S(5), r.y, S(5), r.h), th::bg);
+    c.fill_rect(RectF(r.r() - S(5), r.y, 1, r.h), th::line);
+    c.fill_rect(RectF(r.r() - 1, r.y, 1, r.h), th::lineStrong);
+    for (int i = 0; i < 2; i++) {
+        float y = i ? r.b() - S(32) : r.y + S(14);
+        c.fill_rect(RectF(r.r() - S(4), y, S(3), S(18)), th::olive);
+    }
+}
+
+static void draw_nav() {
+    Canvas& c = app.canvas;
+    RectF r(0, S(TITLE_H), nav_width(), app.bh - S(TITLE_H));
+    nav_housing(r);
+    bool compact = r.w < S(200);
+    const int icons[P_COUNT] = { IC_HOME, IC_OPTIMIZE, IC_DISPLAY, IC_GRAPHICS, IC_AUDIO, IC_CONTROLS, IC_GAMEPLAY, IC_MODS, IC_SETTINGS };
+    float y = r.y + S(22);
+    float ih = rt_min(S(51), (r.h - S(144)) / (float)P_COUNT);
+    Font* f = F(FACE_BOLD, compact ? 16.0f : 17.0f);
+    for (int i = 0; i < P_COUNT; i++) {
+        if (i == P_DISPLAY || i == P_MODS) {
+            RectF line(S(23), y + S(18), r.w - S(48), 1);
+            c.fill_rect(line, th::line);
+            if (i == P_DISPLAY) {
+                c.fill_rect(RectF(line.x, line.y, S(88), 1), th::bg);
+                draw_text_in(c, F(FACE_BOLD, 12), line, "SETTINGS", th::textFaint, ALIGN_LEFT, S(2.5f));
+            }
+            y += S(36);
+        }
+        if (i == P_SETTINGS) {
+            y = r.b() - ih - S(16);
+            ui_stripes(RectF(S(24), y - S(16), r.w - S(52), S(7)), th::line);
+        }
+        RectF ir(S(10), y + S(3), r.w - S(24), ih - S(6));
+        y += ih;
+        u32 id = ui_id("nav", i);
+        bool hov = ui.hover(ir);
+        if (hov) {
+            ui.hotNext = id;
+            ui.cursor = 1;
+            if (ui.in.pressed[0]) app_go_to(i);
+        }
+        bool sel = app.page == i;
+        float ht = ui.approach(id, 0, hov ? 1.0f : 0.0f, 16);
+        if (sel) {
+            c.fill_chamfer_grad_v(ir, S(8), rgba(57, 76, 32), rgba(33, 49, 22));
+            c.stroke_chamfer(ir, S(8), 1, col_alpha(th::accent, 0.54f));
+            RectF light(ir.x, ir.y + S(8), S(3), ir.h - S(8));
+            c.glow_rect(light, S(9), col_alpha(th::accent, 0.35f));
+            c.fill_rect(light, th::accent);
+        }
+        if (ht > 0) c.fill_chamfer(ir, S(8), col_alpha(th::olive, 0.12f * ht));
+        u32 col = sel ? th::accentHi : col_lerp(th::textDim, th::text, ht);
+        ui_icon(icons[i], RectF(compact ? S(19) : S(25), ir.cy() - S(10), S(20), S(20)), sel ? th::accent : col);
+        draw_text_in(c, f, RectF(compact ? S(47) : S(60), ir.y, S(110), ir.h), Str(page_title(i)).upper().c(), col, ALIGN_LEFT, compact ? S(0.9f) : S(1.4f));
+        u32 bc;
+        int n = i == P_OPTIMIZE ? issue_badge(&bc) : 0;
+        if (n) {
+            RectF br(ir.r() - (compact ? S(27) : S(34)), ir.cy() - S(10), S(23), S(20));
+            c.fill_chamfer(br, S(4), col_alpha(bc, 0.15f));
+            c.stroke_chamfer(br, S(4), 1, col_alpha(bc, 0.65f));
+            draw_text_in(c, F(FACE_BOLD, 15), br, str_from_int(n).c(), bc, ALIGN_CENTER);
+        } else if (sel && !compact) {
+            ui_stripes(RectF(ir.r() - S(30), ir.cy() - S(5), S(17), S(10)), col_alpha(th::accent, 0.75f));
+        }
+    }
 }
 
 static void draw_footer() {
     Canvas& c = app.canvas;
-    RectF r(S(NAV_W), app.bh - S(FOOTER_H), app.bw - S(NAV_W), S(FOOTER_H));
-    c.fill_grad_v(r, rgba(6, 7, 4, 170), rgba(3, 4, 2, 238));
-    float step = S(6), sx = r.x + S(420);
-    V2 lip[4] = { { r.x, r.y - step }, { sx, r.y - step }, { sx + step, r.y }, { r.x, r.y } };
-    c.fill_poly(lip, 4, rgba(6, 7, 4, 170));
-    c.fill_rect(RectF(r.x, r.y - step, sx - r.x, 1), col_alpha(th::olive, 0.5f));
-    V2 cut[4] = { { sx, r.y - step }, { sx + S(1), r.y - step }, { sx + S(1) + step, r.y }, { sx + step, r.y } };
-    c.fill_poly(cut, 4, col_alpha(th::olive, 0.5f));
-    c.fill_rect(RectF(sx + step, r.y, r.r() - sx - step, 1), col_alpha(th::olive, 0.2f));
+    RectF r(nav_width(), app.bh - S(FOOTER_H), app.bw - nav_width(), S(FOOTER_H));
+    c.fill_grad_v(r, rgba(23, 29, 27), th::bg);
+    c.fill_rect(RectF(r.x, r.y, r.w, 1), th::lineStrong);
+    c.fill_rect(RectF(r.x + S(28), r.y, S(110), S(2)), th::accentLo);
     float isz = S(18);
     bool running = q4_session_active(app.session);
     u32 sc = !app.inst.ok ? th::bad : (running ? th::info : th::good);
@@ -1148,7 +1219,7 @@ static void draw_footer() {
         Vec<KeyBind> b;
         app.profile.binds(b);
         line1 = "SETTINGS GUARD ACTIVE";
-        line2 = Str::fmt("%d settings and %d key bindings protected%s", cv, b.n, app.guardHook ? " - also when started from GOG" : "");
+        line2 = Str::fmt("%d settings and %d key bindings protected%s", cv, b.n, app.guardHook ? "  /  All launch methods" : "");
     }
     draw_text(c, f, r.x + S(56), r.cy() - S(19), line1.c(), sc, S(1.4f));
     draw_text(c, fd, r.x + S(56), r.cy() + S(1), line2.c(), th::textDim);
@@ -1157,7 +1228,7 @@ static void draw_footer() {
         if (running) {
             ui_button(ui_id("footer_play"), pb, "Running", BTN_SECONDARY, false);
             ui_spinner(pb.x + S(26), pb.cy(), S(8), th::info);
-        } else if (ui_button(ui_id("footer_play"), pb, "Play", BTN_PRIMARY, app.inst.ok)) {
+        } else if (ui_button(ui_id("footer_play"), pb, "Play Quake 4", BTN_PRIMARY, app.inst.ok, IC_PLAY)) {
             app_launch();
         }
     }
@@ -1165,7 +1236,7 @@ static void draw_footer() {
 
 static void draw_toasts(float dt) {
     Canvas& c = app.canvas;
-    float y = app.bh - S(FOOTER_H) - S(16);
+    float y = app.bh - S(app.page == P_HOME ? 159.0f : FOOTER_H + 16);
     for (int i = app.toasts.n - 1; i >= 0; i--) {
         Toast& t = app.toasts[i];
         t.t += dt;
@@ -1174,12 +1245,12 @@ static void draw_toasts(float dt) {
         float a = t.t < 0.2f ? t.t / 0.2f : (t.t > life - 0.5f ? (life - t.t) / 0.5f : 1);
         ui.request_frames();
         Font* f = F(FACE_BODY, 15);
-        float w = rt_min(text_width(f, t.text.c()) + S(56), app.bw - S(NAV_W) - S(60));
+        float w = rt_min(text_width(f, t.text.c()) + S(56), app.bw - nav_width() - S(60));
         float h = S(42);
-        float slide = (1 - f_smooth(rt_min(1.0f, t.t / 0.25f))) * S(30);
+        float slide = ui.motion ? (1 - f_smooth(rt_min(1.0f, t.t / 0.25f))) * S(30) : 0;
         RectF r(app.bw - w - S(28) + slide, y - h, w, h);
         c.shadow_rect(r, 0, S(16), col_alpha(rgba(0, 0, 0), 0.5f * a));
-        c.fill_chamfer(r, S(6), col_alpha(rgba(17, 20, 10, 246), a), 0x5);
+        c.fill_chamfer(r, S(6), col_alpha(rgba(18, 25, 22, 252), a), 0x5);
         c.fill_rect(RectF(r.x, r.y + S(6), S(3), r.h - S(12)), col_alpha(t.col, a));
         c.stroke_chamfer(r, S(6), 1, col_alpha(t.col, 0.35f * a), 0x5);
         draw_text_in(c, f, RectF(r.x + S(18), r.y, r.w - S(28), r.h), text_ellipsize(f, t.text.c(), r.w - S(30)).c(), col_alpha(th::text, a));
@@ -1190,18 +1261,29 @@ static void draw_toasts(float dt) {
 // ============================================================ modals
 static RectF modal_frame(float w, float h, const char* title, u32 accent) {
     Canvas& c = app.canvas;
-    app.modalT = f_approach(app.modalT, 1, 14, ui.dt);
+    app.modalT = ui.motion ? f_approach(app.modalT, 1, 14, ui.dt) : 1;
     if (app.modalT < 0.99f) ui.request_frames();
-    c.darken(RectF(0, 0, (float)app.bw, (float)app.bh), 0.62f * app.modalT);
+    bool setup = app.modal == MODAL_WELCOME || app.modal == MODAL_NOTFOUND;
     float k = f_smooth(app.modalT);
-    RectF r((app.bw - S(w)) * 0.5f, (app.bh - S(h)) * 0.5f + (1 - k) * S(24), S(w), S(h));
+    RectF r((app.bw - S(w)) * 0.5f, (app.bh + S(TITLE_H) - S(h)) * 0.5f + (1 - k) * S(24), S(w), S(h));
+    if (setup) {
+        float room = app.bh - S(TITLE_H) - r.h;
+        float scale = rt_clamp(room / S(219), 0.60f, 1.08f);
+        r.x = rt_max(S(24), (app.bw * 0.61f - r.w) * 0.5f);
+        float markY = S(TITLE_H) + (room - S(176) * scale) * 0.34f;
+        RectF mark = draw_wordmark(c, r.cx(), markY, scale);
+        r.y = mark.b() + S(25) * scale + (1 - k) * S(14);
+    } else {
+        c.darken(RectF(0, 0, (float)app.bw, (float)app.bh), 0.73f * app.modalT);
+    }
     c.shadow_rect(r, 0, S(40), rgba(0, 0, 0, 200));
-    c.fill_chamfer_grad_v(r, S(14), rgba(25, 30, 15, 252), rgba(11, 13, 6, 252), 0x5);
-    c.stroke_chamfer(r, S(14), 1, rgba(255, 255, 255, 30), 0x5);
-    c.fill_rect(RectF(r.x + S(14), r.y, r.w * 0.42f, S(2)), accent);
-    c.glow_rect(RectF(r.x + S(14), r.y, r.w * 0.42f, S(2)), S(12), col_alpha(accent, 0.5f));
-    Font* tf = F(FACE_DISPLAY, 20, FW_BOLD);
-    draw_text(c, tf, r.x + S(34), r.y + S(30), Str(title).upper().c(), th::text, S(2.5f));
+    c.fill_chamfer_grad_v(r, S(14), rgba(31, 39, 34), rgba(12, 16, 15));
+    c.stroke_chamfer(r, S(14), 1, th::lineStrong);
+    c.fill_rect(RectF(r.x + S(14), r.y, r.w * 0.36f, S(3)), accent);
+    c.fill_grad_h(RectF(r.x, r.y + S(63), r.w, 1), th::lineStrong, th::line);
+    ui_stripes(RectF(r.r() - S(92), r.y + S(30), S(58), S(12)), col_alpha(accent, 0.45f));
+    Font* tf = F(FACE_DISPLAY, 19, FW_BOLD);
+    draw_text_in(c, tf, RectF(r.x + S(34), r.y + S(5), r.w - S(68), S(58)), Str(title).upper().c(), th::text, ALIGN_LEFT, S(2));
     return r;
 }
 
@@ -1273,11 +1355,11 @@ static float max_card(float x, float y, float w, const MaxPlan& m, int parts, co
 }
 
 static void modal_welcome() {
-    const float MW = 700;
+    const float MW = 640;
     Font* f = F(FACE_BODY, 17);
     float w = S(MW - 68);
-    Str intro = Str::fmt("Quake 4 Reborn found your game and imported %d settings and %d key bindings. From now on they are "
-                         "locked in: re-applied before every launch, and anything the game changes is shown to you after you play.",
+    Str intro = Str::fmt("Imported %d settings and %d key bindings from Quake 4. Reborn applies them before each launch "
+                         "and shows you what changed after you play.",
                          app.welcomeCvars, app.welcomeBinds);
     Vec<Str> lines;
     text_wrap(f, intro.c(), w, lines);
@@ -1294,7 +1376,7 @@ static void modal_welcome() {
     // problems and recommendations max out leaves alone are on the Optimize page
     int n = 0;
     for (int i = 0; i < app.issues.n; i++) if (app.issues[i].severity >= 1) n++;
-    auto review = [&]() { if (n) { app.page = P_OPTIMIZE; app.pageT = 0; } };
+    auto review = [&]() { if (n) app_go_to(P_OPTIMIZE); };
     if (maxed) {
         Str l1 = n ? Str::fmt("Review %d fix%s", n, n == 1 ? "" : "es") : Str("Let's go");
         if (ui_button(ui_id("welcome_ok"), b1, l1.c(), BTN_PRIMARY)) { app.modal = MODAL_NONE; review(); }
@@ -1353,16 +1435,15 @@ static void modal_hardware() {
 }
 
 static void modal_notfound() {
-    RectF r = modal_frame(600, 330, "Quake 4 not found", th::bad);
-    Font* f = F(FACE_BODY, 17);
+    RectF r = modal_frame(570, 284, "Locate Quake 4", th::warn);
     float x = r.x + S(34), w = r.w - S(68);
-    float y = draw_paragraph(x, r.y + S(80), w,
-        "The launcher could not find a Quake 4 installation. Select the folder that contains Quake4.exe "
-        "(for the GOG version this is usually C:\\GOG Games\\Quake 4).", f, th::textDim, S(24));
-    (void)y;
-    RectF b1(r.r() - S(34) - S(220), r.b() - S(34) - S(46), S(220), S(46));
-    RectF b2(b1.x - S(16) - S(170), b1.y, S(170), S(46));
-    if (ui_button(ui_id("nf_browse"), b1, "Browse...", BTN_PRIMARY)) app_select_folder();
+    draw_paragraph(x, r.y + S(84), w,
+        "We couldn't find Quake 4. Choose the installation folder that contains Quake4.exe or scan for the game again.",
+        F(FACE_BODY, 18), th::text, S(24));
+    draw_text(app.canvas, F(FACE_MONO, 15), x, r.y + S(154), "GOG default   C:\\GOG Games\\Quake 4", th::textDim);
+    RectF b1(r.r() - S(34) - S(232), r.b() - S(34) - S(46), S(232), S(46));
+    RectF b2(b1.x - S(16) - S(176), b1.y, S(176), S(46));
+    if (ui_button(ui_id("nf_browse"), b1, "Choose folder", BTN_PRIMARY, true, IC_FOLDER)) app_select_folder();
     if (ui_button(ui_id("nf_retry"), b2, "Detect again", BTN_SECONDARY)) {
         q4_detect_all(app.found);
         if (app.found.n) { app_set_install(app.found[0], app.profile.empty()); app_toast("Quake 4 found", th::good); }
@@ -1393,7 +1474,7 @@ static void modal_report() {
     Vec<Str> lines;
     float contentL = 0;   // logical
     for (int i = 0; i < n; i++) contentL += report_row_h(report_why(app.changes[i], why, whyW, lines)) + ROW_GAP;
-    float listH = rt_clamp(contentL - ROW_GAP, 52.0f, LIST_MAX);
+    float listH = rt_clamp(contentL - ROW_GAP, 52.0f, rt_min(LIST_MAX, app.bh / app.s - TITLE_H - 274));
     RectF r = modal_frame(MW, 186 + listH + 64, "Session report", app.reportCrash ? th::warn : th::accent);
     Canvas& c = app.canvas;
     Font* f = F(FACE_BODY, 16);
@@ -1497,49 +1578,71 @@ void app_update(float dt) {
 
 void app_frame(float dt) {
     ui.s = app.s;
+    ui.motion = app.animations;
     ui.begin_frame(&app.canvas, dt);
     ui.modal = app.modal != MODAL_NONE;
-
-    // ---- draw
-    { PROF("background"); update_background(dt); draw_background(); }
-    if (app.animations && !q4_session_active(app.session)) { PROF("particles"); draw_particles(dt); }
-    RectF stage(S(NAV_W), S(TITLE_H), app.bw - S(NAV_W), app.bh - S(TITLE_H) - S(FOOTER_H));
-    { PROF("grid"); ui_grid(stage, S(32), col_alpha(th::olive, 0.09f)); }
-    { PROF("nav"); draw_nav(); }   // first, so the title bar's stepped edge shows over its top
-    app.titleStatus.clear();
-    { PROF("titlebar"); draw_titlebar(); }
-
-    app.pageT = f_approach(app.pageT, 1, 12, dt);
-    if (app.pageT < 0.99f) ui.request_frames();
-    float slide = (1 - f_smooth(app.pageT)) * S(18);
-    RectF content(S(NAV_W) + S(40) + slide, S(TITLE_H) + S(30), app.bw - S(NAV_W) - S(80), app.bh - S(TITLE_H) - S(FOOTER_H) - S(46));
+    navigation_keys();
+    bool setup = app.modal == MODAL_WELCOME || app.modal == MODAL_NOTFOUND;
+    float left = setup ? 0 : nav_width();
+    float top = f_floor(S(TITLE_H) + 0.5f);
+    if (!setup) { PROF("nav"); draw_nav(); }
+    bool home = app.page == P_HOME;
+    RectF stage(left, top, app.bw - left, app.bh - top);
     {
-    PROF("page");
-    switch (app.page) {
-    case P_HOME: page_home(content); break;
-    case P_OPTIMIZE: page_optimize(content); break;
-    case P_DISPLAY: page_display(content); break;
-    case P_GRAPHICS: case P_AUDIO: case P_GAMEPLAY: page_settings_generic(content, app.page); break;
-    case P_CONTROLS: page_controls(content); break;
-    case P_MODS: page_mods(content); break;
-    case P_SETTINGS: page_launcher(content); break;
+        PROF("background");
+        app.canvas.push_clip(stage);
+        if ((home || setup) && app.marine.ok()) draw_cover(stage);
+        else {
+            update_background(dt);
+            draw_background();
+            ui_grid(stage, S(32), col_alpha(th::olive, 0.11f));
+        }
+        if (app.animations && !q4_session_active(app.session)) { PROF("particles"); draw_particles(dt); }
+        app.canvas.pop_clip();
     }
+    if (!setup) {
+        PROF("page");
+        float slide = ui.motion ? (1 - f_smooth(app.pageT)) * S(12) : 0;
+        RectF content = stage;
+        if (!home) {
+            content.cut_bottom(S(FOOTER_H + 18));
+            content.cut_top(S(24));
+            content = content.inset(stage.w < S(924) ? S(16) : S(32), 0).offset(slide, 0);
+        }
+        int drawnPage = app.page;
+        switch (app.page) {
+        case P_HOME: if (!app.modal) page_home(content); break;
+        case P_OPTIMIZE: page_optimize(content); break;
+        case P_DISPLAY: page_display(content); break;
+        case P_GRAPHICS: case P_AUDIO: case P_GAMEPLAY: page_settings_generic(content, app.page); break;
+        case P_CONTROLS: page_controls(content); break;
+        case P_MODS: page_mods(content); break;
+        case P_SETTINGS: page_launcher(content); break;
+        }
+        if (!home) { PROF("footer"); draw_footer(); }
+        // Pages use the first frame to refresh lists even without motion.
+        if (drawnPage == app.page) app.pageT = ui.motion ? f_approach(app.pageT, 1, 16, dt) : 1;
+        if (app.pageT < 0.99f) ui.request_frames();
     }
-    ui_brackets(RectF(stage.x + S(14), stage.y + S(14), stage.w - S(28), stage.h - S(24)), S(16), col_alpha(th::olive, 0.4f));
-    { PROF("footer"); draw_footer(); }
 
     // ---- dialogs
     ui.layer = 1;
     if (app.modal) {
         PROF("modal");
+        ui.popupId = 0;
         switch (app.modal) {
         case MODAL_WELCOME: modal_welcome(); break;
         case MODAL_NOTFOUND: modal_notfound(); break;
         case MODAL_REPORT: modal_report(); break;
-        case MODAL_CONFIRM: modal_confirm(); break;
+        case MODAL_CONFIRM:
+            for (int i = 0; i < ui.in.keys.n; i++)
+                if (ui.in.keys[i].down && ui.in.keys[i].vk == VK_ESCAPE) app.modal = MODAL_NONE;
+            if (app.modal) modal_confirm();
+            break;
         case MODAL_HARDWARE: modal_hardware(); break;
         }
     }
+    { PROF("titlebar"); draw_titlebar(); }
     ui.layer = 0;
     { PROF("toasts"); draw_toasts(dt); }
     { PROF("end_frame"); ui.end_frame(); }
@@ -1551,6 +1654,12 @@ void app_init_state() {
     app.ini.load(P.ini.c());
     load_options();
     app_remaster_init();
+    HMODULE mod = GetModuleHandleW(0);
+    HRSRC res = FindResourceW(mod, MAKEINTRESOURCEW(IDR_MARINE), RT_RCDATA);
+    HGLOBAL data = res ? LoadResource(mod, res) : 0;
+    const u8* bytes = data ? (const u8*)LockResource(data) : 0;
+    if (!bytes || !png_decode(bytes, SizeofResource(mod, res), app.marine))
+        log_write("Play illustration unavailable, using background art");
     if (app.docs) {   // README pictures: nothing is read from this PC or the game
         docs_setup();
         app_refresh_issues();

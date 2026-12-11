@@ -4,7 +4,7 @@
     python tools/docs/shots.py [name ...]      only some: home, tour, fix-all, ...
 
 --docs runs the launcher headless on a made-up PC and Quake 4 install with the
-code-drawn background, so the pictures hold no game art and no details of the
+bundled illustrations, so the pictures hold no game art and no details of the
 machine that made them. Nothing is written outside the temp folder and
 docs/media/screens.
 
@@ -32,25 +32,28 @@ FPS = 20                # GIF delays are in 1/100 s, so 20 fps is exact (5 cs)
 
 # Where things are, in 96-DPI units (scale 1)
 NAV_X = 100
-NAV = {"home": 87, "optimize": 133, "display": 200, "graphics": 246, "audio": 292,
-       "controls": 338, "gameplay": 384, "mods": 451, "launcher": 723}
-FIX_ALL = (777, 199)
-WELCOME_MAX = (821, 548)            # first run: "Max out" on the welcome screen
-REPORT_RESTORE_SENS = (919, 413)    # session report: "Restore mine" on Mouse Sensitivity
-REPORT_APPLY = (896, 584)
+NAV = {"home": 91, "optimize": 142, "display": 229, "graphics": 280, "audio": 331,
+       "controls": 382, "gameplay": 433, "mods": 520, "launcher": 718}
+FIX_ALL = (777, 179)
+WELCOME_MAX = (550, 628)            # first run: "Max out" on the welcome screen
+REPORT_RESTORE_SENS = (919, 435)    # session report: "Restore mine" on Mouse Sensitivity
+REPORT_APPLY = (896, 606)
 
 # The stills the README shows. Settings pages hover one setting, so the Intel
 # panel explains it.
 STILLS = {
-    "display":  ["--page", "display", "--mouse", "370,496"],     # Anti-Aliasing (MSAA)
-    "graphics": ["--page", "graphics", "--mouse", "370,286"],    # Texture Quality
-    "audio":    ["--page", "audio", "--mouse", "370,444"],       # OpenAL 3D Audio
-    "controls": ["--page", "controls", "--mouse", "370,286"],    # Mouse Smoothing
-    "gameplay": ["--page", "gameplay", "--mouse", "370,286"],    # Weapon Position
-    "remaster": ["--page", "mods", "--mouse", "704,390", "--click", "5"],   # Start remaster pressed: a run in progress
+    "home": ["--page", "home"],
+    "optimize": ["--page", "optimize"],
+    "session-report": ["--modal", "report"],
+    "display":  ["--page", "display", "--mouse", "370,476"],     # Anti-Aliasing (MSAA)
+    "graphics": ["--page", "graphics", "--mouse", "370,266"],    # Texture Quality
+    "audio":    ["--page", "audio", "--mouse", "370,424"],       # OpenAL 3D Audio
+    "controls": ["--page", "controls", "--mouse", "370,266"],    # Mouse Smoothing
+    "gameplay": ["--page", "gameplay", "--mouse", "370,266"],    # Weapon Position
+    "remaster": ["--page", "mods", "--mouse", "704,370", "--click", "5"],   # Start remaster pressed: a run in progress
     "mods":     ["--page", "mods", "--scroll", "364", "--mouse", "420,291"],   # past Remaster Textures: the first asset pack
     "mod-folders": ["--page", "mods", "--scroll", "2000", "--mouse", "420,420"],   # the page's end: the first mod
-    "launcher": ["--page", "launcher", "--mouse", "380,436"],    # Guard Outside the Launcher
+    "launcher": ["--page", "launcher", "--mouse", "380,424"],    # Guard Outside the Launcher
     "welcome":  ["--page", "home", "--modal", "welcome"],
     "new-display": ["--page", "home", "--modal", "newdisplay"],
 }

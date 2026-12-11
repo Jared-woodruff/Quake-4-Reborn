@@ -1,0 +1,201 @@
+[![Quake 4 Reborn — back to the README](media/masthead.svg)](../README.md)
+
+# Player guide
+
+[First launch](#first-launch) · [Settings](#settings) · [Settings Guard](#settings-guard) · [Optimize](#optimize) · [Asset packs](#asset-packs) · [Remaster textures](#remaster-textures) · [Full mods](#full-mods) · [Backups](#files-and-backups) · [Troubleshooting](#troubleshooting)
+
+## First launch
+
+[Download the release ZIP](https://github.com/Jared-woodruff/Quake-4-Reborn/releases/latest), extract it and run `Quake4Reborn.exe`. If you want a portable setup, create an empty `portable.txt` next to the executable **before** you start it.
+
+Reborn looks for the GOG and Steam editions of Quake 4. If it can't find your installation, select **Choose folder** and open the folder containing `Quake4.exe`. To switch copies later, use **Launcher → Game Folder → Browse**.
+
+![The welcome screen compares your imported settings with the changes Max out would make.](media/screens/welcome.jpg)
+
+**Keep my settings** starts with your existing config and key bindings. **Max out** applies the changes shown in the preview. You can run it later from **Home** or **Optimize**.
+
+On Home, the line under **Play Quake 4** shows what you'll use now. The line under **Max out** shows what your PC could run. Pick any of the four panels at the bottom to jump to its settings.
+
+<details>
+<summary><b>System requirements and download checks</b></summary>
+
+- Use your own copy of Quake 4, preferably patched to **1.4.2 or later**. Development began with GOG 1.4.3.
+- The 32-bit launcher targets **Windows XP SP3, Vista, 7, 8, 8.1, 10 and 11**, on 32-bit or 64-bit systems with SSE. It needs no separate runtime. The standard build includes an [XP compatibility check](../tools/check_xp.py). Hands-on testing has focused on Windows 11.
+- [Remaster Textures](#remaster-textures) has additional requirements. You can use the rest of the launcher without Real-ESRGAN.
+- Windows may flag an unsigned download. The release page lists a SHA-256 checksum for the ZIP. To compare it in PowerShell, run `Get-FileHash .\Quake4Reborn-1.1.0.zip` from the download folder, substituting the filename you downloaded. If it differs, discard the ZIP.
+
+</details>
+
+## Settings
+
+Hover over a setting to see **Intel**. It shows the game's default, Reborn's recommendation, your value and the performance cost. An amber dot means your setting differs from the recommendation. Scroll inside Intel for longer notes.
+
+![Graphics settings with Texture Quality selected. Intel compares the current setting with Ultra and shows a note about an active texture pack.](media/screens/graphics.jpg)
+
+| Open this page | To change |
+| --- | --- |
+| [Display](media/screens/display.jpg) | Resolution, refresh rate, anti-aliasing, field of view and fullscreen, windowed or borderless mode. |
+| [Graphics](media/screens/graphics.jpg) | Textures, lighting, shadows and effects. The quality presets preserve your resolution and anti-aliasing. |
+| [Audio](media/screens/audio.jpg) | Volume, OpenAL 3D audio and EAX. Reborn checks whether OpenAL is installed. |
+| [Controls](media/screens/controls.jpg) | Mouse behaviour and key bindings. Resetting keys uses the defaults from your own copy of the game. |
+| [Gameplay](media/screens/gameplay.jpg) | HUD, crosshair, weapon position and multiplayer name. |
+| [Launcher](media/screens/launcher.jpg) | Backups, guard policy, the in-game badge, animations, advanced settings and extra launch arguments. |
+
+**Keyboard shortcuts** work while browsing. Use **Ctrl+1** through **Ctrl+9** in sidebar order, or **Ctrl+Tab** and **Ctrl+Shift+Tab** to cycle. Use the arrows, **Home** or **End** in an open list and press **Enter** to choose. **Esc** closes the list or returns to Home.
+
+<details>
+<summary><b>Watch a tour of the settings pages</b></summary>
+
+![A pointer moves between Display, Graphics, Controls, Gameplay and Launcher, pausing on one example setting per page.](media/screens/tour.gif)
+
+</details>
+
+## Settings Guard
+
+You can change settings in Quake 4 without having to remember which ones the game reset. Reborn keeps a separate profile, backs up the game config and merges your preferences into it before launch. It passes options the game forgets, including field of view, on the command line.
+
+After a session started through Reborn, the launcher compares the saved config with its snapshot. **Green** is your old value. **Amber** is what the game wrote.
+
+![Session report showing four changes. The player can restore anti-aliasing and texture quality while keeping new mouse sensitivity and a key binding.](media/screens/session-report.jpg)
+
+For each row, choose **Keep game** to adopt the new value or **Restore mine** to put the old one back. Select **Apply choices**. **Restore all** and **Keep all** decide every row at once.
+
+To skip the report, open **Launcher → After You Play**. **Restore** always returns to your profile. **Keep** accepts the game's changes. **Ask me** brings back the report.
+
+<details>
+<summary><b>Watch a player review four changes</b></summary>
+
+![The player switches mouse sensitivity to Restore mine, then applies the selected values.](media/screens/after-play.gif)
+
+</details>
+
+### Starting from a shortcut, GOG or Steam
+
+**Guard Outside the Launcher** is on by default. It adds `exec q4reborn.cfg` to the game's `autoexec.cfg` so your settings also load from other shortcuts. Turn it off under **Launcher** to remove the instruction and its settings file.
+
+For a session report, borderless mode, launcher-managed packs and the optional badge, start the game through Reborn. The badge shows your enhancements on the main menu and loading screens. Mods with their own menus keep them.
+
+[Read the game settings research](quake4-notes.md#why-the-game-loses-settings) · [See how Reborn applies your profile](quake4-notes.md#how-the-launcher-enforces-settings)
+
+## Optimize
+
+**Optimize** checks your profile against your screen, graphics driver and sound setup. Red indicates a problem, amber a recommendation and blue a tip. Use **Fix** for one item or **Fix all** for the listed changes. Each fix is an ordinary setting you can change again.
+
+![Optimize identifies reduced textures, a non-native resolution and disabled anti-aliasing. This PC lists the detected hardware.](media/screens/optimize.jpg)
+
+**Max out** goes further. It selects your native resolution, keeps borderless mode if you use it and otherwise selects fullscreen. It favours refresh rates that display the game's 60 frames per second evenly. That can mean 120 Hz on a 144 Hz monitor.
+
+Reborn asks the driver how much anti-aliasing the game window supports. Asking for too much can drop the game to 640 × 480. It also checks video memory, enables lighting and effects, and selects Ultra textures on cards with at least 2 GB. It won't lower an existing texture choice.
+
+Max out leaves field of view, brightness, gamma, sound, mouse, HUD and key bindings alone.
+
+[Watch Max out](media/screens/max-out.gif) · [Watch Fix all](media/screens/fix-all.gif) · [See the new display prompt](media/screens/new-display.jpg)
+
+<details>
+<summary><b>Why do textures look soft, even at Ultra?</b></summary>
+
+Quake 4 can misread the memory on a modern graphics card and shrink textures. Reborn uses `config.spec` to prevent repeat hardware detection.
+
+Separately, the game halves some textures even at Ultra. With uncompressed Ultra textures, Reborn passes `r_skipDownsize 1` to keep the full-size originals. This costs more video memory. A pack with precompressed DDS textures can change which settings apply. Check **Graphics → Texture Quality** for a note in Intel.
+
+</details>
+
+<details>
+<summary><b>What happens when I change monitors or graphics cards?</b></summary>
+
+Reborn remembers your hardware. A new display can trigger an offer to update the resolution and refresh rate. A new graphics card can trigger a fresh Max out preview. It asks once if anything would change. Switching a laptop to battery power alone doesn't count as changing displays.
+
+</details>
+
+## Asset packs
+
+Use a pack for replacement textures, models or sounds. Use [Mod Folders](#full-mods) for a mod installed beside `q4base`.
+
+1. Open **Mods → Asset Packs** and select **Add pack**, or drop a `.pk4` or `.zip` onto the window. Folders such as `textures` and `models` belong at the top level of the archive.
+2. Enable the packs you want. If two replace the same file, the **higher pack wins**. Change the order to change which one you see.
+3. Launch through Reborn. To compare with the originals, disable the pack and launch again.
+
+![Mods shows the order and status of four asset packs. Intel lists the selected pack's contents.](media/screens/mods.jpg)
+
+Reborn copies packs into its own library. It rejects unreadable packs and ones that contain programs or replace protected settings. Removing a pack sends the library copy to the Recycle Bin where available. On a drive without one, Reborn warns before deleting it.
+
+## Remaster Textures
+
+Make a pack from the textures in your own copy of Quake 4. The optional upscaler runs on your GPU and requires **64-bit Windows 7 or newer** with a **Vulkan driver**.
+
+1. Under **Mods → Remaster Textures**, select **Download** for Real-ESRGAN (about 45 MB). Reborn checks the ZIP's SHA-256 before extraction. Or use **Choose folder** for an existing installation with its models.
+2. Start with **Menus** at **2×**. It covers the menu and loading screens and usually takes only a few minutes. You can also choose **Weapons**, **Characters**, **Levels** or **Everything**.
+3. Select **Start remaster**. When the job finishes, Reborn adds the pack to your library and enables it. **Stop** saves progress. Use **Carry on** under **Unfinished Remaster** to resume, even after closing the launcher.
+
+![A local remaster in progress with Everything and 2× selected.](media/screens/remaster.jpg)
+
+| Detail | Maximum dimension | Estimated pack size for Everything |
+| --- | --- | --- |
+| 2× | 2,048 px | 3.6 GB |
+| 4× | 4,096 px | 15 GB |
+
+Allow extra disk space for work files. A full run can take around 45 minutes at 2× or an hour at 4× on a fast GPU. Timing varies with hardware. **4× can use roughly four times the video memory of 2×.** If the game runs out of memory, switch to 2×.
+
+Reborn rebuilds normal maps, alpha masks and mipmaps, then uses the game's texture formats. It reads the original archives without replacing them. **Keep generated packs for personal use.** They contain artwork from your game.
+
+[How the packs work](quake4-notes.md#asset-packs-fs_devpath) · [Python remaster kit](../tools/remaster/README.md)
+
+## Full mods
+
+A full mod has its own directory beside `q4base`. Look under **Mods → Mod Folders** for the name from its `description.txt`, then select **Play**.
+
+![Mod Folders lists three example mods with individual Play buttons.](media/screens/mod-folders.jpg)
+
+Each mod keeps its own config. Reborn backs it up, applies your profile and skips the first-run hardware check. You still get your asset packs and session report. Where a mod and pack both replace a file, the **mod wins**.
+
+Follow the mod author's installation instructions, then use Reborn to launch it. Direct installation from a download and one-click removal are planned.
+
+## Files and backups
+
+Open **Launcher → Launcher Data → Open folder**. By default your data lives in `%APPDATA%\Quake 4 Reborn`. A `portable.txt` file or a `Q4R-Data` directory beside the executable selects portable mode and stores the data in `Q4R-Data`.
+
+To undo a change, open **Launcher → Config Backups**. Select **Restore** beside a date or **Original config**. Reborn backs up the current config first, then makes the restored copy your launcher profile.
+
+<details>
+<summary><b>Where each file lives</b></summary>
+
+**Settings and history**
+
+- `profile.cfg` holds your settings and bindings.
+- `snapshot.cfg` records the game config as Reborn last wrote it.
+- `snapshot-mod.cfg` and `snapshot-game.txt` record the last mod's config and folder name.
+- `backups\` contains dated copies, `Quake4Config-original.cfg` and a folder for each mod.
+- `launcher.ini` tracks your window position, options and last detected hardware.
+- `launcher.log` and `gpu.ini` contain the activity log and graphics card details.
+
+**Packs and tools**
+
+- `mods\q4base\` holds active packs and the badge. `mods\disabled\` holds inactive packs.
+- `remaster\` holds in-progress work until Reborn adds the finished pack.
+- `tools\realesrgan\` holds the downloaded upscaler.
+
+In the game's `q4base` folder, Reborn updates `Quake4Config.cfg` and creates `config.spec`. The outside guard also uses `autoexec.cfg` and `q4reborn.cfg`. A full mod has its own config and detection marker. Reborn leaves `Quake4.exe` and the game's original archives intact and never reads your CD key.
+
+</details>
+
+### Removing Reborn
+
+1. Turn off **Launcher → Guard Outside the Launcher** to remove the startup instruction and `q4reborn.cfg`.
+2. Restore the original config if you want it back. Save a separate copy of any packs, backups or mod configs you want to keep.
+3. Close Reborn, then remove the launcher and its data folder. Removing that folder also removes its packs and backups.
+
+## Troubleshooting
+
+**The game looks stretched or blurry.** Start with **Optimize**. Check the native resolution, aspect ratio and texture settings. Reborn also prevents Windows display scaling above 100% from stretching the game.
+
+**The game dropped to 640 × 480.** Open **Display**, lower anti-aliasing to a level your driver supports, then select your native resolution again. Check **This PC** on the Optimize page for the detected limits.
+
+**I edited the config by hand.** Use **Launcher → Maintenance → Re-import from Quake 4** to replace the launcher profile with the current game settings.
+
+**My config isn't in the game directory.** With installations under `Program Files`, Windows may redirect config writes to your user profile's VirtualStore. Reborn follows the redirected copy.
+
+**Windows asks for administrator rights.** Reborn runs as a normal user. If you explicitly set `Quake4.exe` to run as administrator in Windows compatibility settings, Reborn respects that choice.
+
+**Something still looks wrong.** Open **Launcher → Launcher Data → Open log**. Remove personal paths before sharing the log. Include your Windows version, launcher version and game edition in a [bug report](https://github.com/Jared-woodruff/Quake-4-Reborn/issues/new/choose).
+
+[Back to the README](../README.md) · [Game research](quake4-notes.md) · [Contributing](../CONTRIBUTING.md)

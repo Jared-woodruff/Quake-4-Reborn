@@ -5,6 +5,9 @@
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
 
 IDI_APP ICON "app.ico"
+IDR_MARINE RCDATA "..\\assets\\marine.png"
+IDR_WORDMARK RCDATA "..\\assets\\logo.png"
+IDR_EMBLEM RCDATA "..\\assets\\emblem.png"
 
 // Embedded OFL fonts (loaded with AddFontMemResourceEx) and their licences.
 IDR_FONT_ORBITRON      RCDATA "..\\assets\\fonts\\Orbitron.ttf"
