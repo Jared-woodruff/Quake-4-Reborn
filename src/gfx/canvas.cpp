@@ -59,9 +59,10 @@ static inline void put(u32* d, u32 c, u32 a, bool add) {
     else blend_px(d, c, a);
 }
 // Coverage times alpha (0..256) as put()'s alpha, rounded half up. A float to u32 cast
-// calls the x87 helper _ftol2 (SSE1 converts only to signed int), which switches the
-// FPU's rounding mode twice per pixel. f_itrunc truncates the same sum in one instruction
-// and gives the same alpha; anything below zero, or NaN, gives 0, as NaN did before.
+// calls the x87 helper _ftol2 (SSE1 converts only to 32-bit signed int), which switches
+// the FPU's rounding mode twice per pixel; f_itrunc is one instruction. The cast's sum
+// ran in the x87's double precision, so a few edge pixels in a million come out one
+// step brighter or darker. Anything below zero, or NaN, gives 0, as NaN did before.
 static inline u32 cov_alpha(float a) { int i = f_itrunc(a + 0.5f); return i > 0 ? (u32)i : 0; }
 
 // ============================================================ canvas basics

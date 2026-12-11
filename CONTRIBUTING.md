@@ -84,9 +84,11 @@ most C++ projects:
 - **SSE1 only** (`/arch:SSE`: Pentium III, Athlon XP). No SSE2 or newer
   intrinsics; `check_xp.py` disassembles the exe and rejects them. SSE1 has no
   double-precision instructions, so keep per-pixel code in `float` and round
-  with `f_iround` / `f_ifloor` from `src/rt/rt.h` (`f_itrunc` truncates). A
-  cast from `float` to an unsigned type goes through slow x87 code, because
-  SSE1 converts only to signed integers: convert to `int`, then cast that.
+  with `f_iround` / `f_ifloor` from `src/rt/rt.h` (`f_itrunc` truncates).
+  Casts from `float` to `int` and smaller types are one SSE instruction, but
+  a cast to a 32-bit unsigned type (`u32`, `size_t`) or to `long long` calls
+  the slow x87 helper `_ftol2`, and one to `unsigned long long` doesn't link.
+  For values below 2^31 (and not NaN), convert with these and cast the `int`.
 - **The manifest:** `trustInfo` stays in the asm.v2 namespace (XP rejects
   asm.v3 there). The DPI settings sit in `asmv3:windowsSettings`, which XP
   ignores.
