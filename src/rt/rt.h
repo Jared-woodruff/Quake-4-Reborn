@@ -65,7 +65,9 @@ template <class T> inline void rt_swap(T& a, T& b) { T t(mv(a)); a = mv(b); b = 
 // game itself needs a Pentium 4 or Athlon XP). SSE2 is NOT assumed, so XP-era
 // Athlon XPs work. Float -> int conversions are then single instructions
 // (cvtss2si); on x87 they switch the FPU rounding mode, which is very slow in
-// per-pixel loops. The x87 versions remain for an /arch:IA32 build.
+// per-pixel loops. SSE1 converts only to signed int, so a float -> unsigned cast
+// still goes through x87 (_ftol2): convert to int with these, then cast that.
+// The x87 versions remain for an /arch:IA32 build.
 // The CRT math library is not linked; transcendental functions use x87.
 static const float PI_F = 3.14159265358979f;
 inline float f_abs(float x) { return x < 0 ? -x : x; }

@@ -84,7 +84,9 @@ most C++ projects:
 - **SSE1 only** (`/arch:SSE`: Pentium III, Athlon XP). No SSE2 or newer
   intrinsics; `check_xp.py` disassembles the exe and rejects them. SSE1 has no
   double-precision instructions, so keep per-pixel code in `float` and round
-  with `f_iround` / `f_ifloor` from `src/rt/rt.h`.
+  with `f_iround` / `f_ifloor` from `src/rt/rt.h` (`f_itrunc` truncates). A
+  cast from `float` to an unsigned type goes through slow x87 code, because
+  SSE1 converts only to signed integers: convert to `int`, then cast that.
 - **The manifest:** `trustInfo` stays in the asm.v2 namespace (XP rejects
   asm.v3 there). The DPI settings sit in `asmv3:windowsSettings`, which XP
   ignores.
@@ -209,7 +211,7 @@ build\Quake4Reborn.exe --docs --record frames --fps 20 --frames 80 --script "0:m
 
 **Frame cost.** Add `--bench 200` to a screenshot run (with `--data`) and the
 time per frame of every `PROF("name")` section goes to `launcher.log`. The
-home page takes about 5 ms per frame at 1240 × 760.
+home page takes about 3.5 ms per frame at 1240 × 760.
 
 ## The pictures in the README
 

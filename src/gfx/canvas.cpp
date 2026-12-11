@@ -58,6 +58,11 @@ static inline void put(u32* d, u32 c, u32 a, bool add) {
     else if (a >= 256) *d = c | 0xFF000000u;
     else blend_px(d, c, a);
 }
+// Coverage times alpha (0..256) as put()'s alpha, rounded half up. A float to u32 cast
+// calls the x87 helper _ftol2 (SSE1 converts only to signed int), which switches the
+// FPU's rounding mode twice per pixel. f_itrunc truncates the same sum in one instruction
+// and gives the same alpha; anything below zero, or NaN, gives 0, as NaN did before.
+static inline u32 cov_alpha(float a) { int i = f_itrunc(a + 0.5f); return i > 0 ? (u32)i : 0; }
 
 // ============================================================ canvas basics
 void Canvas::bind(u32* p, int W, int H) {
@@ -254,7 +259,7 @@ static void path_fill(Canvas& cv, const V2* p, const int* counts, int ncont, u32
             float cov = s < 0 ? -s : s;
             if (cov < 0.002f) continue;
             if (cov > 1) cov = 1;
-            put(dst + x, c, (u32)(cov * ca + 0.5f), add);
+            put(dst + x, c, cov_alpha(cov * ca), add);
         }
     }
 }
@@ -323,7 +328,7 @@ static void rrect_impl(Canvas& cv, const RectF& r, float rad, u32 top, u32 botto
             float cov = 0.5f - d;
             if (cov <= 0) continue;
             if (cov > 1) cov = 1;
-            put(row + x, c, (u32)(cov * ca + 0.5f), false);
+            put(row + x, c, cov_alpha(cov * ca), false);
         }
     }
 }
@@ -351,7 +356,7 @@ void Canvas::stroke_rrect(const RectF& r, float rad, float th, u32 c) {
             float din = rr_dist(fx, py, cx, cy, hw - th, hh - th, irad);
             float cov = f_clamp01(0.5f - d) - f_clamp01(0.5f - din);
             if (cov <= 0.002f) continue;
-            put(row + x, c, (u32)(cov * ca + 0.5f), false);
+            put(row + x, c, cov_alpha(cov * ca), false);
         }
     }
 }
@@ -369,7 +374,7 @@ void Canvas::fill_circle(float x, float y, float rad, u32 c, bool additive) {
             float cov = rad + 0.5f - f_sqrt(dx * dx + dy * dy);
             if (cov <= 0) continue;
             if (cov > 1) cov = 1;
-            put(row + i, c, (u32)(cov * ca + 0.5f), additive);
+            put(row + i, c, cov_alpha(cov * ca), additive);
         }
     }
 }
@@ -399,7 +404,7 @@ void Canvas::arc(float x, float y, float rad, float th, float a0, float a1, u32 
                 if (t > a1 - a0) continue;
             }
             if (cov > 1) cov = 1;
-            put(row + i, c, (u32)(cov * ca + 0.5f), false);
+            put(row + i, c, cov_alpha(cov * ca), false);
         }
     }
 }
@@ -496,7 +501,7 @@ static void soft_rect(Canvas& cv, const RectF& r, float rad, float blur, u32 c, 
             if (d <= 0 || d >= blur) continue;
             float t = 1 - d * inv;
             float a = t * t * t;   // fast falloff
-            put(row + x, c, (u32)(a * ca + 0.5f), add);
+            put(row + x, c, cov_alpha(a * ca), add);
         }
     }
 }
@@ -691,7 +696,7 @@ static void scale_region(const Image& src, float sx, float sy, float sw, float s
         if (fy < 0) fy = 0;
         if (fy > src.h - 1) fy = (float)(src.h - 1);
         int j0 = (int)fy, j1 = rt_min(j0 + 1, src.h - 1);
-        u32 wy = (u32)((fy - j0) * 256), iwy = 256 - wy;
+        u32 wy = (u32)f_itrunc((fy - j0) * 256), iwy = 256 - wy;
         const u32* r0 = src.row(j0);
         const u32* r1 = src.row(j1);
         u32* d = dst.row(y);
