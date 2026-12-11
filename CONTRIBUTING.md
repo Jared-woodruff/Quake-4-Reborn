@@ -273,7 +273,7 @@ Never add game art to the repository. That's what `--docs` mode is for.
 - For UI changes, include before and after screenshots made with `--docs`.
 - `build.cmd` must pass, XP check included. It runs automatically on every
   pull request.
-- Every pull request gets a code review from Claude Code.
+- Every pull request gets an automatic code review from Codex.
 - **No game files, ever:** nothing from the game's `.pk4` archives, no
   textures, sounds or configs. The launcher reads those from the player's own
   install at run time.
