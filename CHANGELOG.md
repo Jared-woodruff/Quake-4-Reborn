@@ -34,6 +34,9 @@ follow [Semantic Versioning](https://semver.org/).
   with `.dds` textures still starts Quake 4 with precompressed textures,
   but only one with normal maps also turns on compressed normal maps. So
   with Menus HD alone, High looks as it did, and Ultra as High.
+- **Frames draw faster.** Anti-aliased edges, shadows and glows no longer
+  round every pixel through the x87 floating-point unit, which takes 10 to
+  14% off each frame on a current PC. The pictures look the same.
 
 ### Fixed
 
