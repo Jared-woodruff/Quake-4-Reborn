@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/hero.svg" width="100%" alt="Quake 4 Reborn — Windows launcher">
+  <img src="docs/media/eclipse-banner.svg" width="100%" alt="Quake 4 Reborn — Windows launcher">
 </p>
 <p align="center">
   <a href="https://github.com/Jared-woodruff/Quake-4-Reborn/releases/latest"><img src="docs/media/actions/download.svg" width="32%" alt="Download the latest release"></a>

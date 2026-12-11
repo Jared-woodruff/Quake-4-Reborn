@@ -263,7 +263,7 @@ def strip(bank, name, num, text, drawing):
 
 def make_svgs():
     bank = TextBank()
-    jobs = [("hero.svg", cover(bank)), ("masthead.svg", masthead)]
+    jobs = [("eclipse-banner.svg", cover(bank)), ("masthead.svg", masthead)]
     jobs += [button(bank, *row) for row in ACTIONS]
     jobs += [strip(bank, *row) for row in STRIPS]
     bank.convert()

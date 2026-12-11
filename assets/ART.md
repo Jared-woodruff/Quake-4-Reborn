@@ -10,7 +10,7 @@ The launcher uses Orbitron, Rajdhani and Share Tech Mono under the SIL Open Font
 
 [![A marine overlooks an industrial city beneath an eclipse](../docs/media/social-preview.jpg)](eclipse.png)
 
-The [eclipse panorama](eclipse.png) was generated with the built-in OpenAI image generation tool, using [the original marine](marine.png) as the design reference. The [README cover](../docs/media/hero.svg) and [1280 × 640 social card](../docs/media/social-preview.jpg) use separate compositions. [The media generator](../tools/docs/make_media.py) adds the vector lettering and interface details.
+The [eclipse panorama](eclipse.png) was generated with the built-in OpenAI image generation tool, using [the original marine](marine.png) as the design reference. The [README cover](../docs/media/eclipse-banner.svg) and [1280 × 640 social card](../docs/media/social-preview.jpg) use separate compositions. [The media generator](../tools/docs/make_media.py) adds the vector lettering and interface details.
 
 <details>
 <summary><b>Panorama prompt</b></summary>
