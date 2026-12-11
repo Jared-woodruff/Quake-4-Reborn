@@ -43,6 +43,9 @@ REPORT_APPLY = (896, 606)
 # panel explains it.
 STILLS = {
     "home": ["--page", "home"],
+    "shortcuts": ["--modal", "help"],
+    "find": ["--modal", "find", "--script", "2:text=mouse;4:key=68,1"],
+    "presets": ["--modal", "presets", "--script", "2:key=40"],
     "optimize": ["--page", "optimize"],
     "session-report": ["--modal", "report"],
     "display":  ["--page", "display", "--mouse", "370,476"],     # Anti-Aliasing (MSAA)

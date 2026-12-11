@@ -1,6 +1,7 @@
 // main.cpp - Quake 4 Reborn entry point: command line, window, message loop,
 // frame pacing and the headless screenshot mode used for visual testing.
 #include "app/app.h"
+#include "app/tools.h"
 #include "core/fs.h"
 #include "core/log.h"
 #include "core/image.h"
@@ -13,7 +14,7 @@
 App app;
 
 static const wchar_t* WND_CLASS = L"Quake4RebornWnd";
-static const int BASE_W = 1240, BASE_H = 760, MIN_W = 1040, MIN_H = 640;
+static const int BASE_W = 1240, BASE_H = 760;
 
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
@@ -32,6 +33,7 @@ static void make_backbuffer(int w, int h) {
     if (h < 1) h = 1;
     if (app.memdc && app.dib && w == app.bw && h == app.bh) return;
     if (!app.memdc) app.memdc = CreateCompatibleDC(0);
+    if (!app.memdc) rt_fatal("Could not create the drawing context.");
     if (app.dib) {
         SelectObject(app.memdc, app.oldbmp);
         DeleteObject(app.dib);
@@ -73,9 +75,9 @@ static void render_frame() {
     double now = sys_time();
     float dt = (float)(now - app.lastTime);
     app.lastTime = now;
-    if (dt > 0.1f) dt = 0.1f;
     if (dt < 0) dt = 0;
     app_update(dt);
+    dt = rt_min(dt, 0.1f);   // clamp animation time only, never autosave
     if (!app.minimized && app.hwnd) {
         app_frame(dt);
         HDC dc = GetDC(app.hwnd);
@@ -185,7 +187,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     }
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mm = (MINMAXINFO*)lp;
-        float s = app.s > 0 ? app.s : 1;
+        float s = app.dpi / 96.0f;
         mm->ptMinTrackSize.x = f_iround(MIN_W * s);
         mm->ptMinTrackSize.y = f_iround(MIN_H * s);
         // maximize to the work area of the monitor (a popup window would cover the taskbar)
@@ -197,6 +199,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             mm->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
             mm->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
             mm->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+            mm->ptMinTrackSize.x = rt_min(mm->ptMinTrackSize.x, mm->ptMaxSize.x);
+            mm->ptMinTrackSize.y = rt_min(mm->ptMinTrackSize.y, mm->ptMaxSize.y);
         }
         return 0;
     }
@@ -222,6 +226,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         app.focused = LOWORD(wp) != WA_INACTIVE;
         if (!app.focused) {
             for (int b = 0; b < 5; b++) in.down[b] = false;
+            ui.active = ui.capturing = ui.popupId = 0;
+            reset_frame_input();
         }
         return 0;
     case WM_MOUSEMOVE: {
@@ -282,9 +288,18 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         if (m == WM_SYSKEYUP) return 0;
         return 0;
-    case WM_CHAR:
-        if (wp >= 32 && wp != 127) in.chars.push((u32)wp);
+    case WM_CHAR: {
+        static u32 high = 0;
+        u32 ch = (u32)wp;
+        if (ch >= 0xD800 && ch < 0xDC00) { high = ch; return 0; }
+        if (ch >= 0xDC00 && ch < 0xE000) {
+            if (!high) return 0;
+            ch = 0x10000 + ((high - 0xD800) << 10) + ch - 0xDC00;
+        }
+        high = 0;
+        if (ch >= 32 && ch != 127) in.chars.push(ch);
         return 0;
+    }
     case WM_SYSCHAR:
         return 0;
     case WM_SYSCOMMAND:
@@ -329,6 +344,11 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE:
+        if (app.profileDirty) app_save_now();
+        if (app.optionsSaveFailed) app_save_options();
+        if ((app.profileSaveFailed || app.optionsSaveFailed) &&
+            MessageBoxW(h, L"Some changes could not be saved. Close Quake 4 Reborn and lose these changes?",
+                        L"Unsaved changes", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return 0;
         save_window_placement();
         DestroyWindow(h);
         return 0;
@@ -376,8 +396,17 @@ static bool create_window() {
         r.right = r.left + rt_max(f_iround(MIN_W * app.s), app.ini.get_int("window", "w"));
         r.bottom = r.top + rt_max(f_iround(MIN_H * app.s), app.ini.get_int("window", "h"));
         RECT title = { r.left + 40, r.top, r.right - 120, r.top + 30 };
-        if (MonitorFromRect(&title, MONITOR_DEFAULTTONULL)) {
-            x = r.left; y = r.top; w = r.right - r.left; h = r.bottom - r.top;
+        HMONITOR mon = MonitorFromRect(&title, MONITOR_DEFAULTTONULL);
+        MONITORINFO mi = {};
+        mi.cbSize = sizeof(mi);
+        if (mon && GetMonitorInfoW(mon, &mi)) {
+            work = mi.rcWork;
+            ww = work.right - work.left;
+            wh = work.bottom - work.top;
+            w = rt_min(ww, (int)(r.right - r.left));
+            h = rt_min(wh, (int)(r.bottom - r.top));
+            x = rt_clamp((int)r.left, (int)work.left, (int)work.right - w);
+            y = rt_clamp((int)r.top, (int)work.top, (int)work.bottom - h);
         }
     }
     // files dropped on the window are added to the pack library (WM_DROPFILES)
@@ -387,10 +416,12 @@ static bool create_window() {
     if (!app.hwnd) return false;
     UINT dpi = sys_dpi_for_window(app.hwnd);
     if (dpi != app.dpi) {
-        float old = app.s;
+        float k = dpi / (float)app.dpi;
         app_set_dpi(dpi);
-        float k = app.s / old;
-        SetWindowPos(app.hwnd, 0, 0, 0, f_iround(w * k), f_iround(h * k), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        w = rt_min(ww, f_iround(w * k));
+        h = rt_min(wh, f_iround(h * k));
+        SetWindowPos(app.hwnd, 0, rt_min(x, (int)work.right - w), rt_min(y, (int)work.bottom - h),
+                     w, h, SWP_NOZORDER | SWP_NOACTIVATE);
     }
     RECT rc;
     GetClientRect(app.hwnd, &rc);
@@ -405,9 +436,9 @@ static void message_loop() {
     app.lastTime = sys_time();
     double lastFrame = 0;
     double frameCost = 0.004;   // smoothed time to draw a frame (seconds)
+    bool input = false;
     while (app.running) {
         MSG msg;
-        bool input = false;
         while (PeekMessageW(&msg, 0, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) { app.running = false; break; }
             if ((msg.message >= WM_MOUSEFIRST && msg.message <= WM_MOUSELAST) || (msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST))
@@ -431,6 +462,7 @@ static void message_loop() {
         if (now - lastFrame >= interval - 0.0015) {
             lastFrame = now;
             render_frame();
+            input = false;
             double t = sys_time();
             if (!app.minimized) frameCost += (rt_min(t - now, 0.25) - frameCost) * 0.1;
             now = t;
@@ -464,6 +496,7 @@ struct ShotOptions {
 //   mouse=x,y           put the pointer there
 //   click               press and release the left button (with a ripple)
 //   wheel=n             turn the mouse wheel n notches (positive = up)
+//   text=string type text into the focused field
 //   key=vk[,ctrl,shift] virtual key code and optional modifiers, for one frame
 //   page=name           switch page directly
 //   modal=name          none, welcome, notfound, confirm, report, newdisplay, newgpu or newhardware
@@ -509,7 +542,11 @@ static void parse_script(const Str& s, Vec<ShotEvent>& out) {
 static int page_from_name(const Str& n);
 
 static void open_modal(const Str& m) {
+    if (app.modal == MODAL_FIND || app.modal == MODAL_PRESETS || app.modal == MODAL_SHORTCUTS) close_tool();
     if (m.ieq("none")) app.modal = MODAL_NONE;
+    else if (m.ieq("help")) open_tool(MODAL_SHORTCUTS);
+    else if (m.ieq("find")) open_tool(MODAL_FIND);
+    else if (m.ieq("presets")) open_tool(MODAL_PRESETS);
     else if (m.ieq("welcome")) app.modal = MODAL_WELCOME;
     else if (m.ieq("notfound")) app.modal = MODAL_NOTFOUND;
     else if (m.ieq("confirm")) app_open_confirm("Reset everything", "Set every setting to the recommended value at your desktop resolution? Key bindings are kept.", "Reset", CONFIRM_RESET_ALL);
@@ -537,7 +574,10 @@ static void run_script_event(const ShotEvent& e, int f, ShotState& st) {
         st.releaseAt = f + 1;
         st.rippleAt = f; st.rippleX = ui.in.mx; st.rippleY = ui.in.my;
     } else if (e.cmd.ieq("wheel")) ui.in.wheel = e.arg.to_float();
-    else if (e.cmd.ieq("key") && a.n) {
+    else if (e.cmd.ieq("text")) {
+        const char* p = e.arg.c();
+        while (*p) ui.in.chars.push(utf8_decode(p));
+    } else if (e.cmd.ieq("key") && a.n) {
         ui.in.keys.push(KeyEvent{ (UINT)a[0].to_int(), 0, true, a.n > 1 && a[1].to_int() != 0,
                                  a.n > 2 && a[2].to_int() != 0 });
     } else if (e.cmd.ieq("page")) {
@@ -578,6 +618,7 @@ static int run_screenshot(const ShotOptions& o) {
     app_set_dpi((UINT)f_iround(96 * o.scale));
     int w = o.w > 0 ? o.w : f_iround(BASE_W * app.s), h = o.h > 0 ? o.h : f_iround(BASE_H * app.s);
     make_backbuffer(w, h);
+    app_resize(w, h);
     app_init_state();
     app.artIndex = rt_max(0, o.art);
     app_start_art_sync();
@@ -696,7 +737,7 @@ int app_main() {
 
     TimePeriodFn tbegin = sys_fn<TimePeriodFn>("winmm.dll", "timeBeginPeriod");
     TimePeriodFn tend = sys_fn<TimePeriodFn>("winmm.dll", "timeEndPeriod");
-    OleInitialize(0);
+    HRESULT ole = OleInitialize(0);
     bool headless = !shot.path.empty() || !shot.record.empty();
     // screenshot runs only log when given their own data folder
     if (!headless || !dataDir.empty()) log_open(q4r_paths().log.c());
@@ -718,11 +759,14 @@ int app_main() {
                 if (IsIconic(other)) ShowWindow(other, SW_RESTORE);
                 SetForegroundWindow(other);
             }
+            CloseHandle(mutex);
+            if (SUCCEEDED(ole)) OleUninitialize();
             return 0;
         }
         app.ini.load(q4r_paths().ini.c());   // window placement (app_init_state reloads it)
         if (tbegin) tbegin(1);
         if (!create_window()) rt_fatal("Could not create the launcher window.");
+        ui.clipboardOwner = app.hwnd;
         app_init_state();
         bool maxed = app.ini.get_bool("window", "maximized", false);
         ShowWindow(app.hwnd, maxed ? SW_SHOWMAXIMIZED : SW_SHOW);
@@ -734,6 +778,6 @@ int app_main() {
         if (tend) tend(1);
         if (mutex) CloseHandle(mutex);
     }
-    OleUninitialize();
+    if (SUCCEEDED(ole)) OleUninitialize();
     return rc;
 }

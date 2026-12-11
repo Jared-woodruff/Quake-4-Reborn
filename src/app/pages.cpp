@@ -128,7 +128,7 @@ static void apply_recommended(const Setting& st) {
     } else {
         app.profile.set(st.id, st.rec);
     }
-    app_mark_dirty();
+    app_mark_dirty(st.label);
 }
 
 // ============================================================ flow layout
@@ -153,6 +153,16 @@ static void set_intel_setting(const Setting* st) { app.intel = st; app.intelTitl
 static void set_intel_text(const char* title, const char* text) { app.intel = 0; app.intelTitle = title; app.intelText = text; app.intelPack = -1; }
 static void set_intel_pack(int i) { app.intel = 0; app.intelTitle.clear(); app.intelText.clear(); app.intelPack = i; }
 
+// Locate the row before off-screen culling, even on an unmeasured page.
+// The next frame clamps the position against the freshly measured list.
+static void reveal_row(const Flow& f, float h, u32 id) {
+    if (!app.findPending || app.findRow != id) return;
+    float pos = rt_max(0.0f, f.y - f.y0 - (f.view.h - h) * 0.4f);
+    app.scroll[app.page] = ui.anim(ui_id("page_scroll", app.page), 1) = pos;
+    app.findPending = false;
+    ui.request_frames();
+}
+
 // Draws a row (hover highlight, label, badge, hint) and returns the control
 // rectangle at its right. Advances the flow.
 static RectF row_frame(Flow& f, float h, u32 id, const char* label, const char* hint, bool dot,
@@ -160,7 +170,12 @@ static RectF row_frame(Flow& f, float h, u32 id, const char* label, const char* 
     RectF row(f.x + S(4), f.y, f.w - S(8), h);
     f.y += h;
     Canvas& c = app.canvas;
-    bool hov = ui.hover(row);
+    bool found = app.findRow == id;
+    bool hov = app.findRow ? found : ui.hover(row);
+    if (found) {
+        c.fill_chamfer(row.inset(S(2)), S(5), col_alpha(th::accent, 0.08f));
+        c.stroke_chamfer(row.inset(S(2)), S(5), 1, col_alpha(th::accent, 0.48f));
+    }
     if (hovered) *hovered = hov;
     float ht = ui.approach(id, 7, hov ? 1.0f : 0.0f, 12);
     if (ht > 0.01f) {
@@ -188,6 +203,7 @@ static RectF row_frame(Flow& f, float h, u32 id, const char* label, const char* 
 
 static RectF option_row(Flow& f, const char* key, const char* label, const char* hint, const char* intel, float cw, float h = 0) {
     if (h <= 0) h = S(ROW_H);
+    reveal_row(f, h, ui_id(key));
     if (!flow_visible(f, f.y, h)) { f.y += h; return RectF(); }
     bool hov;
     RectF ctrl = row_frame(f, h, ui_id(key), label, hint, false, 0, 0, cw, 0, &hov);
@@ -227,11 +243,12 @@ static void setting_control(const Setting& st, const RectF& ctrl) {
     case SK_TOGGLE: {
         bool on = q4_toggle_on(st, p);
         RectF t(ctrl.x, ctrl.cy() - S(12), S(46), S(24));
-        if (ui_toggle(id, t, &on)) { q4_toggle_set(st, p, on); app_mark_dirty(); }
+        if (ui_toggle(id, t, &on)) { q4_toggle_set(st, p, on); app_mark_dirty(st.label); }
         toggle_label(t, on);
         break;
     }
     case SK_CHOICE: {
+        if (!st.choices || !st.choices[0].value) break;
         const char* labels[24];
         int n = 0, sel = -1;
         Str cur = p.value(st.id);
@@ -240,12 +257,12 @@ static void setting_control(const Setting& st, const RectF& ctrl) {
             if (sel < 0 && q4_value_eq(ch->value, cur.c())) sel = n;
         }
         if (seg_fits(labels, n, ctrl.w)) {
-            if (ui_segmented(id, ctrl, labels, n, &sel) && sel >= 0) { p.set(st.id, st.choices[sel].value); app_mark_dirty(); }
+            if (ui_segmented(id, ctrl, labels, n, &sel) && sel >= 0 && sel < n) { p.set(st.id, st.choices[sel].value); app_mark_dirty(st.label); }
         } else {
             Vec<Str> items;
             for (int i = 0; i < n; i++) items.push(Str(labels[i]));
             Str ph = Str::fmt("Custom (%s)", cur.c());
-            if (ui_dropdown(id, ctrl, items, &sel, ph.c()) && sel >= 0) { p.set(st.id, st.choices[sel].value); app_mark_dirty(); }
+            if (ui_dropdown(id, ctrl, items, &sel, ph.c()) && sel >= 0 && sel < n) { p.set(st.id, st.choices[sel].value); app_mark_dirty(st.label); }
         }
         break;
     }
@@ -255,14 +272,14 @@ static void setting_control(const Setting& st, const RectF& ctrl) {
         if (ui_slider(id, ctrl, &v, st.minv, st.maxv, st.step, t.c())) {
             if (st.flags & SF_INT) p.set_int(st.id, f_iround(v));
             else p.set(st.id, str_from_float(v, slider_decimals(st) + 1).c());
-            app_mark_dirty();
+            app_mark_dirty(st.label, id);
         }
         break;
     }
     case SK_TEXT: {
         Str v = p.value(st.id);
         bool colors = str_eq(st.id, "ui_name");
-        if (ui_textbox(id, ctrl, &v, 40, colors, "")) { p.set(st.id, v.c()); app_mark_dirty(); }
+        if (ui_textbox(id, ctrl, &v, 40, colors, "")) { p.set(st.id, v.c()); app_mark_dirty(st.label, id); }
         break;
     }
     case SK_BUNDLE: {
@@ -270,7 +287,7 @@ static void setting_control(const Setting& st, const RectF& ctrl) {
         int n = 0;
         for (; st.bundle[n].label && n < 8; n++) labels[n] = st.bundle[n].label;
         int sel = q4_bundle_match(p, st.bundle);
-        if (ui_segmented(id, ctrl, labels, n, &sel) && sel >= 0) { q4_bundle_apply(p, st.bundle[sel]); app_mark_dirty(); }
+        if (ui_segmented(id, ctrl, labels, n, &sel) && sel >= 0) { q4_bundle_apply(p, st.bundle[sel]); app_mark_dirty(st.label); }
         break;
     }
     case SK_COLOR: {
@@ -284,7 +301,7 @@ static void setting_control(const Setting& st, const RectF& ctrl) {
             if (hv) { ui.hotNext = sid; ui.cursor = 1; }
             if (hv && ui.in.pressed[0] && sel != i) {
                 p.set(st.id, Str::fmt("%s 1", XCOLORS[i].value).c());
-                app_mark_dirty();
+                app_mark_dirty(st.label);
                 sel = i;
             }
             float ht = ui.approach(sid, 0, hv ? 1.0f : 0.0f, 14);
@@ -305,6 +322,7 @@ static void setting_control(const Setting& st, const RectF& ctrl) {
 
 static void setting_row(Flow& f, const Setting& st) {
     float h = S(ROW_H);
+    reveal_row(f, h, ui_id(st.id));
     if (!flow_visible(f, f.y, h)) { f.y += h; return; }
     bool custom = st.kind == SK_BUNDLE && q4_bundle_match(app.profile, st.bundle) < 0;
     const char* badge = custom ? "Custom" : ((st.flags & SF_MP) ? "MP" : 0);
@@ -322,7 +340,7 @@ static void setting_groups(Flow& f, int pg, GroupHook after) {
     for (int i = 0; i < Q4_SETTING_COUNT; i++) {
         const Setting& st = Q4_SETTINGS[i];
         if (st.page != pg || (st.flags & SF_HIDDEN)) continue;
-        if ((st.flags & SF_ADVANCED) && !app.showAdvanced) continue;
+        if ((st.flags & SF_ADVANCED) && !app.showAdvanced && !app.findAdvanced) continue;
         if (!group || !str_eq(group, st.group)) {
             if (group && after) after(f, group);
             group = st.group;
@@ -340,9 +358,10 @@ static void advanced_link(Flow& f, int pg) {
     if (!n) return;
     f.y += S(14);
     Font* lf = F(FACE_BOLD, 15);
-    Str t = app.showAdvanced ? Str("Hide advanced settings") : Str::fmt("Show %d advanced setting%s", n, n == 1 ? "" : "s");
+    Str t = app.showAdvanced || app.findAdvanced ? Str("Hide advanced settings") : Str::fmt("Show %d advanced setting%s", n, n == 1 ? "" : "s");
     if (flow_visible(f, f.y, S(24)) && ui_link(ui_id("adv_link", pg), f.x + S(24), f.y, t.c(), lf, th::accent)) {
-        app.showAdvanced = !app.showAdvanced;
+        app.showAdvanced = !(app.showAdvanced || app.findAdvanced);
+        app.findAdvanced = false;
         app_save_options();
     }
     f.y += S(24);
@@ -634,7 +653,7 @@ static void display_rows(Flow& f) {
             if (sel != DM_FULLSCREEN) d.hz = 0;
             app.borderless = sel == DM_BORDERLESS;
             q4_display_set(app.profile, d);
-            app_mark_dirty();
+            app_mark_dirty("Window Mode");
             app_save_options();
         }
     }
@@ -666,7 +685,7 @@ static void display_rows(Flow& f) {
                 for (int i = 0; i < rates.n; i++) if (rates[i] == d.hz) ok = true;
                 if (!ok) d.hz = 0;
                 q4_display_set(app.profile, d);
-                app_mark_dirty();
+                app_mark_dirty("Resolution");
             }
         }
     }
@@ -695,7 +714,7 @@ static void display_rows(Flow& f) {
             if (ui_dropdown(ui_id("disp_hz_dd"), ctrl, items, &sel, ph.c()) && sel >= 0) {
                 d.hz = sel == 0 ? 0 : rates[sel - 1];
                 q4_display_set(app.profile, d);
-                app_mark_dirty();
+                app_mark_dirty("Refresh Rate");
             }
         }
     }
@@ -797,7 +816,7 @@ static void crosshair_picker(Flow& f) {
         if (hv && ui.in.pressed[0]) {
             p.set("g_crosshairCustomFile", Str::fmt("gfx/guis/crosshairs/%s.tga", t.name.c()).c());
             p.set("g_crosshairCustom", "1");
-            app_mark_dirty();
+            app_mark_dirty("Crosshair Style");
         }
         float ht = ui.approach(id, 0, hv ? 1.0f : 0.0f, 14);
         c.fill_chamfer(tr, S(5), rgba(0, 0, 0, 120 + (int)(40 * ht)), 0x5);
@@ -868,7 +887,7 @@ static void rebind(const char* cmd, const char* oldKey, const Str& captured) {
             app_toast(Str::fmt("%s moved from %s to %s", q4_key_display(key.c()).c(), action_label(prevCmd.c()).c(), action_label(cmd).c()).c(), th::warn);
     }
     app.profile.set_binds(b);
-    app_mark_dirty();
+    app_mark_dirty(("Binding for " + action_label(cmd)).c());
 }
 
 static void invert_row(Flow& f) {
@@ -882,7 +901,7 @@ static void invert_row(Flow& f) {
         float a = f_abs(pitch);
         if (a < 1e-4f) a = 0.022f;
         app.profile.set("m_pitch", str_from_float(on ? -a : a, 4).c());
-        app_mark_dirty();
+        app_mark_dirty("Invert Mouse");
     }
     toggle_label(t, on);
 }
@@ -914,6 +933,7 @@ static void binds_rows(Flow& f) {
             const Q4Action& a = Q4_ACTIONS[i];
             if (a.group != g) continue;
             float rh = S(46);
+            reveal_row(f, rh, ui_id(a.cmd, 50));
             if (!flow_visible(f, f.y, rh)) { f.y += rh; continue; }
             const char* keys[2] = { 0, 0 };
             int nk = 0;
@@ -941,6 +961,7 @@ static void binds_rows(Flow& f) {
     for (int k = 0; k < binds.n; k++) {
         if (q4_action_for(binds[k].cmd.c())) continue;
         float rh = S(40);
+        reveal_row(f, rh, ui_id(binds[k].key.c(), 60));
         if (!flow_visible(f, f.y, rh)) { f.y += rh; continue; }
         bool hov;
         RectF ctrl = row_frame(f, rh, ui_id(binds[k].key.c(), 60), q4_key_display(binds[k].key.c()).c(), 0, false, 0, 0, slotW * 2 + gap, S(28), &hov);
@@ -976,7 +997,7 @@ static const char* sev_name(int s) { return s >= 2 ? "Problem" : (s == 1 ? "Reco
 
 static void fix_issue(const Issue& is) {
     q4_apply_fix(app.profile, is);
-    app_mark_dirty();
+    app_mark_dirty(is.title.c());
     app_toast(Str::fmt("Fixed: %s", is.title.c()).c(), th::good);
 }
 
@@ -1050,7 +1071,7 @@ void page_optimize(const RectF& r) {
             int n = 0;
             for (int i = 0; i < app.issues.n; i++)
                 if (app.issues[i].severity >= 1 && app.issues[i].fixes.n) { q4_apply_fix(app.profile, app.issues[i]); n++; }
-            app_mark_dirty();
+            app_mark_dirty("Fix all");
             app_toast(Str::fmt("Applied %d fix%s", n, n == 1 ? "" : "es").c(), th::good);
         }
     }
@@ -1633,7 +1654,9 @@ static Str backup_label(const Str& name) {
     if (name.istarts_with("Quake4Config-original")) return Str("Original config (before Quake 4 Reborn)");
     const char* s = name.c() + 13;
     if (name.len() < 13 + 15) return name;
-    return Str::fmt("%.4s-%.2s-%.2s  %.2s:%.2s:%.2s", s, s + 4, s + 6, s + 9, s + 11, s + 13);
+    Str label = Str::fmt("%.4s-%.2s-%.2s  %.2s:%.2s:%.2s", s, s + 4, s + 6, s + 9, s + 11, s + 13);
+    if (name.len() == 36 && s[15] == '_') label += Str::fmt("  /  %d", name.sub(29, 3).to_int() + 1);
+    return label;
 }
 
 void page_launcher(const RectF& r) {
@@ -1653,7 +1676,9 @@ void page_launcher(const RectF& r) {
             if (ui_button(ui_id("set_browse"), RectF(ctrl.x, ctrl.y, bw, ctrl.h), "Browse...", BTN_SECONDARY)) app_select_folder();
             if (ui_button(ui_id("set_detect"), RectF(ctrl.x + bw + S(10), ctrl.y, bw, ctrl.h), "Detect", BTN_GHOST)) {
                 q4_detect_all(app.found);
-                if (app.found.n) { app_set_install(app.found[0], app.profile.empty()); app_toast(Str::fmt("Found Quake 4 (%s)", app.found[0].source.c()).c(), th::good); }
+                if (app.found.n) {
+                    if (app_set_install(app.found[0], app.profile.empty())) app_toast(Str::fmt("Found Quake 4 (%s)", app.found[0].source.c()).c(), th::good);
+                }
                 else app_toast("No Quake 4 installation found", th::warn);
             }
         }
@@ -1686,11 +1711,7 @@ void page_launcher(const RectF& r) {
         if (option_toggle(f, "set_guard", "Guard Outside the Launcher", "Also when started from GOG Galaxy or a shortcut",
             "Adds one line to Quake 4's autoexec.cfg that loads q4reborn.cfg, a copy of your settings. They then apply "
             "however the game is started. Turning this off removes both again.", &g)) {
-            app.guardHook = g;
-            if (!g && app_writes_allowed() && app.inst.ok) q4_remove_hook(app.inst);
-            app_save_options();
-            if (g) app_save_now();
-            app_toast(g ? "Guard installed in Quake 4" : "Guard removed from Quake 4", th::good);
+            app_set_guard(g);
         }
     }
 
@@ -1715,7 +1736,7 @@ void page_launcher(const RectF& r) {
         ctrl = option_row(f, "set_args", "Extra Arguments", 0,
             "Added to the game's command line, for example +set com_showFPS 1. Most players leave this empty. Quake 4 "
             "reads only the first 64 words of its command line, and these come after the launcher's own.", cw);
-        bool argsChanged = ctrl.w > 0 && ui_textbox(ui_id("set_args_tb"), ctrl, &app.extraArgs, 240, false, "+set ...");
+        bool argsChanged = ctrl.w > 0 && ui_textbox(ui_id("set_args_tb"), ctrl, &app.extraArgs, 240, false, "+set ...", true);
         if (argsChanged) app_save_options();
         // the packs as a Play would find them: fresh on entering the page and when the window is activated again
         static bool entered = false, wasFocused = true;
@@ -1767,12 +1788,23 @@ void page_launcher(const RectF& r) {
 
     flow_section(f, "Config Backups");
     {
-        if (!app.backupsLoaded || app.pageT < 0.1f) { q4_list_backups(app.backups); app.backupsLoaded = true; }
+        if (!app.backupsLoaded || app.pageT == 0) { q4_list_backups(app.backups); app.backupsLoaded = true; }
+        reveal_row(f, S(44), ui_id("set_backups"));
         if (!app.backups.n) {
             if (flow_visible(f, f.y, S(40))) draw_text(c, F(FACE_BODY, 15), f.x + S(24), f.y + S(10), "No backups yet. One is made each time the launcher changes the game's config.", th::textDim);
             f.y += S(40);
         }
-        int shown = rt_min(app.backups.n, 8);
+        int dated = app.backups.n;
+        if (dated && app.backups.back().ieq("Quake4Config-original.cfg")) dated--;
+        if (dated > 8) {
+            Str label = app.allBackups ? Str("Show recent backups only") : Str::fmt("Show %d older backup%s", dated - 8, dated == 9 ? "" : "s");
+            if (flow_visible(f, f.y, S(32)) && ui_link(ui_id("more_backups"), f.x + S(24), f.y + S(4), label.c(), F(FACE_BOLD, 15), th::accent)) {
+                app.allBackups = !app.allBackups;
+                ui.request_frames();
+            }
+            f.y += S(32);
+        }
+        int shown = app.allBackups ? dated : rt_min(dated, 8);
         for (int i = 0; i < app.backups.n; i++) {
             bool orig = app.backups[i].istarts_with("Quake4Config-original");
             if (i >= shown && !orig) continue;

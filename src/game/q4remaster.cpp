@@ -378,7 +378,7 @@ struct Game {
     StrMap dimsCache;     // name -> w << 16 | h
     CRITICAL_SECTION cs;  // the dims cache
 
-    Game() { InitializeCriticalSection(&cs); }
+    Game() { if (!InitializeCriticalSectionAndSpinCount(&cs, 0)) rt_fatal("Not enough memory to open the texture cache."); }
     ~Game() {
         for (int i = 0; i < paks.n; i++) delete paks[i];
         DeleteCriticalSection(&cs);
@@ -918,9 +918,9 @@ static bool scan(Game& g, const RemasterOptions& o, const char* include, Plan& p
         if (!g.head(g.find(target.c()), 128, head) || !dds_info(head.d, head.n, di)) continue;
         int root = recipe(g, p, target);
         if (root >= 0 && p.nodes[root].cube) {
-            float err;
-            int k = find_orient(g, p.nodes[root], target, &err);
-            if (err > 12.0f) root = -1;
+            float orientationError;
+            int k = find_orient(g, p.nodes[root], target, &orientationError);
+            if (orientationError > 12.0f) root = -1;
             else { p.nodes[root].orient = k; p.cubes++; }
         }
         if (root < 0) {   // rebuilt from the game's own compressed file
@@ -1823,7 +1823,7 @@ Remaster* remaster_start(const RemasterOptions& o) {
     dxt_init();
     zlib_init();
     Remaster* r = new Remaster();
-    InitializeCriticalSection(&r->cs);
+    if (!InitializeCriticalSectionAndSpinCount(&r->cs, 0)) rt_fatal("Not enough memory to start a remaster.");
     r->o = o;
     r->include = o.include.empty() ? Str(rm_preset(o.preset).include) : o.include;
     r->t0 = sys_time();

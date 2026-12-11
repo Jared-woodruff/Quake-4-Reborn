@@ -318,5 +318,7 @@ void app_remaster_shutdown() {
     if (app.esrganDl.thread) {
         InterlockedExchange(&app.esrganDl.cancel, 1);
         WaitForSingleObject(app.esrganDl.thread, 10000);
+        CloseHandle(app.esrganDl.thread);
+        app.esrganDl.thread = 0;
     }
 }

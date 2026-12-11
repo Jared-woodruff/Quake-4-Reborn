@@ -5,6 +5,7 @@
 // happens in a fake install under <dir>. Results go to <dir>\selftest.log;
 // the exit code is the number of failed checks.
 #include "app/app.h"
+#include "app/tools.h"
 #include "core/fs.h"
 #include "core/pk4.h"
 #include "core/log.h"
@@ -792,20 +793,20 @@ static void remaster_checks(const Str& root, const Q4Install& in) {
     o.preset = RM_WEAPONS;
     RemasterPlanInfo pi;
     Str err, planWeapons;
-    bool planned = remaster_plan(o, pi, err, &planWeapons);
+    bool plannedWeapons = remaster_plan(o, pi, err, &planWeapons);
     // the game's own .dds files: their progimg names are understood (only a few rebuilt from the .dds)
     int shipped = 0, shippedAdd = 0;
     shipped_jobs(planWeapons, "addnormals(", shipped, shippedAdd);
-    check(planned && shipped > 50 && pi.sources > 0 && shippedAdd >= 10 && pi.fallback * 10 < shipped,
+    check(plannedWeapons && shipped > 50 && pi.sources > 0 && shippedAdd >= 10 && pi.fallback * 10 < shipped,
           "the weapons' textures and how the game builds them are found",
-          planned ? Str::fmt("%d textures from %d images; of the game's %d .dds files, %d rebuilt from the .dds and %d made by addnormals",
+          plannedWeapons ? Str::fmt("%d textures from %d images; of the game's %d .dds files, %d rebuilt from the .dds and %d made by addnormals",
                              pi.textures, pi.sources, shipped, pi.fallback, shippedAdd).c() : err.c());
     // the napalm gun ships only .tga files; the blaster's flare is high quality
     bool napalm = planWeapons.find("job models/weapons/napalmgun/flamegun_main_d.dds DXT1 - 1024x1024 ") >= 0 &&
                   planWeapons.find("job models/weapons/napalmgun/flamegun_main_local.dds RXGB - ") >= 0 &&
                   planWeapons.find("job progimg/makealpha/models/weapons/napalmgun/w_flamegun_glowmask.dds DXT1 - ") >= 0;
     bool flare = planWeapons.find("job models/weapons/blaster/flare.tga TGA - 128x128 256x256 ") >= 0;
-    check(planned && napalm && flare && pi.built >= 20 && pi.tgas >= 1,
+    check(plannedWeapons && napalm && flare && pi.built >= 20 && pi.tgas >= 1,
           "images the game builds from .tga files at load are planned: a .dds each, a .tga for high quality ones",
           Str::fmt("%d of the textures, %d of them .tga%s%s", pi.built, pi.tgas, napalm ? "" : "; the napalm gun's are missing",
                    flare ? "" : "; the flare is missing").c());
@@ -1265,6 +1266,272 @@ int remaster_cli_main(const Vec<Str>& args) {
     return rc;
 }
 
+// Faults are injected only into the self-test install under the requested root.
+static void recovery_checks(const Q4Install& in) {
+    const DataPaths& paths = q4r_paths();
+    Str cfg = q4_user_file(in, "Quake4Config.cfg"), ae = q4_user_file(in, "autoexec.cfg");
+    Str data, old = "seta r_gamma \"1.12\"\r\n", other = "seta r_gamma \"1.28\"\r\n";
+    Profile p;
+    p.set("r_gamma", "1.5");
+    ApplyOptions o;
+    fs_write_text(cfg.c(), old);
+    ApplyResult first = q4_apply(in, p, o);
+    fs_write_text(cfg.c(), other);
+    ApplyResult second = q4_apply(in, p, o);
+    check(first.ok && second.ok && !(first.backupPath == second.backupPath) &&
+          fs_read_text(first.backupPath.c(), data) && data == old &&
+          fs_read_text(second.backupPath.c(), data) && data == other, "consecutive backup writes keep both versions");
+    Str current;
+    fs_read_text(cfg.c(), current);
+    Str name = path_file(first.backupPath.c());
+    SetFileAttributesW(WBuf(cfg), FILE_ATTRIBUTE_READONLY);
+    bool restored = q4_restore_backup(in, name.c());
+    check(restored && fs_read_text(cfg.c(), data) && data == old && fs_is_readonly(cfg.c()),
+          "restore selected copy and preserve the read-only flag");
+    fs_clear_readonly(cfg.c());
+    Vec<Str> names;
+    q4_list_backups(names);
+    check(names.n && fs_read_text(path_join(paths.backups.c(), names[0].c()).c(), data) && data == current,
+          "restore backs up the outgoing config even when it matches the snapshot");
+    check(!q4_restore_backup(in, "Quake4Config-missing.cfg") && fs_read_text(cfg.c(), data) && data == old,
+          "a missing backup leaves the live file untouched");
+
+    // Deny reads but allow replacement, so a careless empty-file fallback would succeed.
+    HANDLE lock = CreateFileW(WBuf(cfg), GENERIC_READ, FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0);
+    bool blocked = lock != INVALID_HANDLE_VALUE && !q4_apply(in, p, o).ok;
+    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+    check(blocked && fs_read_text(cfg.c(), data) && data == old, "unreadable config is never replaced by defaults");
+    fs_write_text(ae.c(), Str("// user comment\r\nexec myvars.cfg\r\n"));
+    Str guard = q4_user_file(in, "q4reborn.cfg"), prevGuard;
+    fs_read_text(guard.c(), prevGuard);
+    p.set("r_gamma", "1.6");
+    lock = CreateFileW(WBuf(ae), GENERIC_READ, FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0);
+    blocked = lock != INVALID_HANDLE_VALUE && !q4_apply(in, p, o).ok && !q4_remove_hook(in);
+    o.guardHook = false;
+    check(blocked && !q4_apply(in, p, o).ok && fs_read_text(guard.c(), data) && data == prevGuard,
+          "a locked autoexec leaves the previous guard intact and reports a failed disable");
+    o.guardHook = true;
+    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+    check(blocked && fs_read_text(ae.c(), data) && data == "// user comment\r\nexec myvars.cfg\r\n",
+          "an inaccessible autoexec survives guard installation and removal");
+    Str before;
+    fs_read_text(cfg.c(), before);
+    o.game = "..";
+    check(!q4_apply(in, p, o).ok && fs_read_text(cfg.c(), data) && data == before,
+          "a mod name must be a single folder");
+    Str probe = path_join(paths.dir.c(), ".q4r-write-test");
+    if (!fs_exists(probe.c())) {
+        fs_write_text(probe.c(), "keep");
+        check(fs_dir_writable(paths.dir.c()) && fs_read_text(probe.c(), data) && data == "keep",
+              "writability check preserves pre-existing files");
+        fs_delete(probe.c());
+    }
+    app.profile = p;
+    app.profileDirty = true;
+    fs_write_text(paths.profile.c(), old);
+    lock = CreateFileW(WBuf(paths.profile), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    bool failed = lock != INVALID_HANDLE_VALUE && !app_save_now() && app.profileDirty && app.profileSaveFailed;
+    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+    check(failed && fs_read_text(paths.profile.c(), data) && data == old && app_save_now() &&
+          !app.profileDirty && !app.profileSaveFailed, "locked profile keeps the original and can be retried after unlock");
+    app.inst = in;
+    app.modal = MODAL_REPORT;
+    app.changes.clear();
+    app.keep.clear();
+    Change gamma; gamma.id = "r_gamma"; gamma.game = "1.9";
+    app.changes.push(gamma);
+    app.keep.push(true);
+    lock = CreateFileW(WBuf(cfg), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    bool locked = lock != INVALID_HANDLE_VALUE;
+    app_report_apply(2);
+    if (locked) CloseHandle(lock);
+    Profile saved;
+    check(locked && app.modal == MODAL_REPORT && app.profile.value("r_gamma") == "1.6" &&
+          saved.load(paths.profile.c()) && saved.value("r_gamma") == "1.6",
+          "failed Keep all leaves the original report choices recoverable");
+    app_report_apply(1);
+    Q4Cfg retry;
+    check(app.modal == MODAL_NONE && retry.load(cfg.c()) && Str(retry.cvar("r_gamma")) == "1.6" &&
+          saved.load(paths.profile.c()) && saved.value("r_gamma") == "1.6",
+          "Restore all after a failed Keep all restores the original profile and game");
+    Q4Cfg empty;
+    empty.parse("unbindall\r\n");
+    q4_import(p, empty, 0);
+    check(p.has_binds() && p.cfg.has_unbindall(), "an intentionally empty key table stays empty during import");
+}
+
+// Last test in the process. Drive the real dialogs on a memory canvas with
+// synthetic input. The final save/load check uses the scratch data directory.
+static void profile_tools_checks(const Str& root) {
+    app.headless = true;
+    app.inst = Q4Install();
+    app.profile = Profile();
+    app.borderless = false;
+    Vec<KeyBind> keys;
+    keys.push({ "SPACE", "_moveup" });
+    app.profile.set_binds(keys);
+    Setup original = current_setup();
+    SavedPreset saved = { 1, "Wide / test", original };
+    q4_display_set(saved.setup.profile, { 1920, 1080, 0, DM_BORDERLESS });
+    saved.setup.borderless = true;
+    saved.setup.profile.cfg.set_bind("SPACE", "_movedown");
+    saved.setup.profile.set_int("g_fov", 108);
+    saved.setup.profile.set("unknown_custom", "ignored");
+    Str path = path_join(root.c(), "test-preset.q4r"), data;
+    SavedPreset loaded;
+    bool ok = fs_write_text(path.c(), encode_preset(saved)) && fs_read_text(path.c(), data) && decode_preset(data, loaded);
+    check(ok && loaded.name == saved.name && loaded.setup.borderless && loaded.setup.profile.ivalue("g_fov") == 108,
+          "preset round trip preserves the name, settings and window mode");
+    check(!loaded.setup.profile.get("unknown_custom") && !decode_preset(data.sub(0, data.len() - 2), loaded) &&
+          !decode_preset(data + "extra", loaded), "presets filter unmanaged values and reject truncated or corrupt data");
+    Setup noKeys = resolve_setup(original, loaded.setup, false);
+    Setup all = resolve_setup(original, loaded.setup, true);
+    check(Str(noKeys.profile.cfg.bind("SPACE")) == "_moveup" && Str(all.profile.cfg.bind("SPACE")) == "_movedown",
+          "load with or without preset bindings");
+    saved.setup.profile.set_binds(Vec<KeyBind>());
+    check(decode_preset(encode_preset(saved), loaded) && loaded.setup.profile.has_binds() &&
+          !loaded.setup.profile.cfg.bind("SPACE"), "an explicitly empty binding table survives preset storage");
+
+    history_reset();
+    history_frame();
+    use_setup(all, "Load preset");
+    history_step(-1);
+    check(!app.borderless && app.profile.get("g_fov") && app.profile.ivalue("g_fov") == 90 &&
+          Str(app.profile.cfg.bind("SPACE")) == "_moveup", "undo a preset including a formerly absent field of view and a key");
+    history_step(1);
+    check(app.borderless && app.profile.ivalue("g_fov") == 108 && Str(app.profile.cfg.bind("SPACE")) == "_movedown",
+          "redo a preset in one step");
+    u32 edit = ui_id("g_fov", 3);
+    for (int v = 109; v <= 120; v++) { app.profile.set_int("g_fov", v); app_mark_dirty("Field of View", edit); }
+    history_step(-1);
+    check(app.profile.ivalue("g_fov") == 108, "slider drag coalesces into one step");
+    app.profile.set_int("g_fov", 97);
+    app_mark_dirty("Field of View");
+    history_step(1);
+    check(app.profile.ivalue("g_fov") == 97, "editing after Undo clears Redo");
+    for (int v = 80; v < 120; v++) { app.profile.set_int("g_fov", v); app_mark_dirty("Field of View"); }
+    for (int i = 0; i < 40; i++) history_step(-1);
+    check(app.profile.ivalue("g_fov") == 87, "history holds the last 32 edits");
+    history_reset();
+    history_frame();
+    history_step(1);
+    check(!history_visible() && app.profile.ivalue("g_fov") == 87, "history cannot cross an import boundary");
+
+    Image screen;
+    screen.alloc(1040, 640);
+    app.canvas.bind(screen);
+    ui.motion = false;
+    auto dialog = [](const char* text, UINT vk, bool ctrl = false, float x = -1, int press = 0) {
+        ui.in = Input();
+        ui.in.mx = x;
+        ui.in.my = 505;
+        ui.in.pressed[0] = ui.in.down[0] = press > 0;
+        ui.in.released[0] = press < 0;
+        while (*text) ui.in.chars.push(utf8_decode(text));
+        if (vk) ui.in.keys.push({ vk, 0, true, ctrl, false });
+        ui.begin_frame(&app.canvas, 1.0f / 60);
+        ui.layer = 1;
+        if (app.modal == MODAL_FIND) draw_find(RectF(0, 0, 736, 536));
+        else if (app.modal == MODAL_PRESETS) draw_presets(RectF(0, 0, 844, 548));
+        ui.end_frame();
+    };
+    // Text input, keyboard editing, and focus recovery after culling a row.
+    Str input;
+    auto type = [&](const char* text, UINT vk = 0, bool ctrl = false, bool shift = false, bool quotes = true) {
+        ui.in = Input();
+        while (*text) ui.in.chars.push(utf8_decode(text));
+        if (vk) ui.in.keys.push({ vk, 0, true, ctrl, shift });
+        ui.begin_frame(&app.canvas, 1.0f / 60);
+        ui.focus = ui_id("type_test");
+        ui_textbox(ui.focus, RectF(0, 0, 400, 40), &input, 80, false, "", quotes);
+        ui.end_frame();
+    };
+    type("+set ui_name \"Space Marine\"");
+    check(input == "+set ui_name \"Space Marine\"", "launch arguments keep quoted values");
+    type("", 'A', true);
+    type("abc \xC3\xA9");
+    type("", VK_LEFT, false, true);
+    type("Z");
+    check(input == "abc Z", "select all and replace a selected UTF-8 character");
+    type("", VK_BACK, true);
+    type("\"X\"", 0, false, false, false);
+    check(input == "abc X", "word deletion and quote filtering in game text fields");
+    ui.begin_frame(&app.canvas, 1.0f / 60);
+    ui.end_frame();
+    check(!ui.focus, "a hidden textbox releases keyboard shortcuts");
+    app_set_dpi(144);
+    app_resize(1280, 680);
+    check(app.s * MIN_W <= 1280 && app.s * MIN_H <= 680, "high-DPI layout fits a short desktop");
+    app_resize(1920, 1080);
+    check(app.s == 1.5f, "full DPI returns when the client area grows");
+    app_set_dpi(96);
+    open_tool(MODAL_FIND);
+    dialog("space", 'D', true);
+    check(app.ini.get_bool("pins", "_movedown", false), "search by bound key and pin the matching action");
+    dialog("", VK_ESCAPE);
+    open_tool(MODAL_FIND);
+    dialog("", VK_RETURN);
+    check(app.page == P_CONTROLS && app.findRow == ui_id("_movedown", 50), "pinned action leads the next search");
+    open_tool(MODAL_FIND);
+    dialog("image_downSizeLimit", VK_RETURN);
+    check(app.page == P_GRAPHICS && app.findRow == ui_id("image_downSizeLimit") && app.findAdvanced && !app.showAdvanced,
+          "find a hidden advanced control by console name without changing the preference");
+    open_tool(MODAL_FIND);
+    dialog("nothing matches this", VK_RETURN);
+    check(app.modal == MODAL_FIND && app.page == P_GRAPHICS, "empty search results cannot jump to a stale selection");
+    dialog("", VK_ESCAPE);
+    open_tool(MODAL_PRESETS);
+    dialog("My setup", VK_RETURN);
+    dialog("", VK_ESCAPE);
+    app.profile.set_int("g_fov", 100);
+    app_mark_dirty("Field of View");
+    open_tool(MODAL_PRESETS);
+    dialog("", VK_RETURN, true);
+    check(app.modal == MODAL_NONE && app.profile.ivalue("g_fov") == 87, "save and reload a named setup through the dialogs");
+    history_step(-1);
+    check(app.profile.ivalue("g_fov") == 100, "undo the dialog's preset load");
+    // Exercise the disk-backed dialog only in an empty test library. Never
+    // update or delete an existing preset, even if a test path was reused.
+    Str dir = path_join(q4r_paths().dir.c(), "presets");
+    Vec<Str> files;
+    if (!fs_dir_exists(dir.c()) || (fs_list(dir.c(), files, false) && !files.n)) {
+        auto click = [&](float x) { dialog("", 0, false, x, 1); dialog("", 0, false, x, -1); };
+        Str first = path_join(dir.c(), "preset-01.q4r");
+        app.headless = false;
+        app.profile.cfg.parse("// Imported profile\r\nseta g_fov \"100\"\r\n");
+        open_tool(MODAL_PRESETS);
+        dialog("Round trip", VK_RETURN);
+        dialog("", VK_ESCAPE);
+        bool wrote = fs_read_text(first.c(), data) && decode_preset(data, loaded) && loaded.name == "Round trip";
+        check(wrote, "Save new uses the preset folder in the scratch data directory");
+        if (wrote) {
+            app.profile.set_int("g_fov", 110);
+            open_tool(MODAL_PRESETS);
+            dialog("", VK_RETURN, true);
+            check(app.modal == MODAL_NONE && app.profile.ivalue("g_fov") == 100, "reopen Presets and load from disk");
+            app.profile.set_int("g_fov", 105);
+            open_tool(MODAL_PRESETS);
+            dialog("round trip", VK_RETURN);
+            check(!fs_exists(path_join(dir.c(), "preset-02.q4r").c()), "duplicate preset names are case insensitive");
+            click(200);
+            dialog("", VK_ESCAPE);
+            Str current;
+            check(fs_read_text(first.c(), current) && current == data, "cancel an update without changing the file");
+            click(200);
+            click(730);
+            check(fs_read_text(first.c(), data) && decode_preset(data, loaded) && loaded.setup.profile.ivalue("g_fov") == 105,
+                  "confirm an update and read the replaced file");
+            click(80);
+            check(fs_exists(first.c()), "delete waits for confirmation");
+            click(730);
+            check(!fs_exists(first.c()) && app.profile.ivalue("g_fov") == 105, "delete only the saved copy");
+            close_tool();
+        }
+        app.headless = true;
+    }
+    app.canvas.bind(0, 0, 0);
+}
+
 int selftest_main(const char* dir) {
     if (!dir || !*dir) return 100;
     Str root = fs_full_path(dir);
@@ -1691,6 +1958,8 @@ int selftest_main(const char* dir) {
 
     // ---- 12. the in-game badge (the game's menus are only read)
     badge_checks(root, found[0]);
+    recovery_checks(in);
+    profile_tools_checks(root);
 
     say("%d passed, %d failed", g_pass, g_fail);
     fs_write_text(path_join(root.c(), "selftest.log").c(), g_log);

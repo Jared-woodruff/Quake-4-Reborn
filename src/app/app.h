@@ -15,10 +15,11 @@
 #include "game/q4mods.h"
 #include "game/q4remaster.h"
 
+static const int MIN_W = 1040, MIN_H = 640;
 enum Page { P_HOME, P_OPTIMIZE, P_DISPLAY, P_GRAPHICS, P_AUDIO, P_CONTROLS, P_GAMEPLAY, P_MODS, P_SETTINGS, P_COUNT };
 enum Policy { POLICY_ASK, POLICY_RESTORE, POLICY_KEEP };
 enum AfterLaunch { AFTER_MINIMIZE, AFTER_KEEP, AFTER_CLOSE };
-enum Modal { MODAL_NONE, MODAL_WELCOME, MODAL_NOTFOUND, MODAL_REPORT, MODAL_CONFIRM, MODAL_ABOUT, MODAL_HARDWARE };
+enum Modal { MODAL_NONE, MODAL_WELCOME, MODAL_NOTFOUND, MODAL_REPORT, MODAL_CONFIRM, MODAL_SHORTCUTS, MODAL_HARDWARE, MODAL_FIND, MODAL_PRESETS };
 
 struct Toast { Str text; u32 col; float t; };
 
@@ -83,7 +84,11 @@ struct App {
     // dirty / autosave
     bool profileDirty = false;
     float saveTimer = 0;
-    Str lastSaved;
+    bool profileSaveFailed = false, optionsSaveFailed = false;
+    bool applyFailed = false, applyAfterPlay = false;
+    bool externalPlay = false;
+    double nextGameCheck = 0;
+    float savedUntil = 0;
 
     // modal dialogs
     int modal = MODAL_NONE;
@@ -117,6 +122,7 @@ struct App {
     BgSlot bgCur, bgNext;
     volatile LONG bgJobBusy = 0;
     int bgJobIndex = -1, bgJobW = 0, bgJobH = 0;
+    float bgJobScale = 1;
     BgSlot bgJobOut;
     HANDLE bgJobThread = 0, bgJobEvent = 0;
     int artIndex = 0;
@@ -124,6 +130,11 @@ struct App {
     bool fading = false;
     Particle particles[90];
     bool particlesInit = false;
+
+    // Find can reveal an advanced row for just this visit to the page.
+    u32 findRow = 0;
+    bool findPending = false, findAdvanced = false;
+    float findUntil = 0;
 
     // misc
     Vec<Toast> toasts;
@@ -140,7 +151,7 @@ struct App {
     Str shotPath;
     Str confirmArg;                   // argument for the confirm action (backup name)
     Vec<Str> backups;                 // launcher settings page: backup list
-    bool backupsLoaded = false;
+    bool backupsLoaded = false, allBackups = false;
 
     // asset packs (Mods page; q4mods.h)
     PackLibrary packs;
@@ -182,8 +193,9 @@ void app_shutdown();
 void app_resize(int w, int h);
 void app_set_dpi(UINT dpi);
 void app_toast(const char* text, u32 col = 0);
-void app_mark_dirty();
-void app_save_now();
+void app_mark_dirty(const char* description, u32 edit = 0);
+bool app_save_now();
+bool app_set_guard(bool enabled);
 void app_refresh_issues();
 void app_launch(const char* game = 0);     // game: a mod folder to start with fs_game; never in headless runs
 // What a Play now would leave out of the extra arguments (q4_launch_args): the
@@ -195,12 +207,12 @@ struct ArgsFit {
     bool open = false;                     // a quote isn't closed
 };
 const ArgsFit& app_extra_args_fit(bool argsChanged = false);
-void app_set_install(const Q4Install& in, bool import);
+bool app_set_install(const Q4Install& in, bool import);
 void app_select_folder();
-void app_import_from_game();
+bool app_import_from_game();
 void app_open_confirm(const char* title, const char* text, const char* ok, int action);
 bool app_title_hit(int x, int y);          // WM_NCHITTEST: inside the draggable title bar
-void app_save_options();
+bool app_save_options();
 void app_report_apply(int mode);           // 0 = per-row choices, 1 = restore all, 2 = keep all
 void app_start_art_sync();                 // headless: decode the art on this thread
 void app_demo_report();                    // --demo-report: sample session report
@@ -250,6 +262,7 @@ void page_mods(const RectF& r);
 void page_launcher(const RectF& r);
 void draw_intel_panel(const RectF& r);
 Str  setting_value_label(const Setting& s, const char* v);
+int page_icon(int p);
 const char* page_title(int p);
 const char* page_subtitle(int p);
 

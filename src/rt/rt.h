@@ -23,6 +23,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <vcruntime_string.h>   // declarations only, implementations in rt.cpp
 #include <stdarg.h>   // header-only (va_list macros); no CRT code is linked
 
 typedef unsigned char      u8;
@@ -41,16 +42,11 @@ inline void operator delete(void*, void*) noexcept {}
 #endif
 
 // ---------------------------------------------------------------- memory
-void* mem_alloc(size_t n);            // never returns null (aborts on OOM)
-void* mem_allocz(size_t n);           // zero-filled
-void* mem_realloc(void* p, size_t n);
+_Ret_notnull_ void* mem_alloc(size_t n);            // never returns null (aborts on OOM)
+_Ret_notnull_ void* mem_allocz(size_t n);           // zero-filled
+_Ret_notnull_ void* mem_realloc(void* p, size_t n);
 void  mem_free(void* p);
-void  rt_fatal(const char* msg);      // message box + ExitProcess
-
-extern "C" void* __cdecl memset(void* d, int c, size_t n);
-extern "C" void* __cdecl memcpy(void* d, const void* s, size_t n);
-extern "C" void* __cdecl memmove(void* d, const void* s, size_t n);
-extern "C" int   __cdecl memcmp(const void* a, const void* b, size_t n);
+[[noreturn]] void rt_fatal(const char* msg);      // message box + ExitProcess
 
 template <class T> inline T&& mv(T& x) { return static_cast<T&&>(x); }
 template <class T> inline T rt_min(T a, T b) { return a < b ? a : b; }
@@ -152,7 +148,9 @@ struct Vec {
     }
     void reserve(int c) {
         if (c <= cap) return;
-        int nc = cap ? cap * 2 : 8;
+        const int limit = (int)(0x7FFFFFFFu / sizeof(T));
+        if (c > limit) rt_fatal("The requested array is too large.");
+        int nc = cap > limit / 2 ? c : cap ? cap * 2 : 8;
         if (nc < c) nc = c;
         T* nd = (T*)mem_alloc(sizeof(T) * nc);
         for (int i = 0; i < n; i++) { new (&nd[i]) T(mv(d[i])); d[i].~T(); }
@@ -230,7 +228,7 @@ struct Str {
     int len() const { return n; }
     bool empty() const { return n == 0; }
     void clear() { n = 0; if (p) p[0] = 0; }
-    void reserve(int c);
+    _Post_satisfies_(p != nullptr) void reserve(int c);
     Str& append(const char* s, int len = -1);
     Str& append_char(char ch) { char b[2] = { ch, 0 }; return append(b, 1); }
     Str& operator+=(const char* s) { return append(s); }

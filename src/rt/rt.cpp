@@ -8,17 +8,17 @@ extern "C" int _fltused = 0;
 // ============================================================ compiler helpers
 #pragma function(memset, memcpy, memcmp, memmove)
 
-extern "C" void* __cdecl memset(void* d, int c, size_t n) {
+extern "C" _Use_decl_annotations_ void* __cdecl memset(void* d, int c, size_t n) {
     __stosb((unsigned char*)d, (unsigned char)c, n);
     return d;
 }
 
-extern "C" void* __cdecl memcpy(void* d, const void* s, size_t n) {
+extern "C" _Use_decl_annotations_ void* __cdecl memcpy(void* d, const void* s, size_t n) {
     __movsb((unsigned char*)d, (const unsigned char*)s, n);
     return d;
 }
 
-extern "C" void* __cdecl memmove(void* d, const void* s, size_t n) {
+extern "C" _Use_decl_annotations_ void* __cdecl memmove(void* d, const void* s, size_t n) {
     unsigned char* dp = (unsigned char*)d;
     const unsigned char* sp = (const unsigned char*)s;
     if (dp == sp || n == 0) return d;
@@ -31,7 +31,7 @@ extern "C" void* __cdecl memmove(void* d, const void* s, size_t n) {
     return d;
 }
 
-extern "C" int __cdecl memcmp(const void* a, const void* b, size_t n) {
+extern "C" _Use_decl_annotations_ int __cdecl memcmp(const void* a, const void* b, size_t n) {
     const unsigned char* x = (const unsigned char*)a;
     const unsigned char* y = (const unsigned char*)b;
     for (size_t i = 0; i < n; i++)
@@ -194,24 +194,24 @@ static HANDLE heap() {
     return g_heap;
 }
 
-void rt_fatal(const char* msg) {
+[[noreturn]] void rt_fatal(const char* msg) {
     MessageBoxA(0, msg, "Quake 4 Reborn", MB_OK | MB_ICONERROR);
     ExitProcess(3);
 }
 
-void* mem_alloc(size_t n) {
+_Use_decl_annotations_ void* mem_alloc(size_t n) {
     void* p = HeapAlloc(heap(), 0, n ? n : 1);
     if (!p) rt_fatal("Out of memory.");
     return p;
 }
 
-void* mem_allocz(size_t n) {
+_Use_decl_annotations_ void* mem_allocz(size_t n) {
     void* p = HeapAlloc(heap(), HEAP_ZERO_MEMORY, n ? n : 1);
     if (!p) rt_fatal("Out of memory.");
     return p;
 }
 
-void* mem_realloc(void* p, size_t n) {
+_Use_decl_annotations_ void* mem_realloc(void* p, size_t n) {
     if (!p) return mem_alloc(n);
     void* q = HeapReAlloc(heap(), 0, p, n ? n : 1);
     if (!q) rt_fatal("Out of memory.");
@@ -645,9 +645,10 @@ Str str_from_float(float v, int maxDecimals) {
 Str str_from_int(int v) { return Str::fmt("%d", v); }
 
 // ============================================================ Str
-void Str::reserve(int c) {
-    if (c + 1 <= cap) return;
-    int nc = cap ? cap * 2 : 16;
+_Use_decl_annotations_ void Str::reserve(int c) {
+    if (c < 0 || c > 0x7FFFFFFE) rt_fatal("The requested text is too large.");
+    if (c < cap) return;
+    int nc = cap > 0x3FFFFFFF ? c + 1 : cap ? cap * 2 : 16;
     if (nc < c + 1) nc = c + 1;
     p = (char*)mem_realloc(p, nc);
     cap = nc;
@@ -656,7 +657,8 @@ void Str::reserve(int c) {
 Str& Str::append(const char* s, int len) {
     if (!s) s = "";
     if (len < 0) len = str_len(s);
-    if (s >= p && s < p + cap && p) {   // appending from self
+    if (len > 0x7FFFFFFE - n) rt_fatal("The requested text is too large.");
+    if (p && s >= p && s < p + cap) {   // appending from self
         Str tmp(s, len);
         return append(tmp.p, tmp.n);
     }
@@ -670,7 +672,7 @@ Str& Str::append(const char* s, int len) {
 Str Str::sub(int start, int len) const {
     if (start < 0) start = 0;
     if (start > n) start = n;
-    if (len < 0 || start + len > n) len = n - start;
+    if (len < 0 || len > n - start) len = n - start;
     return Str(c() + start, len);
 }
 

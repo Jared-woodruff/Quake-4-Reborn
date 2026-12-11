@@ -333,16 +333,19 @@ bool sys_open_files(HWND owner, const char* title, const char* filterName, const
 
 bool sys_copy_to_clipboard(HWND owner, const char* utf8) {
     if (!OpenClipboard(owner)) return false;
-    EmptyClipboard();
+    bool ok = false;
     WBuf w(utf8);
     int n = wstr_len(w.c()) + 1;
     HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, n * sizeof(wchar_t));
     if (h) {
         void* p = GlobalLock(h);
-        memcpy(p, w.c(), n * sizeof(wchar_t));
-        GlobalUnlock(h);
-        if (!SetClipboardData(CF_UNICODETEXT, h)) GlobalFree(h);
+        if (p) {
+            memcpy(p, w.c(), n * sizeof(wchar_t));
+            GlobalUnlock(h);
+            ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, h);
+        }
+        if (!ok) GlobalFree(h);
     }
     CloseClipboard();
-    return h != 0;
+    return ok;
 }

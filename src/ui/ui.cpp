@@ -1,4 +1,5 @@
 #include "ui/ui.h"
+#include "core/sys.h"
 
 UI ui;
 
@@ -36,6 +37,7 @@ void UI::begin_frame(Canvas* canvas, float frameDt) {
     time += frameDt;
     hot = hotNext;
     hotNext = 0;
+    visibleFocus = visibleCapture = 0;
     cursor = 0;
     animating = false;
     layer = 0;
@@ -197,6 +199,28 @@ void ui_icon(int icon, const RectF& r, u32 col) {
     Canvas& c = *ui.c;
     float t = rt_max(1.5f, r.w * 0.09f);
     switch (icon) {
+    case IC_SEARCH:
+        c.arc(r.x + r.w * 0.41f, r.y + r.h * 0.41f, r.w * 0.32f, t, 0, 6.29f, col);
+        ln(r, 0.65f, 0.65f, 0.95f, 0.95f, t * 1.35f, col);
+        break;
+    case IC_PRESETS: {
+        static const float p[] = { 0, 0.26f, 0.5f, 0.03f, 1, 0.26f, 0.5f, 0.5f };
+        poly(r, p, 4, col);
+        for (float y = 0.48f; y < 0.8f; y += 0.23f) {
+            ln(r, 0.04f, y, 0.5f, y + 0.22f, t, col);
+            ln(r, 0.5f, y + 0.22f, 0.96f, y, t, col);
+        }
+    } break;
+    case IC_STAR: {
+        static const float p[] = { 0.5f, 0, 0.65f, 0.32f, 1, 0.38f, 0.74f, 0.62f, 0.81f, 0.97f,
+                                   0.5f, 0.8f, 0.19f, 0.97f, 0.26f, 0.62f, 0, 0.38f, 0.35f, 0.32f };
+        poly(r, p, 10, col);
+    } break;
+    case IC_REDO: {
+        c.arc(r.cx(), r.cy(), r.w * 0.34f, t, -0.96f, 3.64f, col);
+        static const float p[] = { 0.66f, 0.12f, 0.98f, 0.2f, 0.78f, 0.46f };
+        poly(r, p, 3, col);
+    } break;
     case IC_HOME: {
         static const float p[] = { 0.03f,0.45f, 0.5f,0.06f, 0.97f,0.45f, 0.84f,0.45f, 0.84f,0.90f,
                                    0.60f,0.90f, 0.60f,0.61f, 0.40f,0.61f, 0.40f,0.90f, 0.16f,0.90f, 0.16f,0.45f };
@@ -494,7 +518,7 @@ bool ui_slider(u32 id, const RectF& r, float* v, float minv, float maxv, float s
     float kx = track.x + track.w * t, ky = track.cy(), s = ui.s;
     c.fill_grad_h(RectF(track.x, track.y, track.w * t, track.h), th::accentLo, th::accent);
     for (int i = 0; i <= 10; i++)
-        c.fill_rect(RectF(f_floor(track.x + track.w * i * 0.1f), track.b() + 3 * s, 1, (i % 5 ? 2 : 4) * s), th::lineStrong);
+        c.fill_rect(RectF(f_floor(track.x + track.w * i * 0.1f), track.b() + 3 * s, 1, ((i % 5) ? 2 : 4) * s), th::lineStrong);
     RectF knob(kx - 5 * s, ky - 9 * s, 10 * s, 18 * s);
     c.fill_chamfer(knob.inset(-s), 3 * s, th::bg);
     c.fill_chamfer_grad_v(knob, 2 * s, col_lerp(th::accentHi, th::text, ht), th::accent);
@@ -540,7 +564,7 @@ bool ui_segmented(u32 id, const RectF& r, const char* const* labels, int n, int*
 bool ui_dropdown(u32 id, const RectF& r, const Vec<Str>& items, int* sel, const char* placeholder) {
     bool changed = false;
     if (ui.popupResultId == id) {
-        if (ui.popupResult >= 0 && ui.popupResult != *sel) { *sel = ui.popupResult; changed = true; }
+        if (ui.popupResult >= 0 && ui.popupResult < items.n && ui.popupResult != *sel) { *sel = ui.popupResult; changed = true; }
         ui.popupResultId = 0;
         ui.popupResult = -1;
     }
@@ -591,62 +615,128 @@ static int utf8_next(const Str& s, int i) {
     return i;
 }
 
-bool ui_textbox(u32 id, const RectF& r, Str* s, int maxLen, bool q4colors, const char* placeholder) {
+static int word_edge(const Str& text, int i, bool forward) {
+    if (forward) {
+        while (i < text.len() && text[i] != ' ') i = utf8_next(text, i);
+        while (i < text.len() && text[i] == ' ') i++;
+    } else {
+        while (i > 0 && text[i - 1] == ' ') i--;
+        while (i > 0 && text[i - 1] != ' ') i = utf8_prev(text, i);
+    }
+    return i;
+}
+
+static Str pasted_line(bool allowQuotes) {
+    Str clean;
+    if (!ui.clipboardOwner || !OpenClipboard(ui.clipboardOwner)) return clean;
+    HANDLE data = GetClipboardData(CF_UNICODETEXT);
+    const wchar_t* w = data ? (const wchar_t*)GlobalLock(data) : 0;
+    if (w) {
+        Str paste = str_from_wide(w);
+        GlobalUnlock(data);
+        for (int i = 0; i < paste.len(); i++)
+            if ((u8)paste[i] >= 32 && (allowQuotes || paste[i] != '"')) clean += paste[i];
+    }
+    CloseClipboard();
+    return clean;
+}
+
+bool ui_textbox(u32 id, const RectF& r, Str* s, int maxLen, bool q4colors, const char* placeholder, bool allowQuotes) {
     bool hov = ui.hover(r);
     if (hov) { ui.hotNext = id; ui.cursor = 2; }
+    Font* f = fm(16);
+    RectF tr(r.x + 12 * ui.s, r.y, r.w - 24 * ui.s, r.h);
     bool changed = false;
-    if (hov && ui.in.pressed[0] && ui.focus != id) { ui.focus = id; ui.caret = s->len(); ui.caretTime = ui.time; }
-    else if (ui.in.pressed[0] && !hov && ui.focus == id) ui.focus = 0;
+    bool press = hov && ui.in.pressed[0];
+    if (press) { ui.focus = ui.active = id; ui.caretTime = ui.time; }
+    else if (ui.in.pressed[0] && ui.focus == id) ui.focus = 0;
     bool focused = ui.focus == id;
     if (focused) {
+        ui.visibleFocus = id;
         ui.animating = true;
-        if (ui.caret > s->len()) ui.caret = s->len();
-        for (int i = 0; i < ui.in.chars.n; i++) {
-            u32 ch = ui.in.chars[i];
-            if (ch == 0x16) {   // Ctrl+V
-                if (OpenClipboard(0)) {
-                    HANDLE hdl = GetClipboardData(CF_UNICODETEXT);
-                    const wchar_t* w = hdl ? (const wchar_t*)GlobalLock(hdl) : 0;
-                    if (w) {
-                        Str paste = str_from_wide(w);
-                        GlobalUnlock(hdl);
-                        Str clean;
-                        for (int k = 0; k < paste.len(); k++) if ((u8)paste[k] >= 32 && paste[k] != '"') clean.append_char(paste[k]);
-                        Str ns = s->sub(0, ui.caret) + clean + s->sub(ui.caret);
-                        if (ns.len() > maxLen) ns.truncate(maxLen);
-                        ui.caret = rt_min(ui.caret + clean.len(), ns.len());
-                        *s = ns;
-                        changed = true;
-                    }
-                    CloseClipboard();
-                }
-                continue;
-            }
-            if (ch < 32 || ch == '"' || ch == 127) continue;
-            char buf[5];
-            int n = 0;
-            if (ch < 0x80) buf[n++] = (char)ch;
-            else if (ch < 0x800) { buf[n++] = (char)(0xC0 | (ch >> 6)); buf[n++] = (char)(0x80 | (ch & 63)); }
-            else { buf[n++] = (char)(0xE0 | (ch >> 12)); buf[n++] = (char)(0x80 | ((ch >> 6) & 63)); buf[n++] = (char)(0x80 | (ch & 63)); }
-            buf[n] = 0;
-            if (s->len() + n > maxLen) continue;
-            *s = s->sub(0, ui.caret) + buf + s->sub(ui.caret);
-            ui.caret += n;
-            changed = true;
+        if (ui.editing != id) {
+            ui.editing = id;
+            ui.anchor = ui.caret = press ? 0 : s->len();
         }
+        ui.caret = rt_clamp(ui.caret, 0, s->len());
+        ui.anchor = rt_clamp(ui.anchor, 0, s->len());
+        if (press || (ui.active == id && ui.in.down[0])) {
+            float mx = ui.in.mx - tr.x + rt_max(0.0f, text_width(f, s->sub(0, ui.caret).c()) + 2 * ui.s - tr.w);
+            int at = 0;
+            float last = 0;
+            while (at < s->len()) {
+                int next = utf8_next(*s, at);
+                float w = text_width(f, s->sub(0, next).c());
+                if (mx < (last + w) * 0.5f) break;
+                last = w;
+                at = next;
+            }
+            ui.caret = at;
+            if (press) ui.anchor = at;
+        }
+        auto replace = [&](Str insert) {
+            int start = rt_min(ui.caret, ui.anchor), end = rt_max(ui.caret, ui.anchor);
+            int room = rt_max(0, maxLen - (s->len() - (end - start)));
+            if (insert.len() > room) {
+                while (room && ((u8)insert[room] & 0xC0) == 0x80) room--;
+                if (!room) return;
+                insert.truncate(room);
+            }
+            if (insert.empty() && start == end) return;
+            *s = s->sub(0, start) + insert + s->sub(end);
+            ui.anchor = ui.caret = start + insert.len();
+            ui.caretTime = ui.time;
+            changed = true;
+        };
         for (int i = 0; i < ui.in.keys.n; i++) {
             const KeyEvent& k = ui.in.keys[i];
             if (!k.down) continue;
+            ui.caretTime = ui.time;
+            if (k.ctrl && k.vk == 'A') { ui.anchor = 0; ui.caret = s->len(); continue; }
+            if (k.ctrl && k.vk == 'V') {
+                Str paste = pasted_line(allowQuotes);
+                if (!paste.empty()) replace(mv(paste));
+                continue;
+            }
+            if (k.ctrl && (k.vk == 'X' || k.vk == 'C') && ui.clipboardOwner && ui.anchor != ui.caret) {
+                int a = rt_min(ui.anchor, ui.caret), b = rt_max(ui.anchor, ui.caret);
+                if (sys_copy_to_clipboard(ui.clipboardOwner, s->sub(a, b - a).c()) && k.vk == 'X') replace(Str());
+                continue;
+            }
+            if (k.vk == VK_BACK || k.vk == VK_DELETE) {
+                bool forward = k.vk == VK_DELETE;
+                if (ui.caret == ui.anchor)
+                    ui.anchor = k.ctrl ? word_edge(*s, ui.caret, forward) :
+                                forward ? utf8_next(*s, ui.caret) : utf8_prev(*s, ui.caret);
+                replace(Str());
+                continue;
+            }
             switch (k.vk) {
-            case VK_BACK: if (ui.caret > 0) { int p = utf8_prev(*s, ui.caret); *s = s->sub(0, p) + s->sub(ui.caret); ui.caret = p; changed = true; } break;
-            case VK_DELETE: if (ui.caret < s->len()) { int nx = utf8_next(*s, ui.caret); *s = s->sub(0, ui.caret) + s->sub(nx); changed = true; } break;
-            case VK_LEFT: ui.caret = utf8_prev(*s, ui.caret); break;
-            case VK_RIGHT: ui.caret = utf8_next(*s, ui.caret); break;
+            case VK_LEFT: case VK_RIGHT: {
+                bool forward = k.vk == VK_RIGHT;
+                if (!k.shift && ui.anchor != ui.caret)
+                    ui.caret = forward ? rt_max(ui.anchor, ui.caret) : rt_min(ui.anchor, ui.caret);
+                else ui.caret = k.ctrl ? word_edge(*s, ui.caret, forward) :
+                                forward ? utf8_next(*s, ui.caret) : utf8_prev(*s, ui.caret);
+            } break;
             case VK_HOME: ui.caret = 0; break;
             case VK_END: ui.caret = s->len(); break;
             case VK_RETURN: case VK_ESCAPE: case VK_TAB: ui.focus = 0; break;
+            default: continue;
             }
-            ui.caretTime = ui.time;
+            if (!k.shift) ui.anchor = ui.caret;
+        }
+        for (int i = 0; i < ui.in.chars.n; i++) {
+            u32 ch = ui.in.chars[i];
+            if (ch < 32 || (!allowQuotes && ch == '"') || ch == 127 || ch > 0x10FFFF || (ch >= 0xD800 && ch < 0xE000)) continue;
+            wchar_t w[3] = {};
+            if (ch < 0x10000) w[0] = (wchar_t)ch;
+            else {
+                ch -= 0x10000;
+                w[0] = (wchar_t)(0xD800 + (ch >> 10));
+                w[1] = (wchar_t)(0xDC00 + (ch & 1023));
+            }
+            replace(str_from_wide(w));
         }
     }
     Canvas& c = *ui.c;
@@ -654,13 +744,15 @@ bool ui_textbox(u32 id, const RectF& r, Str* s, int maxLen, bool q4colors, const
     float ht = ui.approach(id, 0, (hov || focused) ? 1.0f : 0.0f, 14);
     c.fill_chamfer(r, cut, rgba(0, 0, 0, 110), 0x5);
     c.stroke_chamfer(r, cut, 1, focused ? th::accent : col_lerp(th::lineStrong, th::accentLo, ht), 0x5);
-    Font* f = fm(16);
-    RectF tr(r.x + 12 * ui.s, r.y, r.w - 24 * ui.s, r.h);
     c.push_clip(tr.inset(0, 2));
     float baseY = f_floor(tr.cy() + f->capHeight * 0.5f + 0.5f) - f->ascent;
     float caretX = focused ? text_width(f, s->sub(0, ui.caret).c()) : 0;
     float left = tr.x - rt_max(0.0f, caretX + 2 * ui.s - tr.w);
-    if (s->empty() && !focused && placeholder) draw_text(c, f, tr.x, baseY, placeholder, th::textFaint);
+    if (focused && ui.anchor != ui.caret) {
+        float ax = text_width(f, s->sub(0, ui.anchor).c());
+        c.fill_rect(RectF(left + rt_min(ax, caretX), tr.cy() - 11 * ui.s, f_abs(ax - caretX), 22 * ui.s), col_alpha(th::accent, 0.27f));
+    }
+    if (s->empty() && placeholder) draw_text(c, f, tr.x + (focused ? 3 * ui.s : 0), baseY, placeholder, th::textFaint);
     else if (q4colors && !focused) draw_text_q4(c, f, tr.x, baseY, s->c(), th::text);
     else draw_text(c, f, left, baseY, s->c(), th::text);
     if (focused && f_fmod(ui.time - ui.caretTime, 1.0f) < 0.55f) {
@@ -684,6 +776,7 @@ bool ui_keyslot(u32 id, const RectF& r, const char* key, Str& out) {
     bool click = !capturing && button_logic(id, r, true, hov);
     if (capturing) hov = true;
     if (click) { ui.capturing = id; ui.focus = 0; }
+    if (ui.capturing == id) ui.visibleCapture = id;
     bool cleared = !capturing && hov && ui.in.pressed[1];
     float ht = ui.approach(id, 0, hov ? 1.0f : 0.0f, 14);
     if (capturing) {
@@ -707,7 +800,7 @@ bool ui_keyslot(u32 id, const RectF& r, const char* key, Str& out) {
 // ============================================================ scrolling
 float ui_scroll_begin(u32 id, const RectF& view, float* pos, float contentH) {
     float maxs = rt_max(0.0f, contentH - view.h);
-    float& target = ui.anim(id, 1, *pos);
+    float target = ui.anim(id, 1, *pos);
     if (ui.mouse_in(view) && !(ui.modal && ui.layer == 0) && !ui.popupId && ui.in.wheel != 0) {
         target -= ui.in.wheel * 70 * ui.s;
         ui.in.wheel = 0;
@@ -726,6 +819,7 @@ float ui_scroll_begin(u32 id, const RectF& view, float* pos, float contentH) {
         if (f_abs(*pos - target) > 0.3f) ui.animating = true; else *pos = target;
         *pos = rt_clamp(*pos, 0.0f, maxs);
     }
+    ui.anim(id, 1) = target;   // grabbing the thumb can reallocate the animation table
     ui.c->push_clip(view);
     UI::Scroll sc = { id, view, pos, contentH };
     ui.scrollStack.push(sc);
@@ -756,6 +850,14 @@ void ui_scroll_end() {
 
 // ============================================================ popups
 void UI::end_frame() {
+    // A scrolled-out or replaced widget cannot keep swallowing shortcuts.
+    if (focus != visibleFocus) focus = 0;
+    if (!focus) editing = 0;
+    if (capturing != visibleCapture) capturing = 0;
+    if (!in.down[0]) active = 0;
+    // A result is for the immediately following draw only.
+    popupResultId = 0;
+    popupResult = -1;
     if (!popupId || !popupVisible || !popupItems.n) { popupId = 0; popupRect = RectF(); return; }
     Canvas& cv = *c;
     float itemH = 30 * s;

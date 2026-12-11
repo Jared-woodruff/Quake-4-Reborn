@@ -13,8 +13,7 @@ static BOOL CALLBACK find_game_window(HWND h, LPARAM lp) {
     GetWindowThreadProcessId(h, &pid);
     if (pid != c->pid || !IsWindowVisible(h)) return TRUE;
     wchar_t cls[64];
-    GetClassNameW(h, cls, COUNTOF(cls));
-    if (lstrcmpiW(cls, L"QUAKE4") == 0) { c->found = h; return FALSE; }
+    if (GetClassNameW(h, cls, COUNTOF(cls)) && str_from_wide(cls).ieq("QUAKE4")) { c->found = h; return FALSE; }
     RECT r;
     if (!c->found && GetWindowRect(h, &r) && r.right - r.left >= 640 && r.bottom - r.top >= 400) c->found = h;
     return TRUE;

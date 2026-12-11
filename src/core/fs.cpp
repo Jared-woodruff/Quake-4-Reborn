@@ -23,7 +23,7 @@ bool fs_read_text(const char* path, Str& out) {
     Vec<u8> b;
     if (!fs_read(path, b)) { out.clear(); return false; }
     int skip = (b.n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) ? 3 : 0;   // UTF-8 BOM
-    out = Str((const char*)b.d + skip, b.n - skip);
+    out = b.n ? Str((const char*)b.d + skip, b.n - skip) : Str();
     return true;
 }
 
@@ -38,23 +38,32 @@ static bool write_all(HANDLE h, const void* data, int n) {
     return true;
 }
 
+// Use a fresh sibling for each write. A previous crash, or a second process
+// writing the same file, must never make us truncate somebody else's temp.
+static Str temporary_name(const char* path) {
+    static volatile LONG serial = 0;
+    return Str::fmt("%s.%u-%u.tmp", path, GetCurrentProcessId(), (unsigned)InterlockedIncrement(&serial));
+}
+
 bool fs_write(const char* path, const void* data, int n) {
-    Str tmp = Str(path) + ".q4r-tmp";
+    Str tmp = temporary_name(path);
     WBuf wtmp(tmp), wpath(path);
-    HANDLE h = CreateFileW(wtmp, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    HANDLE h = CreateFileW(wtmp, GENERIC_WRITE, 0, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
     if (h == INVALID_HANDLE_VALUE) return false;
-    bool ok = write_all(h, data, n);
-    FlushFileBuffers(h);
+    bool ok = write_all(h, data, n) && FlushFileBuffers(h);
+    DWORD error = ok ? ERROR_SUCCESS : GetLastError();
     CloseHandle(h);
-    if (!ok) { DeleteFileW(wtmp); return false; }
-    if (fs_exists(path) && fs_is_readonly(path)) fs_clear_readonly(path);
-    if (!MoveFileExW(wtmp, wpath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        // Fallback for file systems that refuse the rename (e.g. some network shares).
-        BOOL copied = CopyFileW(wtmp, wpath, FALSE);
-        DeleteFileW(wtmp);
-        return copied != 0;
+    if (ok) {
+        DWORD attrs = GetFileAttributesW(wpath);
+        bool locked = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY);
+        if (locked) fs_clear_readonly(path);
+        // Never fall back to copying over the only good version in place.
+        ok = MoveFileExW(wtmp, wpath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        if (!ok) error = GetLastError();
+        if (locked) SetFileAttributesW(wpath, ok ? FILE_ATTRIBUTE_READONLY : attrs);
     }
-    return true;
+    if (!ok) { DeleteFileW(wtmp); SetLastError(error); }
+    return ok;
 }
 
 bool fs_write_text(const char* path, const Str& s) { return fs_write(path, s.c(), s.len()); }
@@ -126,8 +135,8 @@ bool fs_clear_readonly(const char* path) {
 }
 
 bool fs_dir_writable(const char* dir) {
-    Str probe = path_join(dir, ".q4r-write-test");
-    HANDLE h = CreateFileW(WBuf(probe), GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+    Str probe = temporary_name(path_join(dir, ".q4r-write-test").c());
+    HANDLE h = CreateFileW(WBuf(probe), GENERIC_WRITE, 0, 0, CREATE_NEW,
                            FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, 0);
     if (h == INVALID_HANDLE_VALUE) return false;
     CloseHandle(h);

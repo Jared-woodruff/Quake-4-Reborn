@@ -191,7 +191,7 @@ build\Quake4Reborn.exe --data <dir> --screenshot shot.png --page graphics --fram
 | `--selftest <dir>` | run the self-test, see above |
 | `--screenshot <file.png>` | render to a PNG without a window |
 | `--page <name>` | `home`, `optimize`, `display`, `graphics`, `audio`, `controls`, `gameplay`, `mods` or `launcher` |
-| `--modal <name>` | `none`, `welcome`, `notfound`, `confirm`, `report`, or a sample hardware change: `newdisplay`, `newgpu`, `newhardware` |
+| `--modal <name>` | `none`, `welcome`, `notfound`, `confirm`, `help`, `find`, `presets`, `report`, or a sample hardware change: `newdisplay`, `newgpu`, `newhardware` |
 | `--demo-report` | show the after-play report with sample changes |
 | `--frames N` | frames to run before the picture is taken (default 30) |
 | `--size WxH`, `--scale S` | window size, and DPI scale (1.5 = 144 DPI) |
@@ -214,6 +214,7 @@ Positions are in 96-DPI units, so they work at any `--scale`:
 | `mouse=x,y` | put the pointer there |
 | `click` | press and release the left button |
 | `key=vk[,ctrl,shift]` | send a decimal Windows virtual-key code with optional modifier flags. For Ctrl+3 use `key=51,1` |
+| `text=string` | type into the focused input, for example `--modal find --script "2:text=mouse;4:key=68,1"` to search and pin |
 | `wheel=n` | turn the mouse wheel n notches (positive is up) |
 | `page=name`, `modal=name` | switch page, open a dialog |
 | `hide`, `show` | hide or show the pointer |

@@ -92,9 +92,10 @@ def main():
 
     body = notes + (
         "\n\n### Download\n\n"
-        "**%s**: unzip it anywhere and run `Quake4Reborn.exe`. "
-        "Windows XP SP3 to Windows 11, 32-bit or 64-bit; no installer, nothing else to install.\n\n"
-        "SHA-256: `%s`\n" % (name, sha))
+        "Extract **%s** anywhere and run `Quake4Reborn.exe`. "
+        "The launcher runs on 32-bit and 64-bit Windows XP SP3 through Windows 11. "
+        "You need an installed copy of Quake 4.\n\n"
+        "**ZIP SHA-256**  \n`%s`\n" % (name, sha))
     with open(os.path.join(OUT, "notes.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(body)
 

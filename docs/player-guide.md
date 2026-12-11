@@ -2,7 +2,7 @@
 
 # Player guide
 
-[First launch](#first-launch) · [Settings](#settings) · [Settings Guard](#settings-guard) · [Optimize](#optimize) · [Asset packs](#asset-packs) · [Remaster textures](#remaster-textures) · [Full mods](#full-mods) · [Backups](#files-and-backups) · [Troubleshooting](#troubleshooting)
+[First launch](#first-launch) · [Settings](#settings) · [Find](#find-and-pin) · [Presets](#presets) · [Settings Guard](#settings-guard) · [Optimize](#optimize) · [Asset packs](#asset-packs) · [Remaster textures](#remaster-textures) · [Full mods](#full-mods) · [Backups](#files-and-backups) · [Troubleshooting](#troubleshooting)
 
 ## First launch
 
@@ -22,7 +22,7 @@ On Home, the line under **Play Quake 4** shows what you'll use now. The line und
 - Use your own copy of Quake 4, preferably patched to **1.4.2 or later**. Development began with GOG 1.4.3.
 - The 32-bit launcher targets **Windows XP SP3, Vista, 7, 8, 8.1, 10 and 11**, on 32-bit or 64-bit systems with SSE. It needs no separate runtime. The standard build includes an [XP compatibility check](../tools/check_xp.py). Hands-on testing has focused on Windows 11.
 - [Remaster Textures](#remaster-textures) has additional requirements. You can use the rest of the launcher without Real-ESRGAN.
-- Windows may flag an unsigned download. The release page lists a SHA-256 checksum for the ZIP. To compare it in PowerShell, run `Get-FileHash .\Quake4Reborn-1.1.0.zip` from the download folder, substituting the filename you downloaded. If it differs, discard the ZIP.
+- Windows may flag an unsigned download. The release page lists a SHA-256 checksum for the ZIP. To compare it in PowerShell, run `Get-FileHash .\Quake4Reborn-1.2.0.zip` from the download folder, substituting the filename you downloaded. If it differs, discard the ZIP.
 
 </details>
 
@@ -41,7 +41,7 @@ Hover over a setting to see **Intel**. It shows the game's default, Reborn's rec
 | [Gameplay](media/screens/gameplay.jpg) | HUD, crosshair, weapon position and multiplayer name. |
 | [Launcher](media/screens/launcher.jpg) | Backups, guard policy, the in-game badge, animations, advanced settings and extra launch arguments. |
 
-**Keyboard shortcuts** work while browsing. Use **Ctrl+1** through **Ctrl+9** in sidebar order, or **Ctrl+Tab** and **Ctrl+Shift+Tab** to cycle. Use the arrows, **Home** or **End** in an open list and press **Enter** to choose. **Esc** closes the list or returns to Home.
+Press **F1** or choose **Help** in the title bar to open the [keyboard shortcut guide](media/screens/shortcuts.jpg). Use **Ctrl+1** through **Ctrl+9** in sidebar order, or **Ctrl+Tab** and **Ctrl+Shift+Tab** to cycle. Use the arrows, **Home** or **End** in an open list and press **Enter** to choose. **Esc** closes the list or returns to Home.
 
 <details>
 <summary><b>Watch a tour of the settings pages</b></summary>
@@ -49,6 +49,37 @@ Hover over a setting to see **Intel**. It shows the game's default, Reborn's rec
 ![A pointer moves between Display, Graphics, Controls, Gameplay and Launcher, pausing on one example setting per page.](media/screens/tour.gif)
 
 </details>
+
+Reborn saves automatically after you finish a change. **Ctrl+S** saves immediately. If you see **Retry save**, check the game and launcher folders for free space and write access, then select it to retry. Keep the launcher open until the save finishes.
+
+In a text field, drag to select or hold **Shift** and press the arrow keys. **Ctrl+A** selects everything. **Ctrl+C**, **Ctrl+X** and **Ctrl+V** copy, cut and paste. Extra Arguments preserves quotes around values that contain spaces.
+
+## Find and pin
+
+Choose **Find** or press **Ctrl+F**. Try `FOV`, `r_multiSamples`, `mouse` or a bound key like `Space`. Each result shows its page and current value. Select one with the arrow keys and press **Enter** to jump there. An advanced result reveals the extra controls for that visit only.
+
+Click a star or press **Ctrl+D** to pin or unpin a result. Pins come first when you reopen Find. Choose **Pinned** to filter the list to your favourites. **Esc** closes Find.
+
+![Find shows mouse settings and current values with Mouse Sensitivity pinned.](media/screens/find.jpg)
+
+## Presets
+
+Open **Presets** with **Ctrl+P**. To compare two setups, start by saving the one you already like.
+
+1. Enter a name such as `Campaign` and press **Enter** or **Save new**. Reborn saves your game settings, window mode and key bindings together. Mods and launcher preferences stay separate.
+2. Try **Max out** or make a few changes. Save a second preset if you want to keep both.
+3. Select the original preset to review the differences. If the keys differ, clear **Include bindings** to keep your current controls.
+4. Choose **Load preset** or press **Ctrl+Enter**. The usual autosave applies your changes.
+
+![The Windowed preset compares display settings and two changed bindings. The Include bindings box is checked.](media/screens/presets.jpg)
+
+**Update** replaces the selected preset with all current settings and keys. **Delete** removes the saved copy. Both ask for confirmation. You can keep up to 32 presets in the launcher data folder.
+
+### Undo and redo
+
+Use the title bar or press **Ctrl+Z** to undo a change. **Ctrl+Y** or **Ctrl+Shift+Z** redoes it. One slider drag, a preset load, **Fix all** or **Max out** each take one step. Finish editing a text field or assigning a key before using the shortcuts.
+
+Reborn keeps up to 32 edits to game settings during each run. Switching game folders, re-importing, restoring a backup or accepting a session report clears the history. For earlier sessions, use [Config Backups](#files-and-backups). Undo covers changes to the active game settings and bindings. It cannot recover a deleted or overwritten preset.
 
 ## Settings Guard
 
@@ -154,7 +185,7 @@ Follow the mod author's installation instructions, then use Reborn to launch it.
 
 Open **Launcher → Launcher Data → Open folder**. By default your data lives in `%APPDATA%\Quake 4 Reborn`. A `portable.txt` file or a `Q4R-Data` directory beside the executable selects portable mode and stores the data in `Q4R-Data`.
 
-To undo a change, open **Launcher → Config Backups**. Select **Restore** beside a date or **Original config**. Reborn backs up the current config first, then makes the restored copy your launcher profile.
+To undo a change, open **Launcher → Config Backups**. Choose **Show older backups** to see more than the eight most recent entries. Select **Restore** beside a date or **Original config**. Reborn backs up the current config first, then makes the restored copy your launcher profile.
 
 <details>
 <summary><b>Where each file lives</b></summary>
@@ -162,6 +193,7 @@ To undo a change, open **Launcher → Config Backups**. Select **Restore** besid
 **Settings and history**
 
 - `profile.cfg` holds your settings and bindings.
+- `presets\` contains named setups. Your pinned shortcuts live in `launcher.ini`.
 - `snapshot.cfg` records the game config as Reborn last wrote it.
 - `snapshot-mod.cfg` and `snapshot-game.txt` record the last mod's config and folder name.
 - `backups\` contains dated copies, `Quake4Config-original.cfg` and a folder for each mod.

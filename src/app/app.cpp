@@ -1,6 +1,7 @@
 // app.cpp - launcher state, persistence, launch/session flow, background art,
 // window chrome, dialogs and toasts.
 #include "app/app.h"
+#include "app/tools.h"
 #include "core/prof.h"
 #include "core/fs.h"
 #include "core/log.h"
@@ -19,8 +20,11 @@ static float nav_width() { return f_floor(S(app.bw < S(1134) ? 172.0f : 210.0f) 
 // folder, not the profile, not launcher.ini.
 bool app_writes_allowed() { return !app.headless; }
 
-static void save_profile() {
-    if (app_writes_allowed()) app.profile.save(q4r_paths().profile.c());
+static bool save_profile() {
+    app.profileSaveFailed = app_writes_allowed() && !app.profile.save(q4r_paths().profile.c());
+    app.profileDirty = app.profileSaveFailed;
+    if (app.profileSaveFailed) app_toast("Could not save profile.cfg. Check disk space and folder permissions.", th::bad);
+    return !app.profileSaveFailed;
 }
 
 static void load_options() {
@@ -36,7 +40,7 @@ static void load_options() {
     app.extraArgs = i.get("launcher", "extraArgs", "");
 }
 
-void app_save_options() {
+bool app_save_options() {
     Ini& i = app.ini;
     i.set_int("launcher", "policy", app.policy);
     i.set_int("launcher", "afterLaunch", app.afterLaunch);
@@ -53,7 +57,11 @@ void app_save_options() {
         i.set("game", "dir", app.inst.dir.c());
         i.set("game", "source", app.inst.source.c());
     }
-    if (app_writes_allowed()) i.save(q4r_paths().ini.c());
+    bool failed = app_writes_allowed() && !i.save(q4r_paths().ini.c());
+    if (failed && !app.optionsSaveFailed && app.modal != MODAL_FIND)
+        app_toast("Could not save launcher.ini. Check the launcher data folder.", th::bad);
+    app.optionsSaveFailed = failed;
+    return !failed;
 }
 
 void app_toast(const char* text, u32 col) {
@@ -74,21 +82,57 @@ static bool apply_profile(bool quiet, const char* game = 0) {
     o.guardHook = app.guardHook;
     if (game && *game) o.game = game;
     ApplyResult r = q4_apply(app.inst, app.profile, o);
-    if (!r.ok && !quiet) app_toast(r.error.c(), th::bad);
+    app.applyFailed = !r.ok;
+    if (!r.backupPath.empty()) app.backupsLoaded = false;
+    if (!r.ok) {
+        log_write("Apply failed: %s", r.error.c());
+        if (!quiet) app_toast(r.error.c(), th::bad);
+    } else {
+        app.applyAfterPlay = false;
+        app.savedUntil = ui.time + 1.6f;
+    }
     return r.ok;
 }
 
-void app_mark_dirty() {
+void app_mark_dirty(const char* description, u32 edit) {
+    history_record(description, edit);
     app.profileDirty = true;
+    app.profileSaveFailed = false;
     app.saveTimer = 0.6f;
     app.issuesDirty = true;
 }
 
-void app_save_now() {
-    save_profile();
-    app.profileDirty = false;
-    if (apply_profile(false)) app.lastSaved = "Saved and applied";
-    else app.lastSaved = "Saved";
+bool app_save_now() {
+    if (!save_profile()) return false;
+    if (app.optionsSaveFailed && !app_save_options()) return false;
+    if (!app.inst.ok) return true;
+    // Never replace the snapshot while the game or its session report owns it.
+    if (!app.session.process && app_writes_allowed() && q4_game_running()) app.externalPlay = true;
+    if (app.modal == MODAL_REPORT || app.session.process || app.externalPlay) {
+        app.applyAfterPlay = true;
+        return true;
+    }
+    return apply_profile(false);
+}
+
+bool app_set_guard(bool enabled) {
+    if (app_writes_allowed() && (q4_session_active(app.session) || q4_game_running())) {
+        app_toast("Close Quake 4 before changing Settings Guard.", th::warn);
+        return false;
+    }
+    if (!enabled && app_writes_allowed() && app.inst.ok && !q4_remove_hook(app.inst)) {
+        app_toast("Cannot remove the guard. Check autoexec.cfg and q4reborn.cfg.", th::bad);
+        return false;
+    }
+    app.guardHook = enabled;
+    if (!app_save_options() || (enabled && !app_save_now())) return false;
+    app_toast(enabled ? "Guard installed in Quake 4" : "Guard removed from Quake 4", th::good);
+    return true;
+}
+
+static void save_shortcut() {
+    if (!app_save_now()) return;
+    app_toast(app.applyAfterPlay ? "Profile saved. Game settings will apply after play." : "Settings saved", th::good);
 }
 
 void app_refresh_issues() {
@@ -125,7 +169,7 @@ void app_max_out(int parts) {
         app.profile.set(plan.fixes[i].cvar.c(), plan.fixes[i].value.c());
     }
     app.borderless = plan.display.mode == DM_BORDERLESS;   // windowed became fullscreen; borderless stays
-    app_mark_dirty();
+    app_mark_dirty("Max out");
     app_save_options();
     app_refresh_issues();
     app_toast(Str::fmt("Maxed out: %s", app_max_summary(plan).c()).c(), th::good);
@@ -227,11 +271,33 @@ static Str fmt_duration(double sec) {
 // that is only the mod's: q4base's may hold changes of its own, made in a game
 // started from GOG, which the next check still has to offer. (Kept values
 // reach q4base's config at its next apply, and the guard has them already.)
-static void apply_choices(bool quiet) {
-    apply_profile(quiet, app.changesGame.empty() ? 0 : app.changesGame.c());
+static bool apply_choices() {
+    return apply_profile(false, app.changesGame.empty() ? 0 : app.changesGame.c());
+}
+
+// Retrying a failed Keep as Restore must use the original profile, including
+// absent cvars and key bindings that cannot be inferred from display labels.
+static bool save_choices() {
+    Profile original = app.profile;
+    q4_adopt(app.profile, app.changes, app.keep);
+    if (!save_profile()) {
+        app.profile = mv(original);
+        return false;
+    }
+    if (!apply_choices()) {
+        app.profile = mv(original);
+        save_profile();
+        return false;
+    }
+    history_reset();
+    app.issuesDirty = true;
+    return true;
 }
 
 static void handle_changes(bool afterSession) {
+    // The in-game profile can change under an open preview.
+    if (app.modal == MODAL_FIND || app.modal == MODAL_PRESETS || app.modal == MODAL_SHORTCUTS) close_tool();
+    ui.capturing = ui.active = ui.focus = ui.popupId = 0;
     app.keep.clear();
     for (int i = 0; i < app.changes.n; i++) app.keep.push(!app.changes[i].restore);
     if (app.policy == POLICY_ASK) {
@@ -241,12 +307,18 @@ static void handle_changes(bool afterSession) {
     }
     if (app.policy == POLICY_KEEP) {
         for (int i = 0; i < app.keep.n; i++) app.keep[i] = true;
-        q4_adopt(app.profile, app.changes, app.keep);
-        save_profile();
-        apply_choices(true);
+        if (!save_choices()) {
+            app.modal = MODAL_REPORT;
+            app.modalT = 0;
+            return;
+        }
         app_toast(Str::fmt("Kept %d setting%s changed in game", app.changes.n, app.changes.n == 1 ? "" : "s").c(), th::good);
     } else {
-        apply_choices(true);
+        if (!apply_choices()) {
+            app.modal = MODAL_REPORT;
+            app.modalT = 0;
+            return;
+        }
         app_toast(Str::fmt("Restored %d setting%s the game changed", app.changes.n, app.changes.n == 1 ? "" : "s").c(), th::good);
     }
     app.issuesDirty = true;
@@ -283,11 +355,8 @@ void app_report_apply(int mode) {   // 0 = choices, 1 = restore all, 2 = keep al
     }
     int kept = 0;
     for (int i = 0; i < app.keep.n; i++) if (app.keep[i]) kept++;
-    q4_adopt(app.profile, app.changes, app.keep);
-    save_profile();
-    apply_choices(false);
+    if (!save_choices()) return;
     app.modal = MODAL_NONE;
-    app.issuesDirty = true;
     int restored = app.changes.n - kept;
     if (kept && restored) app_toast(Str::fmt("Kept %d, restored %d", kept, restored).c(), th::good);
     else if (kept) app_toast(Str::fmt("Kept %d change%s from the game", kept, kept == 1 ? "" : "s").c(), th::good);
@@ -312,25 +381,36 @@ static void on_session_end(DWORD code, double dur) {
     if (changed && !app.sessionGame.empty() && app.changesGame.empty())   // nothing in the mod's: q4base's own
         app.reportNote += " The mod changed nothing; these changes are in Quake 4's own config, made outside the launcher.";
     if (changed) handle_changes(true);
-    else app_toast((app.reportNote + " No settings were changed.").c(), app.reportCrash ? th::warn : th::good);
+    else {
+        if (app.applyAfterPlay && !apply_profile(false, app.sessionGame.c())) return;
+        app_toast((app.reportNote + " No settings were changed.").c(), app.reportCrash ? th::warn : th::good);
+    }
 }
 
 // ============================================================ install
-void app_import_from_game() {
+bool app_import_from_game() {
     Q4Cfg game, ae;
-    bool hasGame = game.load(q4_user_file(app.inst, "Quake4Config.cfg").c());
-    bool hasAe = ae.load(q4_user_file(app.inst, "autoexec.cfg").c());
-    q4_import(app.profile, game, hasAe ? &ae : 0);
-    if (!app.profile.has_binds() && app.defaultBinds.n) app.profile.set_binds(app.defaultBinds);
-    save_profile();
+    Str config, autoexec;
+    if (!q4_read_config(app.inst, "Quake4Config.cfg", 0, config) ||
+        !q4_read_config(app.inst, "autoexec.cfg", 0, autoexec)) {
+        app_toast("Cannot read the game config. Close Quake 4 and check file permissions.", th::bad);
+        return false;
+    }
+    history_reset();
+    game.parse(config.c());
+    ae.parse(autoexec.c());
+    q4_import(app.profile, game, &ae);
+    if (!app.profile.has_binds() && app.defaultBinds.n && !game.has_unbindall()) app.profile.set_binds(app.defaultBinds);
+    bool saved = save_profile();
     int cv = 0;
     for (int i = 0; i < app.profile.cfg.e.n; i++) if (app.profile.cfg.e[i].kind == CfgEntry::CVAR) cv++;
     Vec<KeyBind> b;
     app.profile.binds(b);
     app.welcomeCvars = cv;
     app.welcomeBinds = b.n;
-    log_write("Imported %d settings and %d binds from %s", cv, b.n, hasGame ? "the game config" : "defaults");
+    log_write("Imported %d settings and %d binds from %s", cv, b.n, !config.empty() ? "the game config" : "defaults");
     app.issuesDirty = true;
+    return saved;
 }
 
 static void load_default_binds() {
@@ -362,12 +442,23 @@ static void load_default_binds() {
 static DWORD WINAPI art_thread(LPVOID);
 static void art_start();
 
-void app_set_install(const Q4Install& in, bool import) {
+bool app_set_install(const Q4Install& in, bool import) {
+    bool switching = app.inst.ok && !path_ieq(app.inst.dir.c(), in.dir.c());
+    if (switching && (app.session.process || app.externalPlay)) {
+        app_toast("Close Quake 4 before changing the game folder.", th::warn);
+        return false;
+    }
+    if (switching && app.profileDirty && !app_save_now()) return false;
+    history_reset();
     app.inst = in;
     log_write("Using Quake 4 at %s (%s %s)", in.dir.c(), in.source.c(), in.version.c());
     load_default_binds();
     if (import) {
-        app_import_from_game();
+        if (!app_import_from_game() && !app.profileSaveFailed) {
+            app.inst = Q4Install();
+            app.modal = MODAL_NOTFOUND;
+            return false;
+        }
         app.modal = MODAL_WELCOME;
         app.modalT = 0;
     } else if (app.modal == MODAL_NOTFOUND) {
@@ -375,7 +466,9 @@ void app_set_install(const Q4Install& in, bool import) {
     }
     app_save_options();
     app.issuesDirty = true;
+    app.backupsLoaded = false;
     art_start();
+    return true;
 }
 
 void app_select_folder() {
@@ -387,8 +480,7 @@ void app_select_folder() {
         return;
     }
     bool first = app.profile.empty();
-    app_set_install(in, first);
-    app_toast("Quake 4 folder set", th::good);
+    if (app_set_install(in, first)) app_toast("Quake 4 folder set", th::good);
 }
 
 void app_open_confirm(const char* title, const char* text, const char* ok, int action) {
@@ -466,7 +558,7 @@ static void pack_copy_start() {
 
 // Takes the next queued file: checks it, asks before replacing, starts the copy.
 static void pack_next() {
-    while (!app.copy.thread && !app.packAsk && app.packQueue.n) {
+    while (!app.modal && !app.copy.thread && !app.packAsk && app.packQueue.n) {
         Str src = app.packQueue[0];
         app.packQueue.remove(0);
         if (const char* why = app_packs_blocked()) { pack_notice(why, th::warn); app.packQueue.clear(); return; }
@@ -530,6 +622,7 @@ static void packs_update() {
         pack_next();
     }
     if (j.thread) ui.request_frames();
+    else if (app.packQueue.n && !app.modal) pack_next();
 }
 
 void app_pack_toggle(int idx) {
@@ -568,31 +661,28 @@ void app_pack_remove(int idx) {
 }
 
 static void run_confirm_action(int a) {
+    if ((a == CONFIRM_REIMPORT || a == CONFIRM_RESTORE_BACKUP) && app_writes_allowed() && game_running_cached(true)) {
+        app_toast("Close Quake 4 before replacing your configuration.", th::warn);
+        return;
+    }
     switch (a) {
     case CONFIRM_REIMPORT:
-        app_import_from_game();
-        app_save_now();
-        app_toast("Settings re-imported from Quake 4", th::good);
+        if (app_import_from_game() && app_save_now()) app_toast("Settings re-imported from Quake 4", th::good);
         break;
     case CONFIRM_RESET_BINDS:
         if (app.defaultBinds.n) {
             app.profile.set_binds(app.defaultBinds);
-            app_mark_dirty();
+            app_mark_dirty("Reset bindings");
             app_toast("Key bindings reset to the Quake 4 defaults", th::good);
         }
         break;
     case CONFIRM_REMOVE_HOOK:
-        app.guardHook = false;
-        if (app_writes_allowed()) q4_remove_hook(app.inst);
-        app_save_options();
-        app_toast("Autoexec guard removed from Quake 4", th::good);
+        app_set_guard(false);
         break;
     case CONFIRM_RESTORE_BACKUP:
         if (app_writes_allowed() && q4_restore_backup(app.inst, app.confirmArg.c())) {
             // the restored file becomes the profile, so it is not overwritten again
-            app_import_from_game();
-            app_save_now();
-            app_toast("Backup restored and imported", th::good);
+            if (app_import_from_game() && app_save_now()) app_toast("Backup restored and imported", th::good);
         } else app_toast("Could not restore the backup", th::bad);
         app.backupsLoaded = false;
         break;
@@ -623,6 +713,7 @@ static void run_confirm_action(int a) {
         break;
     }
     case CONFIRM_RESET_ALL: {
+        bool managedBinds = app.profile.has_binds();
         Vec<KeyBind> keepBinds;
         app.profile.binds(keepBinds);
         app.profile = Profile();
@@ -636,8 +727,8 @@ static void run_confirm_action(int a) {
         d.w = app.sys.desktop.w; d.h = app.sys.desktop.h; d.hz = 0; d.mode = DM_FULLSCREEN;
         q4_display_set(app.profile, d);
         app.borderless = false;
-        if (keepBinds.n) app.profile.set_binds(keepBinds);
-        app_mark_dirty();
+        if (managedBinds) app.profile.set_binds(keepBinds);
+        app_mark_dirty("Reset everything");
         app_save_options();
         app_toast("All settings reset to the recommended values", th::good);
         break;
@@ -719,15 +810,14 @@ void app_launch(const char* game) {
     if (!app_writes_allowed()) { app_toast("Quake 4 isn't started in a test run.", th::warn); return; }
     if (!app.inst.ok) { app.modal = MODAL_NOTFOUND; return; }
     if (q4_session_active(app.session) || q4_game_running()) { app_toast("Quake 4 is already running", th::warn); return; }
+    if (app.externalPlay) { app_toast("Finishing the previous session. Try again in a moment.", th::info); return; }
     if (app.copy.thread) { app_toast("A pack is still being added. Play when it is done.", th::warn); return; }
     ModFolder mod;
     if (game && *game) {   // the folder may have changed since the Mods page was drawn
         if (!mod_folder_read(app.inst, game, mod)) { app_toast(Str::fmt("The mod folder \"%s\" is gone.", game).c(), th::warn); return; }
         if (!mod.problem.empty()) { app_toast(mod.problem.c(), th::bad); return; }
     }
-    save_profile();
-    app.profileDirty = false;
-    if (!apply_profile(false, mod.folder.c())) return;
+    if (!save_profile() || (app.optionsSaveFailed && !app_save_options()) || !apply_profile(false, mod.folder.c())) return;
     // asset packs: the folder as it is now (broken packs are switched off
     // first), and the badge, which loads the same way
     Str packArgs;
@@ -825,6 +915,7 @@ static void art_start() {
     g_artInst = app.inst;
     DWORD tid;
     app.artThread = CreateThread(0, 0, art_thread, 0, 0, &tid);
+    if (!app.artThread) art_thread(0);
 }
 
 static void process_bg(const Image& src, int W, int H, float scale, Image& out) {
@@ -863,7 +954,7 @@ static DWORD WINAPI bg_job_thread(LPVOID) {
         if (!app.running) return 0;
         int idx = app.bgJobIndex;
         if (idx >= 0 && idx < app.art.n) {
-            process_bg(app.art[idx], app.bgJobW, app.bgJobH, app.s, app.bgJobOut.img);
+            process_bg(app.art[idx], app.bgJobW, app.bgJobH, app.bgJobScale, app.bgJobOut.img);
             app.bgJobOut.w = app.bgJobW;
             app.bgJobOut.h = app.bgJobH;
             app.bgJobOut.index = idx;
@@ -874,25 +965,27 @@ static DWORD WINAPI bg_job_thread(LPVOID) {
 
 static void request_bg(int idx, int W, int H) {
     if (app.bgJobBusy) return;
-    if (app.headless) {   // screenshots: no worker thread, deterministic
+    if (!app.headless && !app.bgJobThread) {
+        app.bgJobEvent = CreateEventW(0, FALSE, FALSE, 0);
+        DWORD tid;
+        if (app.bgJobEvent) app.bgJobThread = CreateThread(0, 0, bg_job_thread, 0, 0, &tid);
+        if (app.bgJobThread) SetThreadPriority(app.bgJobThread, THREAD_PRIORITY_BELOW_NORMAL);
+        else if (app.bgJobEvent) { CloseHandle(app.bgJobEvent); app.bgJobEvent = 0; }
+    }
+    if (!app.bgJobThread) {   // screenshots, or no worker available
         process_bg(app.art[idx], W, H, app.s, app.bgJobOut.img);
         app.bgJobOut.w = W;
         app.bgJobOut.h = H;
         app.bgJobOut.index = idx;
         return;
     }
-    if (!app.bgJobThread) {
-        app.bgJobEvent = CreateEventW(0, FALSE, FALSE, 0);
-        DWORD tid;
-        app.bgJobThread = CreateThread(0, 0, bg_job_thread, 0, 0, &tid);
-        SetThreadPriority(app.bgJobThread, THREAD_PRIORITY_BELOW_NORMAL);
-    }
+    app.bgJobScale = app.s;
     app.bgJobOut.index = -1;
     app.bgJobIndex = idx;
     app.bgJobW = W;
     app.bgJobH = H;
     InterlockedExchange(&app.bgJobBusy, 1);
-    SetEvent(app.bgJobEvent);
+    if (!SetEvent(app.bgJobEvent)) InterlockedExchange(&app.bgJobBusy, 0);
 }
 
 static void update_background(float dt) {
@@ -1039,6 +1132,8 @@ static void draw_particles(float dt) {
 // ============================================================ chrome
 void app_go_to(int page) {
     if (page < 0 || page >= P_COUNT || app.page == page) return;
+    app.findRow = 0;
+    app.findAdvanced = app.findPending = false;
     app.page = page;
     app.pageT = 0;
     app.intel = 0;
@@ -1054,6 +1149,11 @@ static void navigation_keys() {
     for (int i = 0; i < ui.in.keys.n; i++) {
         const KeyEvent& key = ui.in.keys[i];
         if (!key.down || (key.lp & (1 << 30))) continue;
+        if (key.vk == VK_F1) { ui.in.keys[i].down = false; open_tool(MODAL_SHORTCUTS); return; }
+        if (key.ctrl && key.vk == 'S') { save_shortcut(); return; }
+        if (key.ctrl && (key.vk == 'F' || key.vk == 'K')) { open_tool(MODAL_FIND); return; }
+        if (key.ctrl && key.vk == 'P') { open_tool(MODAL_PRESETS); return; }
+        if (key.ctrl && (key.vk == 'Z' || key.vk == 'Y')) history_step(key.shift || key.vk == 'Y' ? 1 : -1);
         if (key.ctrl && key.vk == VK_TAB) app_go_to((app.page + (key.shift ? P_COUNT - 1 : 1)) % P_COUNT);
         if (key.ctrl && key.vk >= '1' && key.vk < '1' + P_COUNT) app_go_to(key.vk - '1');
         if (key.vk == VK_ESCAPE) app_go_to(P_HOME);
@@ -1062,7 +1162,20 @@ static void navigation_keys() {
 
 static const int CAPTION_BUTTON = 44;
 
+static bool save_problem() {
+    return app.optionsSaveFailed || app.profileSaveFailed || app.applyFailed;
+}
+
+static RectF retry_rect() {
+    return RectF(app.bw - S(CAPTION_BUTTON * 3 + 183), S(6), S(168), S(32));
+}
+
+static RectF help_rect() { return RectF(S(310), S(6), S(80), S(32)); }
+
 bool app_title_hit(int x, int y) {
+    if (!app.modal && help_rect().contains((float)x, (float)y)) return false;
+    if (!app.modal && save_problem() && retry_rect().contains((float)x, (float)y)) return false;
+    if (history_visible() && history_rect().contains((float)x, (float)y)) return false;
     return y >= 0 && y < S(TITLE_H) && x < app.bw - S(CAPTION_BUTTON * 3);
 }
 
@@ -1079,19 +1192,43 @@ static void draw_titlebar() {
     x += draw_text(c, f, x, y, "QUAKE 4", th::text, S(2.5f)) + S(8);
     x += draw_text(c, f, x, y, "REBORN", th::accent, S(2.5f));
     draw_text_in(c, F(FACE_MONO, 13), RectF(x + S(15), 0, S(100), r.h), "v" Q4R_VERSION_STR, th::textFaint);
+    if (!ui.modal && !app.modal) {
+        RectF b = help_rect();
+        bool hov = ui.hover(b) && !ui.popupId && !ui.capturing;
+        u32 ink = hov ? th::accentHi : th::textFaint;
+        RectF cap(b.x + S(6), b.cy() - S(9), S(26), S(18));
+        c.stroke_chamfer(cap, S(3), 1, hov ? th::accent : th::lineStrong);
+        draw_text_in(c, F(FACE_MONO, 12), cap, "F1", ink, ALIGN_CENTER);
+        draw_text_in(c, F(FACE_BOLD, 13), b.inset(S(8), 0), "HELP", ink, ALIGN_RIGHT, S(0.7f));
+        if (hov) {
+            ui.cursor = 1;
+            if (ui.in.pressed[0]) open_tool(MODAL_SHORTCUTS);
+        }
+    }
+    draw_history();
     float w = S(CAPTION_BUTTON);
     RectF buttons = r.cut_right(3 * w);
     c.fill_rect(RectF(buttons.x, S(10), 1, r.h - S(20)), th::line);
-    bool running = q4_session_active(app.session);
+    bool running = app.externalPlay || q4_session_active(app.session);
     bool missing = app.modal == MODAL_NOTFOUND || !app.inst.ok;
-    const char* state = missing ? "GAME NOT FOUND" : running ? "IN GAME" : app.profileDirty ? "SAVING" : "READY TO PLAY";
-    u32 col = missing ? th::warn : running ? th::info : th::accent;
+    bool retry = save_problem();
+    bool recent = ui.time < app.savedUntil;
+    if (recent) ui.request_frames();
+    const char* state = retry ? "SAVE FAILED" : missing ? "GAME NOT FOUND" : running ? "IN GAME" :
+                        app.profileDirty ? "SAVING" : app.applyAfterPlay ? "APPLY ON PLAY" :
+                        recent ? "SETTINGS SAVED" : "READY TO PLAY";
+    u32 col = retry ? th::bad : missing ? th::warn : running ? th::info : th::accent;
     Font* sf = F(FACE_BOLD, 13);
     float end = buttons.x - S(22);
-    draw_text_in(c, sf, RectF(0, 0, end, r.h), state, th::textDim, ALIGN_RIGHT, S(1.6f));
-    RectF led(end - text_width(sf, state, S(1.6f)) - S(16), r.cy() - S(3), S(6), S(6));
-    c.glow_rect(led, S(7), col_alpha(col, 0.36f));
-    c.fill_circle(led.cx(), led.cy(), S(3.3f), col);
+    if (retry && !ui.modal && !app.modal) {
+        if (ui_button(ui_id("retry_save"), retry_rect(), "Retry save", BTN_DANGER, !ui.capturing, IC_REFRESH))
+            save_shortcut();
+    } else {
+        draw_text_in(c, sf, RectF(0, 0, end, r.h), state, retry ? th::bad : th::textDim, ALIGN_RIGHT, S(1.6f));
+        RectF led(end - text_width(sf, state, S(1.6f)) - S(16), r.cy() - S(3), S(6), S(6));
+        c.glow_rect(led, S(7), col_alpha(col, 0.36f));
+        c.fill_circle(led.cx(), led.cy(), S(3.3f), col);
+    }
     // Post window changes so WM_SIZE doesn't re-enter this frame mid-draw.
     bool zoomed = app.hwnd && IsZoomed(app.hwnd);
     if (ui_icon_button(ui_id("win_min"), buttons.cut_left(w), IC_MINIMIZE))
@@ -1137,14 +1274,18 @@ static void nav_housing(const RectF& r) {
     }
 }
 
+int page_icon(int p) {
+    static const int icons[P_COUNT] = { IC_HOME, IC_OPTIMIZE, IC_DISPLAY, IC_GRAPHICS, IC_AUDIO, IC_CONTROLS, IC_GAMEPLAY, IC_MODS, IC_SETTINGS };
+    return icons[p];
+}
+
 static void draw_nav() {
     Canvas& c = app.canvas;
     RectF r(0, S(TITLE_H), nav_width(), app.bh - S(TITLE_H));
     nav_housing(r);
     bool compact = r.w < S(200);
-    const int icons[P_COUNT] = { IC_HOME, IC_OPTIMIZE, IC_DISPLAY, IC_GRAPHICS, IC_AUDIO, IC_CONTROLS, IC_GAMEPLAY, IC_MODS, IC_SETTINGS };
     float y = r.y + S(22);
-    float ih = rt_min(S(51), (r.h - S(144)) / (float)P_COUNT);
+    float ih = rt_min(S(51), (r.h - S(224)) / (float)P_COUNT);
     Font* f = F(FACE_BOLD, compact ? 16.0f : 17.0f);
     for (int i = 0; i < P_COUNT; i++) {
         if (i == P_DISPLAY || i == P_MODS) {
@@ -1158,6 +1299,8 @@ static void draw_nav() {
         }
         if (i == P_SETTINGS) {
             y = r.b() - ih - S(16);
+            float toolH = rt_min(ih, S(44));
+            draw_tool_links(y - S(25) - 2 * toolH, r.w, toolH);
             ui_stripes(RectF(S(24), y - S(16), r.w - S(52), S(7)), th::line);
         }
         RectF ir(S(10), y + S(3), r.w - S(24), ih - S(6));
@@ -1180,7 +1323,7 @@ static void draw_nav() {
         }
         if (ht > 0) c.fill_chamfer(ir, S(8), col_alpha(th::olive, 0.12f * ht));
         u32 col = sel ? th::accentHi : col_lerp(th::textDim, th::text, ht);
-        ui_icon(icons[i], RectF(compact ? S(19) : S(25), ir.cy() - S(10), S(20), S(20)), sel ? th::accent : col);
+        ui_icon(page_icon(i), RectF(compact ? S(19) : S(25), ir.cy() - S(10), S(20), S(20)), sel ? th::accent : col);
         draw_text_in(c, f, RectF(compact ? S(47) : S(60), ir.y, S(110), ir.h), Str(page_title(i)).upper().c(), col, ALIGN_LEFT, compact ? S(0.9f) : S(1.4f));
         u32 bc;
         int n = i == P_OPTIMIZE ? issue_badge(&bc) : 0;
@@ -1203,13 +1346,16 @@ static void draw_footer() {
     c.fill_rect(RectF(r.x + S(28), r.y, S(110), S(2)), th::accentLo);
     float isz = S(18);
     bool running = q4_session_active(app.session);
-    u32 sc = !app.inst.ok ? th::bad : (running ? th::info : th::good);
+    u32 sc = !app.inst.ok || save_problem() ? th::bad : (running ? th::info : th::good);
     ui_icon(IC_SHIELD, RectF(r.x + S(28), r.cy() - isz * 0.5f, isz, isz), sc);
     Font* f = F(FACE_BOLD, 15);
     Font* fd = F(FACE_BODY, 15);
     Str line1, line2;
     if (!app.inst.ok) { line1 = "QUAKE 4 NOT FOUND"; line2 = "Choose your game folder to continue"; }
-    else if (running) {
+    else if (save_problem()) {
+        line1 = app.applyFailed ? "GAME SETTINGS NOT APPLIED" : "CHANGES NOT SAVED";
+        line2 = "Check folder permissions, then press Ctrl+S to retry";
+    } else if (running) {
         int sec = (int)(sys_time() - app.session.startTime);
         line1 = "QUAKE 4 IS RUNNING";
         line2 = Str::fmt("%d:%02d  -  your settings are applied and watched", sec / 60, sec % 60);
@@ -1281,7 +1427,8 @@ static RectF modal_frame(float w, float h, const char* title, u32 accent) {
     c.stroke_chamfer(r, S(14), 1, th::lineStrong);
     c.fill_rect(RectF(r.x + S(14), r.y, r.w * 0.36f, S(3)), accent);
     c.fill_grad_h(RectF(r.x, r.y + S(63), r.w, 1), th::lineStrong, th::line);
-    ui_stripes(RectF(r.r() - S(92), r.y + S(30), S(58), S(12)), col_alpha(accent, 0.45f));
+    bool tool = app.modal == MODAL_FIND || app.modal == MODAL_PRESETS || app.modal == MODAL_SHORTCUTS;
+    ui_stripes(RectF(r.r() - S(tool ? 136.0f : 92.0f), r.y + S(30), S(58), S(12)), col_alpha(accent, 0.45f));
     Font* tf = F(FACE_DISPLAY, 19, FW_BOLD);
     draw_text_in(c, tf, RectF(r.x + S(34), r.y + S(5), r.w - S(68), S(58)), Str(title).upper().c(), th::text, ALIGN_LEFT, S(2));
     return r;
@@ -1446,7 +1593,7 @@ static void modal_notfound() {
     if (ui_button(ui_id("nf_browse"), b1, "Choose folder", BTN_PRIMARY, true, IC_FOLDER)) app_select_folder();
     if (ui_button(ui_id("nf_retry"), b2, "Detect again", BTN_SECONDARY)) {
         q4_detect_all(app.found);
-        if (app.found.n) { app_set_install(app.found[0], app.profile.empty()); app_toast("Quake 4 found", th::good); }
+        if (app.found.n) { if (app_set_install(app.found[0], app.profile.empty())) app_toast("Quake 4 found", th::good); }
         else app_toast("Still not found", th::warn);
     }
 }
@@ -1535,6 +1682,24 @@ static void modal_confirm() {
 // Non-drawing work: game session, GPU probe, autosave. Runs even while the
 // window is minimized (the frame itself is not drawn then).
 void app_update(float dt) {
+    if (app.externalPlay && sys_time() >= app.nextGameCheck) {
+        app.nextGameCheck = sys_time() + 1;
+        if (!q4_game_running()) {
+            app.externalPlay = false;
+            if (detect_changes()) {
+                app.reportNote = "Quake 4 was started outside the launcher.";
+                app.reportCrash = false;
+                handle_changes(false);
+            } else if (app.applyAfterPlay) apply_profile(false);
+        }
+    }
+    // Fall back to polling if the system could not create the monitor thread.
+    if (app.session.process && !app.session.thread && WaitForSingleObject(app.session.process, 0) == WAIT_OBJECT_0) {
+        DWORD code = 0;
+        GetExitCodeProcess(app.session.process, &code);
+        app.session.exitCode = (LONG)code;
+        app.session.running = 0;
+    }
     if (app.session.process && !app.session.running) {
         DWORD code = (DWORD)app.session.exitCode;
         double dur = sys_time() - app.session.startTime;
@@ -1555,7 +1720,7 @@ void app_update(float dt) {
             log_write("GPU probe timed out");
         }
     }
-    if (app.profileDirty) {
+    if (app.profileDirty && !app.profileSaveFailed) {
         app.saveTimer -= dt;
         if (app.saveTimer <= 0) app_save_now();
     }
@@ -1567,7 +1732,8 @@ void app_update(float dt) {
         app.hwCheckDue = false;
         hw_check();
     }
-    if (app.hwPending && app.modal == MODAL_NONE && !q4_session_active(app.session)) {
+    if (app.hwPending && app.modal == MODAL_NONE && !ui.capturing && !ui.focus && !ui.popupId && !ui.active &&
+        !q4_session_active(app.session)) {
         app.hwPending = false;
         hw_remember();   // offered once, whatever the answer
         app.modal = MODAL_HARDWARE;
@@ -1581,6 +1747,7 @@ void app_frame(float dt) {
     ui.motion = app.animations;
     ui.begin_frame(&app.canvas, dt);
     ui.modal = app.modal != MODAL_NONE;
+    history_frame();
     navigation_keys();
     bool setup = app.modal == MODAL_WELCOME || app.modal == MODAL_NOTFOUND;
     float left = setup ? 0 : nav_width();
@@ -1640,6 +1807,17 @@ void app_frame(float dt) {
             if (app.modal) modal_confirm();
             break;
         case MODAL_HARDWARE: modal_hardware(); break;
+        case MODAL_SHORTCUTS: case MODAL_FIND: case MODAL_PRESETS: {
+            bool find = app.modal == MODAL_FIND;
+            RectF r = app.modal == MODAL_SHORTCUTS ? modal_frame(790, 490, "Keyboard shortcuts", th::accent) :
+                      find ? modal_frame(736, 536, "Find settings", th::accent)
+                           : modal_frame(844, 548, "Presets", th::accent);
+            if (ui_icon_button(ui_id("tool_close"), RectF(r.r() - S(62), r.y + S(14), S(38), S(38)), IC_CLOSE))
+                close_tool();
+            else if (find) draw_find(r);
+            else if (app.modal == MODAL_SHORTCUTS) draw_shortcuts(r);
+            else draw_presets(r);
+        } break;
         }
     }
     { PROF("titlebar"); draw_titlebar(); }
@@ -1651,7 +1829,8 @@ void app_frame(float dt) {
 // ============================================================ init / shutdown
 void app_init_state() {
     const DataPaths& P = q4r_paths();
-    app.ini.load(P.ini.c());
+    if (!app.docs && !app.ini.load(P.ini.c()) && fs_exists(P.ini.c()) && !app.headless)
+        rt_fatal("Cannot read launcher.ini. Close any program locking the file and restart Quake 4 Reborn.");
     load_options();
     app_remaster_init();
     HMODULE mod = GetModuleHandleW(0);
@@ -1674,8 +1853,11 @@ void app_init_state() {
     bool ok = !dir.empty() && q4_validate(dir.c(), in, app.ini.get("game", "source", "Manual"));
     q4_detect_all(app.found);
     if (!ok && app.found.n) { in = app.found[0]; ok = true; }
-    bool hadProfile = app.profile.load(P.profile.c()) && !app.profile.empty();
-    if (ok) app_set_install(in, !hadProfile);
+    bool loaded = app.profile.load(P.profile.c());
+    if (!loaded && fs_exists(P.profile.c()) && !app.headless)
+        rt_fatal("Cannot read profile.cfg. Close any program locking the file and restart Quake 4 Reborn.");
+    bool hadProfile = loaded && !app.profile.empty();
+    if (ok) ok = app_set_install(in, !hadProfile);
     else {
         app.modal = MODAL_NOTFOUND;
         log_write("No Quake 4 installation found");
@@ -1706,7 +1888,8 @@ void app_init_state() {
     }
     if (!app.sys.gpuKnown && app.sys.gpu.adapter.empty()) app.sys.gpu.adapter = adapter;   // known before the probe ends
     app.hwCheckDue = !app.headless;
-    if (ok && hadProfile && detect_changes()) {
+    app.externalPlay = ok && !app.headless && q4_game_running();
+    if (ok && hadProfile && !app.externalPlay && detect_changes()) {
         app.reportNote = "Quake 4 was played without the launcher watching.";
         app.reportCrash = false;
         handle_changes(false);
@@ -1723,25 +1906,42 @@ void app_start_art_sync() {   // headless: load art on this thread
 
 void app_shutdown() {
     app_remaster_shutdown();
-    if (app.profileDirty) app_save_now();
+    if (app.profileDirty && !app.profileSaveFailed) app_save_now();
     app_save_options();
     app.running = false;
+    if (app.copy.thread) {
+        InterlockedExchange(&app.copy.cancel, 1);
+        if (WaitForSingleObject(app.copy.thread, 3000) == WAIT_OBJECT_0) fs_delete(app.copy.temp.c());
+        CloseHandle(app.copy.thread);
+    }
     if (app.bgJobEvent) SetEvent(app.bgJobEvent);
     if (q4_session_active(app.session)) log_write("Launcher closed while Quake 4 is running; changes will be checked at next start.");
+    q4_session_close(app.session);
     log_write("Quake 4 Reborn closed");
 }
 
+// Keep a full layout on small laptop displays even at high system DPI.
+// app.dpi tracks the monitor. app.s is the scale that fits this client area.
 void app_resize(int w, int h) {
-    (void)w; (void)h;
+    float scale = app.dpi / 96.0f;
+    if (w > 0 && h > 0)
+        scale = rt_min(scale, rt_min(w / (float)MIN_W, h / (float)MIN_H));
+    scale = rt_max(0.5f, scale);
+    if (scale == app.s) return;
+    float ratio = scale / app.s;
+    app.s = ui.s = scale;
+    for (int i = 0; i < P_COUNT; i++) {
+        app.scroll[i] *= ratio;
+        ui.anim(ui_id("page_scroll", i), 1) = app.scroll[i];
+    }
+    ui.popupId = 0;
+    fonts_reset();
+    ui.request_frames();
 }
 
 void app_set_dpi(UINT dpi) {
-    if (dpi < 72) dpi = 96;
-    if (dpi == app.dpi && app.s > 0) return;
-    app.dpi = dpi;
-    app.s = dpi / 96.0f;
-    ui.s = app.s;
-    fonts_reset();
+    app.dpi = dpi < 48 ? 96 : dpi;
+    app_resize(app.bw, app.bh);
 }
 
 void app_demo_report() {

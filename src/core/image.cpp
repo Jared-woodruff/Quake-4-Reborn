@@ -365,7 +365,7 @@ int zinflate(const u8* src, int srcLen, u8* dst, int dstLen, int* outLen) {
             for (int i = 0; i < hclen; i++) clen[order[i]] = (u8)zbits(s, 3);
             ZTable cz;
             if (!zbuild(cz, clen, 19)) return ZINF_ERROR;
-            u8 lens[286 + 30];
+            u8 lens[286 + 30] = {};
             int n = 0;
             while (n < hlit + hdist) {
                 int c = zdecode(s, cz);
@@ -379,8 +379,7 @@ int zinflate(const u8* src, int srcLen, u8* dst, int dstLen, int* outLen) {
                 } else if (c == 17) rep = 3 + (int)zbits(s, 3);
                 else rep = 11 + (int)zbits(s, 7);
                 if (n + rep > hlit + hdist) return ZINF_ERROR;
-                memset(lens + n, fill, rep);
-                n += rep;
+                for (int i = 0; i < rep; i++) lens[n++] = (u8)fill;
             }
             if (lens[256] == 0 || zoverrun(s)) return ZINF_ERROR;
             ZTable* lz = (ZTable*)mem_alloc(sizeof(ZTable) * 2);

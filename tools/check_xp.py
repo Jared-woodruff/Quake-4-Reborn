@@ -50,14 +50,14 @@ ALLOWED = {
         GetEnvironmentVariableW GetExitCodeProcess GetFileAttributesExW GetFileAttributesW
         GetFileSize GetFullPathNameW GetLastError GetLocalTime GetLogicalDriveStringsW
         GetModuleFileNameW GetModuleHandleW GetProcAddress GetProcessHeap GetSystemDirectoryW
-        GetSystemInfo GetTickCount GetVersionExW GlobalLock GlobalMemoryStatusEx GlobalUnlock
+        GetSystemInfo GetTickCount GetVersionExW GlobalAlloc GlobalFree GlobalLock GlobalMemoryStatusEx GlobalUnlock
         HeapAlloc HeapFree HeapReAlloc LoadLibraryW LoadResource LocalFree LockResource
         MoveFileExW MultiByteToWideChar OutputDebugStringA Process32FirstW Process32NextW
         QueryPerformanceCounter QueryPerformanceFrequency ReadFile SetEnvironmentVariableW
         SetErrorMode SetEvent SetFileAttributesW SetFilePointer SetThreadPriority
         SizeofResource WaitForSingleObject WideCharToMultiByte WriteFile lstrcmpiW
         Sleep GetCurrentProcessId GetCurrentThreadId OpenProcess TerminateProcess ResetEvent
-        WaitForMultipleObjects InitializeCriticalSection EnterCriticalSection
+        WaitForMultipleObjects InitializeCriticalSection InitializeCriticalSectionAndSpinCount EnterCriticalSection
         LeaveCriticalSection DeleteCriticalSection RemoveDirectoryW GetTempPathW
         GetFileSizeEx SetFilePointerEx GetDiskFreeSpaceExW SetEndOfFile lstrlenW
         IsProcessorFeaturePresent CopyFileExW GetShortPathNameW SetLastError

@@ -54,6 +54,9 @@ struct Profile {
     void set_binds(const Vec<KeyBind>& table);
 };
 
+// Read the active user config or its physical fallback. Only missing files count as empty.
+bool q4_read_config(const Q4Install& in, const char* name, const char* mod, Str& text);
+
 // Values of the managed cvars found in a game config become the profile.
 void q4_import(Profile& p, const Q4Cfg& game, const Q4Cfg* autoexec);
 

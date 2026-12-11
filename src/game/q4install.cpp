@@ -271,7 +271,7 @@ bool q4_game_running(DWORD* pidOut) {
     bool found = false;
     if (Process32FirstW(snap, &pe)) {
         do {
-            if (lstrcmpiW(pe.szExeFile, L"Quake4.exe") == 0) {
+            if (str_from_wide(pe.szExeFile).ieq("Quake4.exe")) {
                 found = true;
                 if (pidOut) *pidOut = pe.th32ProcessID;
                 break;

@@ -21,7 +21,7 @@
 
 <img src="docs/media/screens/home.jpg" width="100%" alt="Home shows your current resolution, anti-aliasing and field of view above a suggested Max out preset. Shortcuts below open the game, display, guard and optimizer settings.">
 
-<sub>[Development build shown](CHANGELOG.md#unreleased) · [First run](docs/media/screens/welcome.jpg) · [Settings tour](docs/media/screens/tour.gif)</sub>
+<sub>[What's new in 1.2.0](https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.2.0) · [First run](docs/media/screens/welcome.jpg) · [Settings tour](docs/media/screens/tour.gif)</sub>
 
 <a id="features"></a>
 <a id="the-problem"></a>
@@ -43,7 +43,9 @@ Reborn keeps a separate profile and backs up your game config. Say you liked the
 
 Prefer to tune one thing at a time? **Optimize** flags problems and suggests fixes. Hover over any setting to see its default, your value and the performance cost in **Intel**.
 
-[Optimizer](docs/media/screens/optimize.jpg) · [Watch Fix all](docs/media/screens/fix-all.gif) · [All settings](docs/player-guide.md#settings)
+Press **Ctrl+F** to find a setting or key binding and pin it for next time. Save your setup with **Ctrl+P** before trying Max out. **Ctrl+Z** takes you back in one step.
+
+[Find and pin](docs/player-guide.md#find-and-pin) · [Compare presets](docs/player-guide.md#presets) · [Optimizer](docs/media/screens/optimize.jpg) · [Watch Fix all](docs/media/screens/fix-all.gif) · [All settings](docs/player-guide.md#settings)
 
 <a id="asset-packs"></a>
 <a id="remaster-textures"></a>

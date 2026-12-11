@@ -8,25 +8,53 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed
+## [1.2.0] - 2026-12-12
 
-- Reworked the README around a three-step setup and a separate
-  [player guide](docs/player-guide.md). Added new cover art, illustrated
-  sections, a shared documentation header and a social preview.
-- Redesigned the launcher and setup screens with original marine artwork
-  and green controls.
-- Redrew the wordmark with a split steel Q, a luminous 4 and custom REBORN
-  lettering. The window, Windows icon and in-game badge share a compact
-  Q4 emblem with a simpler version for 16 to 24 pixel icons.
-- Home shows the current launch settings alongside the Max out preset.
-  Each section of the status strip opens the relevant settings page.
-- Intel and hardware details scroll independently on short displays.
-  Turning off animations also disables transitions between pages.
+The redesigned launcher shows your current settings and the **Max out**
+recommendation together on Home. Save a setup, try a change and undo
+it in one step.
+
+[Download for Windows](https://github.com/Jared-woodruff/Quake-4-Reborn/releases/download/v1.2.0/Quake4Reborn-1.2.0.zip) · [Player guide](https://github.com/Jared-woodruff/Quake-4-Reborn/blob/v1.2.0/docs/player-guide.md)
+
+![Quake 4 Reborn 1.2.0 Home screen](https://raw.githubusercontent.com/Jared-woodruff/Quake-4-Reborn/v1.2.0/docs/media/screens/home.jpg)
 
 ### Added
 
-- A maximize and restore button, page shortcuts with Ctrl+1 through Ctrl+9,
-  Ctrl+Tab and Ctrl+Shift+Tab, and keyboard selection in open dropdowns.
+- **Find and pin** with **Ctrl+F**. Search settings, console commands and
+  bound keys. Star favourites and jump straight to an advanced setting.
+- **Presets** with **Ctrl+P**. Save up to 32 named setups, compare
+  changes before loading and choose whether to include key bindings.
+- **Undo and redo** with **Ctrl+Z** and **Ctrl+Y**. Keep up to 32 edits
+  per session. Loading a preset, using Max out or Fix all, and dragging a
+  slider each count as one step.
+- Press **F1** for the shortcut guide, **Ctrl+S** to save immediately or
+  **Ctrl+1** through **Ctrl+9** to jump between pages. Navigate dropdowns
+  with the keyboard and select, copy or paste text in editable fields.
+
+### Changed
+
+- Redesigned the launcher and setup screens with new artwork, a steel
+  wordmark and a green emblem shared by the Windows icon and in-game badge.
+- Click any section of the Home status strip to open its settings.
+  Maximize and restore the window, or scroll through Intel and hardware
+  details independently on smaller displays.
+- Expand the backup list to see older copies. If saving fails, use
+  **Retry save**. The launcher warns before closing with unsaved edits.
+- Updated the README, setup instructions and illustrated player guide.
+
+### Fixed
+
+- Backups created in the same second now keep distinct filenames. Restore
+  reads the selected copy before rotating backups and saves the outgoing
+  config even when it matches the latest automatic save.
+- An unreadable config is no longer treated as an empty file. Settings
+  Guard reports errors when it cannot update the game files.
+- **Restore all** works after a failed **Keep all** in the session report.
+  Resetting settings preserves a deliberately empty list of key bindings.
+- Extra launch arguments retain quotation marks. Hidden fields and
+  cancelled key assignments release keyboard focus.
+- Controls and dialogs fit short, high-DPI displays. Turning off animations
+  stops page transitions and keeps autosave timing consistent.
 
 ## [1.1.0] - 2026-12-11
 
@@ -164,6 +192,7 @@ The first release.
 - One 32-bit exe with no runtime to install, for Windows XP SP3 to
   Windows 11.
 
-[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.0.0

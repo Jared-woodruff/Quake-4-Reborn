@@ -29,10 +29,11 @@ static void glow_cache_clear();
 
 void fonts_reset() {
     glow_cache_clear();
+    // Release the selected font before deleting it on a scale change.
+    if (g_dc) { DeleteDC(g_dc); g_dc = 0; }
     for (int i = 0; i < g_fonts.n; i++) {
         if (g_fonts[i]->hf) DeleteObject(g_fonts[i]->hf);
-        g_fonts[i]->~Font();
-        mem_free(g_fonts[i]);
+        delete g_fonts[i];
     }
     g_fonts.clear();
 }
@@ -45,7 +46,7 @@ Font* font_get(int face, int px, int weight) {
         if (f->face == face && f->size == px && f->weight == weight) return f;
     }
     if (!g_dc) g_dc = CreateCompatibleDC(0);
-    Font* f = new (mem_allocz(sizeof(Font))) Font();
+    Font* f = new Font();
     f->face = face;
     f->size = px;
     f->weight = weight;
@@ -54,7 +55,7 @@ Font* font_get(int face, int px, int weight) {
     f->hf = CreateFontW(-px, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
                         CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, name);
     SelectObject(g_dc, f->hf);
-    TEXTMETRICW tm;
+    TEXTMETRICW tm = {};
     GetTextMetricsW(g_dc, &tm);
     f->ascent = tm.tmAscent;
     f->descent = tm.tmDescent;
@@ -125,7 +126,7 @@ const Glyph& Font::glyph(u32 cp) {
             }
         }
     } else {
-        SIZE sz;
+        SIZE sz = {};
         wchar_t wc = (wchar_t)cp;
         GetTextExtentPoint32W(g_dc, &wc, 1, &sz);
         g.adv = sz.cx;

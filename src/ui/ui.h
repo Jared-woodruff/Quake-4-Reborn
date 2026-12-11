@@ -37,6 +37,7 @@ struct UI {
     float dt = 1.0f / 60, time = 0;
     u32 hot = 0, active = 0, focus = 0;
     u32 hotNext = 0;
+    u32 visibleFocus = 0, visibleCapture = 0;
     int cursor = 0;                 // 0 arrow, 1 hand, 2 ibeam, 3 size-we
     bool modal = false;             // a modal dialog is open (base layer blocked)
     int layer = 0;                  // current drawing layer: 0 base, 1 modal
@@ -56,7 +57,9 @@ struct UI {
     Str captured;                   // key name captured this frame
     bool captureDone = false;
     // text editing
-    int caret = 0;
+    int caret = 0, anchor = 0;
+    u32 editing = 0;
+    HWND clipboardOwner = 0;
     float caretTime = 0;
     // scroll regions
     struct Scroll { u32 id; RectF view; float* pos; float content; };
@@ -91,7 +94,7 @@ bool ui_toggle(u32 id, const RectF& r, bool* v);
 bool ui_slider(u32 id, const RectF& r, float* v, float minv, float maxv, float step, const char* valueText);
 bool ui_segmented(u32 id, const RectF& r, const char* const* labels, int n, int* sel);
 bool ui_dropdown(u32 id, const RectF& r, const Vec<Str>& items, int* sel, const char* placeholder = 0);
-bool ui_textbox(u32 id, const RectF& r, Str* s, int maxLen, bool q4colors = false, const char* placeholder = 0);
+bool ui_textbox(u32 id, const RectF& r, Str* s, int maxLen, bool q4colors = false, const char* placeholder = 0, bool allowQuotes = false);
 // Key capture slot. Returns true when a key was captured (out) or cleared (out = "").
 bool ui_keyslot(u32 id, const RectF& r, const char* key, Str& out);
 bool ui_icon_button(u32 id, const RectF& r, int icon, const char* tip = 0);
@@ -120,5 +123,5 @@ enum Icon {
     IC_NONE, IC_PLAY, IC_OPTIMIZE, IC_DISPLAY, IC_GRAPHICS, IC_AUDIO, IC_CONTROLS, IC_GAMEPLAY, IC_MODS,
     IC_SETTINGS, IC_CLOSE, IC_MINIMIZE, IC_CHECK, IC_WARN, IC_ERROR, IC_INFO, IC_FOLDER, IC_CHEVRON_DOWN,
     IC_SHIELD, IC_CHIP, IC_MONITOR, IC_REFRESH, IC_ARROW_RIGHT, IC_UNDO, IC_DOT, IC_MAX,
-    IC_CHEVRON_UP, IC_PLUS, IC_TRASH, IC_MAXIMIZE, IC_RESTORE, IC_HOME,
+    IC_CHEVRON_UP, IC_PLUS, IC_TRASH, IC_MAXIMIZE, IC_RESTORE, IC_HOME, IC_SEARCH, IC_PRESETS, IC_STAR, IC_REDO,
 };

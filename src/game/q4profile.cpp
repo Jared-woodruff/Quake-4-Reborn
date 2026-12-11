@@ -85,7 +85,7 @@ void q4_import(Profile& p, const Q4Cfg& game, const Q4Cfg* autoexec) {
     }
     Vec<KeyBind> b;
     game.binds(b);
-    if (b.n) p.set_binds(b);
+    if (b.n || game.has_unbindall()) p.set_binds(b);
 }
 
 // ============================================================ settings helpers
@@ -170,39 +170,67 @@ static bool is_hook_comment(const CfgEntry& e) {
     return e.kind == CfgEntry::RAW && e.raw.istarts_with("// Quake 4 Reborn");
 }
 
-static void set_readonly(const char* path, bool ro) {
-    WBuf w(path);
-    DWORD a = GetFileAttributesW(w);
-    if (a == INVALID_FILE_ATTRIBUTES) return;
-    DWORD na = ro ? (a | FILE_ATTRIBUTE_READONLY) : (a & ~FILE_ATTRIBUTE_READONLY);
-    if (na != a) SetFileAttributesW(w, na);
+// Windows can redirect writes to VirtualStore. Use the physical file as
+// the source only when there is no redirected file yet. A locked or
+// unreadable config must never be treated as a clean install.
+bool q4_read_config(const Q4Install& in, const char* name, const char* mod, Str& text) {
+    text.clear();
+    Str path = q4_user_file(in, name, mod);
+    for (int i = 0; i < 2; i++) {
+        WBuf wide(path);
+        if (GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES)
+            return fs_read_text(path.c(), text) && text.len() == str_len(text.c());
+        DWORD err = GetLastError();
+        if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) return false;
+        Str real = q4_real_file(in, name, mod);
+        if (path_ieq(path.c(), real.c())) return true;
+        path = real;
+    }
+    return true;
 }
 
 static const char* ORIGINAL_BACKUP = "Quake4Config-original.cfg";
 
-static Str backup_config(const char* cfgPath) {
-    Str cur;
-    if (!fs_read_text(cfgPath, cur) || cur.empty()) return Str();
+static bool dated_backup(const Str& name) {
+    if (!name.istarts_with("Quake4Config-") || !name.lower().ends_with(".cfg")) return false;
+    if (name.len() != 32 && name.len() != 36) return false;
+    for (int i = 13; i < name.len() - 4; i++) {
+        if (i == 21 ? name[i] != '-' : i == 28 ? name[i] != '_' : (name[i] < '0' || name[i] > '9')) return false;
+    }
+    return true;
+}
+
+static bool backup_config(const Str& cur, Str& dst, bool restoring = false) {
+    if (cur.empty()) return true;
     const DataPaths& P = q4r_paths();
-    // the config as it was before the launcher first touched it is kept forever
     Str orig = path_join(P.backups.c(), ORIGINAL_BACKUP);
-    if (!fs_exists(orig.c())) fs_write_text(orig.c(), cur);
-    // unchanged since the launcher wrote it: nothing new to keep
+    if (!fs_exists(orig.c()) && !fs_write_text(orig.c(), cur)) return false;
+    // Restore always leaves a way back, even when replacing our last save.
     Str snap;
-    if (fs_read_text(P.snapshot.c(), snap) && snap == cur) return Str();
+    if (!restoring && fs_read_text(P.snapshot.c(), snap) && snap == cur) return true;
     Vec<Str> names;
     q4_list_backups(names);
-    for (int i = names.n - 1; i >= 0; i--) if (names[i].ieq(ORIGINAL_BACKUP)) names.remove(i);
-    if (names.n) {
+    if (names.n && dated_backup(names[0])) {
         Str last;
-        if (fs_read_text(path_join(P.backups.c(), names[0].c()).c(), last) && last == cur) return Str();
+        if (fs_read_text(path_join(P.backups.c(), names[0].c()).c(), last) && last == cur) return true;
     }
-    Str name = Str::fmt("Quake4Config-%s.cfg", sys_timestamp_file().c());
-    Str dst = path_join(P.backups.c(), name.c());
-    if (!fs_write_text(dst.c(), cur)) return Str();
-    // keep the 30 newest
-    for (int i = 29; i < names.n; i++) fs_delete(path_join(P.backups.c(), names[i].c()).c());
-    return dst;
+    Str stamp = sys_timestamp_file();
+    for (int i = 0; i <= 999; i++) {
+        Str suffix = i ? Str::fmt("_%03d", i) : Str();
+        Str name = "Quake4Config-" + stamp + suffix + ".cfg";
+        dst = path_join(P.backups.c(), name.c());
+        if (!fs_exists(dst.c())) return fs_write_text(dst.c(), cur);
+    }
+    return false;
+}
+
+static void trim_backups() {
+    Vec<Str> names;
+    q4_list_backups(names);
+    int count = 0;
+    for (int i = 0; i < names.n; i++)
+        if (dated_backup(names[i]) && ++count > 30)
+            fs_delete(path_join(q4r_paths().backups.c(), names[i].c()).c());
 }
 
 static bool write_hook(const Q4Install& in, const Profile& p) {
@@ -234,18 +262,14 @@ static bool write_hook(const Q4Install& in, const Profile& p) {
     g.e.clear();
     for (int i = 0; i < head.n; i++) g.e.push(head[i]);
     for (int i = 0; i < rest.n; i++) g.e.push(rest[i]);
+    // Read the user's autoexec before touching the guard it may already run.
+    Str ae = q4_user_file(in, "autoexec.cfg"), text;
+    if (!q4_read_config(in, "autoexec.cfg", 0, text)) return false;
     Str guard = q4_user_file(in, HOOK_FILE);
     fs_mkdirs(path_dir(guard.c()).c());
     if (!g.save(guard.c())) return false;
-
-    // autoexec.cfg runs after Quake4Config.cfg on every start
-    Str ae = q4_user_file(in, "autoexec.cfg");
-    if (!fs_exists(ae.c())) {
-        Str real = q4_real_file(in, "autoexec.cfg");
-        if (!path_ieq(real.c(), ae.c()) && fs_exists(real.c())) fs_copy(real.c(), ae.c(), false);   // seed VirtualStore copy
-    }
     Q4Cfg a;
-    a.load(ae.c());
+    a.parse(text.c());
     for (int i = 0; i < a.e.n; i++) if (is_hook_line(a.e[i])) return true;
     CfgEntry line;
     line.kind = CfgEntry::RAW;
@@ -253,48 +277,55 @@ static bool write_hook(const Q4Install& in, const Profile& p) {
     a.e.push(line);
     line.raw = Str("exec ") + HOOK_FILE;
     a.e.push(line);
-    bool ro = fs_is_readonly(ae.c());
-    bool ok = a.save(ae.c());
-    if (ro) set_readonly(ae.c(), true);
-    return ok;
+    return a.save(ae.c());
 }
 
 bool q4_hook_installed(const Q4Install& in) {
+    Str text;
+    if (!q4_read_config(in, "autoexec.cfg", 0, text)) return false;
     Q4Cfg a;
-    if (!a.load(q4_user_file(in, "autoexec.cfg").c())) return false;
+    a.parse(text.c());
     for (int i = 0; i < a.e.n; i++) if (is_hook_line(a.e[i])) return true;
     return false;
 }
 
-bool q4_remove_hook(const Q4Install& in) {
-    bool ok = true;
-    Str ae = q4_user_file(in, "autoexec.cfg");
+static bool remove_hook(const Q4Install& in, bool onlyInstalled) {
+    Str ae = q4_user_file(in, "autoexec.cfg"), text;
+    if (!q4_read_config(in, "autoexec.cfg", 0, text)) return false;
     Q4Cfg a;
-    if (a.load(ae.c())) {
-        bool changed = false;
-        for (int i = a.e.n - 1; i >= 0; i--)
-            if (is_hook_line(a.e[i]) || is_hook_comment(a.e[i])) { a.e.remove(i); changed = true; }
-        if (changed) ok = a.save(ae.c());
-    }
+    a.parse(text.c());
+    bool changed = false;
+    for (int i = a.e.n - 1; i >= 0; i--)
+        if (is_hook_line(a.e[i]) || a.e[i].raw.istarts_with("// Quake 4 Reborn: re-applies your launcher settings")) {
+            a.e.remove(i);
+            changed = true;
+        }
+    if (!changed && onlyInstalled) return true;
+    if (changed && (!fs_mkdirs(path_dir(ae.c()).c()) || !a.save(ae.c()))) return false;
     Str guard = q4_user_file(in, HOOK_FILE);
-    if (fs_exists(guard.c())) ok = fs_delete(guard.c()) && ok;
-    return ok;
+    return !fs_exists(guard.c()) || fs_delete(guard.c());
 }
 
-// A mod's config as it was before the launcher first changed it, kept as
-// backups\<mod>\Quake4Config-original.cfg (the backup list is q4base's only).
-static Str backup_mod_config(const char* cfgPath, const char* mod) {
+bool q4_remove_hook(const Q4Install& in) { return remove_hook(in, false); }
+
+static bool backup_mod_config(const Str& cur, const char* mod, Str& dst) {
     Str dir = path_join(q4r_paths().backups.c(), mod);
     Str orig = path_join(dir.c(), ORIGINAL_BACKUP);
-    Str cur;
-    if (fs_exists(orig.c()) || !fs_read_text(cfgPath, cur) || cur.empty()) return Str();
-    fs_mkdirs(dir.c());
-    return fs_write_text(orig.c(), cur) ? orig : Str();
+    if (fs_exists(orig.c()) || cur.empty()) return true;
+    dst = orig;
+    return fs_mkdirs(dir.c()) && fs_write_text(orig.c(), cur);
+}
+
+static bool single_folder(const Str& name) {
+    if (name.empty() || name.len() != str_len(name.c()) || name[name.len() - 1] == '.' || name[name.len() - 1] == ' ') return false;
+    for (int i = 0; i < name.len(); i++)
+        if ((u8)name[i] < 32 || name[i] == '/' || name[i] == '\\' || name[i] == ':') return false;
+    return true;
 }
 
 Str q4_snapshot_game() {
     Str g;
-    if (!fs_read_text(q4r_paths().snapshotGame.c(), g)) return Str();
+    if (!fs_read_text(q4r_paths().snapshotGame.c(), g) || !single_folder(g)) return Str();
     return g;   // exactly as written: a folder name may start with a space
 }
 
@@ -306,17 +337,25 @@ ApplyResult q4_apply(const Q4Install& in, const Profile& p, const ApplyOptions& 
     ApplyResult r;
     if (!in.ok) { r.error = "No valid Quake 4 installation selected."; return r; }
     const char* mod = o.game.empty() ? 0 : o.game.c();
+    if (mod && !single_folder(o.game)) { r.error = "Invalid mod folder."; return r; }
     Str cfgPath = q4_user_file(in, "Quake4Config.cfg", mod);
     r.configPath = cfgPath;
-    Q4Cfg game;
-    bool existed = game.load(cfgPath.c());
-    if (!existed && !path_ieq(cfgPath.c(), q4_real_file(in, "Quake4Config.cfg", mod).c()))
-        existed = game.load(q4_real_file(in, "Quake4Config.cfg", mod).c());   // first write to VirtualStore
-    if (o.backup && existed) r.backupPath = mod ? backup_mod_config(cfgPath.c(), mod) : backup_config(cfgPath.c());
-    if (!existed && mod) {
-        // until a mod has a config of its own, Quake 4 reads q4base's: start from that
-        if (!game.load(q4_user_file(in, "Quake4Config.cfg").c())) game.load(q4_real_file(in, "Quake4Config.cfg").c());
+    Str current;
+    if (!q4_read_config(in, "Quake4Config.cfg", mod, current)) {
+        r.error = "Cannot read Quake4Config.cfg. Close the game and check file permissions.";
+        return r;
     }
+    if (o.backup && !(mod ? backup_mod_config(current, mod, r.backupPath) : backup_config(current, r.backupPath))) {
+        r.error = "Cannot back up Quake4Config.cfg. Check free space and the launcher data folder.";
+        return r;
+    }
+    if (mod && current.empty() && !fs_exists(cfgPath.c()) && !fs_exists(q4_real_file(in, "Quake4Config.cfg", mod).c()) &&
+        !q4_read_config(in, "Quake4Config.cfg", 0, current)) {
+        r.error = "Cannot read the base game config to initialise this mod.";
+        return r;
+    }
+    Q4Cfg game;
+    game.parse(current.c());
 
     for (int i = 0; i < p.cfg.e.n; i++) {
         const CfgEntry& x = p.cfg.e[i];
@@ -332,23 +371,22 @@ ApplyResult q4_apply(const Q4Install& in, const Profile& p, const ApplyOptions& 
         game.set_binds(b);
         r.bindsWritten = b.n;
     }
-    bool ro = fs_is_readonly(cfgPath.c());
     fs_mkdirs(path_dir(cfgPath.c()).c());
     if (!game.save(cfgPath.c())) {
         r.error = Str::fmt("Could not write %s (error %u).", cfgPath.c(), (unsigned)GetLastError());
         return r;
     }
-    if (ro) set_readonly(cfgPath.c(), true);   // the user locked it on purpose: keep it locked
+    if (!mod && !r.backupPath.empty()) trim_backups();
     // q4base's snapshot stays for its own backups and checks while a mod is played
     const DataPaths& P = q4r_paths();
-    if (mod) {
-        fs_write_text(P.modSnapshot.c(), game.text());
-        fs_write_text(P.snapshotGame.c(), Str(mod));
-    } else {
-        fs_write_text(P.snapshot.c(), game.text());
-        fs_delete(P.snapshotGame.c());
-        fs_delete(P.modSnapshot.c());
+    bool recorded = mod
+        ? fs_write_text(P.modSnapshot.c(), game.text()) && fs_write_text(P.snapshotGame.c(), o.game)
+        : fs_write_text(P.snapshot.c(), game.text()) && (!fs_exists(P.snapshotGame.c()) || fs_delete(P.snapshotGame.c()));
+    if (!recorded) {
+        r.error = "Game config written. Cannot save the session snapshot in the launcher data folder.";
+        return r;
     }
+    if (!mod && fs_exists(P.modSnapshot.c())) fs_delete(P.modSnapshot.c());
 
     // An empty config.spec tells Quake 4 its hardware detection already ran.
     // Without it the game re-detects at startup (and misreads modern VRAM).
@@ -363,10 +401,9 @@ ApplyResult q4_apply(const Q4Install& in, const Profile& p, const ApplyOptions& 
         }
     }
 
-    if (o.guardHook) {
-        if (!write_hook(in, p)) log_write("Could not install the autoexec guard hook.");
-    } else if (q4_hook_installed(in)) {
-        q4_remove_hook(in);
+    if (o.guardHook ? !write_hook(in, p) : !remove_hook(in, true)) {
+        r.error = "Game config written. Cannot update Settings Guard. Check autoexec.cfg and q4reborn.cfg.";
+        return r;
     }
     log_write("Applied profile: %d cvars, %d binds -> %s", r.cvarsWritten, r.bindsWritten, cfgPath.c());
     r.ok = true;
@@ -418,12 +455,17 @@ void q4_list_backups(Vec<Str>& names) {
 }
 
 bool q4_restore_backup(const Q4Install& in, const char* name) {
+    if (!in.ok || !name || !single_folder(name) || !Str(name).istarts_with("Quake4Config-") ||
+        !Str(name).lower().ends_with(".cfg")) return false;
     Str src = path_join(q4r_paths().backups.c(), name);
     Str dst = q4_user_file(in, "Quake4Config.cfg");
-    backup_config(dst.c());
-    Str t;
-    if (!fs_read_text(src.c(), t)) return false;
-    return fs_write_text(dst.c(), t);
+    Str saved, current, backup;
+    // Read first. Rotation may otherwise remove the very copy being restored.
+    if (!fs_read_text(src.c(), saved) || saved.empty() || saved.len() != str_len(saved.c())) return false;
+    if (!q4_read_config(in, "Quake4Config.cfg", 0, current) || !backup_config(current, backup, true)) return false;
+    if (!fs_mkdirs(path_dir(dst.c()).c()) || !fs_write_text(dst.c(), saved)) return false;
+    if (!backup.empty()) trim_backups();
+    return true;
 }
 
 // ============================================================ session diff
