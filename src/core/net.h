@@ -8,4 +8,4 @@
 // is known; a nonzero *cancel stops it. sha gets the file's SHA-256 and
 // *bytes its size. False with err set when it fails.
 bool net_download(const char* url, const char* path, volatile LONG* permille, volatile LONG* cancel,
-                  u8 sha[32], u64* bytes, Str& err);
+                  u8 sha[32], u64* bytes, Str& err, u64 limit = 0);

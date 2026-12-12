@@ -69,6 +69,8 @@ struct OqCheck {
     bool matches() const { return reported && actual == expected; }
 };
 struct OqTest {
+    bool benchmark = false;
+    Str capture;
     HANDLE process = 0;
     double start = 0, seconds = 0;
     OqTestStatus status = OQT_IDLE;
@@ -79,6 +81,7 @@ struct OqTest {
     Str data, log, token, queryPath, renderer, device, note;
     OqSettings draft;
 };
+bool oq_benchmark(OqTest& t,const OqSettings& s,const Q4Install& retail,const char* dir,bool baseline);
 bool oq_test_start(OqTest& t, const OqSettings& s, const Q4Install& retail, const char* dataDir);
 void oq_test_poll(OqTest& t, bool stop = false);
 Str oq_test_queries(OqTest& t);
@@ -86,4 +89,4 @@ Str oq_test_args(const OqTest& t);
 void oq_test_read(OqTest& t, const Str& log, DWORD code);
 
 bool oq_launch(const OqSettings& settings, const Q4Install& retail, const char* dataDir,
-               GameSession& session, Str& err);
+               GameSession& session, Str& err, const Str& options = Str());

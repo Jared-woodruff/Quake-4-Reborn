@@ -217,6 +217,7 @@ build\Quake4Reborn.exe --data <dir> --screenshot shot.png --page graphics --fram
 | `--screenshot <file.png>` | render to a PNG without a window |
 | `--page <name>` | `home`, `optimize`, `display`, `graphics`, `audio`, `controls`, `gameplay`, `mods` or `launcher` |
 | `--modal <name>` | `none`, `welcome`, `notfound`, `confirm`, `help`, `find`, `presets`, `engine`, `visualpacks`, `studio` and `atmosphere` (with `--docs`), `report`, or a sample hardware change: `newdisplay`, `newgpu`, `newhardware` |
+| `--docs --modal hub0` | render Play Hub with demo data. `hub0` through `hub9` select its ten tabs in order. |
 | `--demo-report` | show the after-play report with sample changes |
 | `--frames N` | frames to run before the picture is taken (default 30) |
 | `--size WxH`, `--scale S` | window size, and DPI scale (1.5 = 144 DPI) |

@@ -18,7 +18,7 @@ static const DWORD NET_OPT_CONNECT_TIMEOUT = 2, NET_OPT_RECEIVE_TIMEOUT = 6;
 static const DWORD HTTP_STATUS = 19, HTTP_LENGTH = 5, HTTP_NUMBER = 0x20000000;
 
 bool net_download(const char* url, const char* path, volatile LONG* permille, volatile LONG* cancel,
-                  u8 sha[32], u64* bytes, Str& err) {
+                  u8 sha[32], u64* bytes, Str& err, u64 limit) {
     auto iOpen = sys_fn<InternetOpenW_t>("wininet.dll", "InternetOpenW");
     auto iOpenUrl = sys_fn<InternetOpenUrlW_t>("wininet.dll", "InternetOpenUrlW");
     auto iRead = sys_fn<InternetReadFile_t>("wininet.dll", "InternetReadFile");
@@ -71,6 +71,7 @@ bool net_download(const char* url, const char* path, volatile LONG* permille, vo
         DWORD n = 0;
         if (!iRead(req, buf.d, (DWORD)buf.n, &n)) { ok = false; err = "The download stopped: " + sys_error_text(GetLastError()); break; }
         if (!n) break;
+        if (limit && got + n > limit) { ok = false; err = "Download exceeds the permitted file size."; break; }
         DWORD w = 0;
         if (!WriteFile(f, buf.d, n, &w, 0) || w != n) { ok = false; err = "The download couldn't be saved: " + sys_error_text(GetLastError()); break; }
         h.update(buf.d, n);

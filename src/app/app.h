@@ -20,7 +20,7 @@ static const int MIN_W = 1040, MIN_H = 640;
 enum Page { P_HOME, P_OPTIMIZE, P_DISPLAY, P_GRAPHICS, P_AUDIO, P_CONTROLS, P_GAMEPLAY, P_MODS, P_SETTINGS, P_COUNT };
 enum Policy { POLICY_ASK, POLICY_RESTORE, POLICY_KEEP };
 enum AfterLaunch { AFTER_MINIMIZE, AFTER_KEEP, AFTER_CLOSE };
-enum Modal { MODAL_NONE, MODAL_WELCOME, MODAL_NOTFOUND, MODAL_REPORT, MODAL_CONFIRM, MODAL_SHORTCUTS, MODAL_HARDWARE, MODAL_FIND, MODAL_PRESETS, MODAL_STUDIO, MODAL_ATMOSPHERE, MODAL_ENGINE };
+enum Modal { MODAL_NONE, MODAL_WELCOME, MODAL_NOTFOUND, MODAL_REPORT, MODAL_CONFIRM, MODAL_SHORTCUTS, MODAL_HARDWARE, MODAL_FIND, MODAL_PRESETS, MODAL_STUDIO, MODAL_ATMOSPHERE, MODAL_ENGINE, MODAL_HUB };
 
 struct Toast { Str text; u32 col; float t; };
 
@@ -203,7 +203,7 @@ void app_mark_dirty(const char* description, u32 edit = 0);
 bool app_save_now();
 bool app_set_guard(bool enabled);
 void app_refresh_issues();
-void app_launch(const char* game = 0);     // game: a mod folder to start with fs_game; never in headless runs
+void app_launch(const char* game = 0, const char* save = 0);     // game: a mod folder to start with fs_game; never in headless runs
 // What a Play now would leave out of the extra arguments (q4_launch_args): the
 // game keeps 64 words of its command line and stops at a quote that isn't
 // closed. Refreshed at most twice a second, or at once with argsChanged.

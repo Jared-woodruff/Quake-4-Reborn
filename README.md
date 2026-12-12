@@ -21,7 +21,20 @@
 
 <img src="docs/media/screens/home.jpg" width="100%" alt="Home shows your current resolution, anti-aliasing and field of view above a suggested Max out preset. Shortcuts below open Engine setup, Display, Settings Guard and Optimize.">
 
-<sub>[What's new in 1.4.0](https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.4.0) · [First run](docs/media/screens/welcome.jpg) · [Settings tour](docs/media/screens/tour.gif)</sub>
+<sub>[What's new in 1.5.0](CHANGELOG.md) · [First run](docs/media/screens/welcome.jpg) · [Settings tour](docs/media/screens/tour.gif)</sub>
+
+## Reinforcements · v1.5.0
+
+Press **F3** to open the [Play Hub](docs/player-guide.md#play-hub). Choose a remaster, save your setup and compare two runs of Air Defense Bunker on your own PC.
+
+[![Play Hub showing the 2× Reborn recommendation and a draggable material preview](docs/media/screens/play-hub.jpg)](docs/player-guide.md#build-your-remaster)
+
+| I want to… | Open |
+|---|---|
+| Build a 2× or 4× remaster and compare the result | [Remaster](docs/player-guide.md#build-your-remaster) · [Benchmark](docs/player-guide.md#benchmark-and-missions) |
+| Install a mod ZIP or restore a previous version | [Mod library](docs/player-guide.md#mod-library-and-collections) |
+| Save my load order or share a setup | [Play profiles](docs/player-guide.md#play-profiles) |
+| Pick up where I left off | [Continue campaign](docs/player-guide.md#continue-saves-and-screenshots) on Home |
 
 <a id="features"></a>
 <a id="the-problem"></a>
@@ -71,7 +84,7 @@ Try **Effects** or **Reflections** at 2×, then open **[Material Studio](docs/pl
 
 ## Play with openQ4
 
-Choose **openQ4** below **Mods** or press **Ctrl+E**. Install the [full Windows x64 package](https://github.com/themuffinator/openQ4/releases/tag/v0.15.0) separately and point Reborn at its folder. Keep your original Quake 4 installation selected for game data.
+Choose **openQ4** below **Mods** or press **Ctrl+E**. Download a verified Windows x64 package through **F3 → Engines**, or point Reborn at an existing installation. Keep your original Quake 4 installation selected for game data.
 
 | [Engine setup](docs/openq4.md#choose-a-look) | [Advanced visuals](docs/openq4.md#advanced-visuals) |
 | :--- | :--- |
@@ -126,7 +139,7 @@ Yes. Put an empty `portable.txt` beside `Quake4Reborn.exe` before the first run.
 
 The launcher is a single 32-bit C++ executable with a software-rendered interface. Run `build.cmd` with Visual Studio 2022 or newer, **Desktop development with C++** and Python 3. The result is `build\Quake4Reborn.exe`.
 
-The default build runs an [XP compatibility check](tools/check_xp.py). Hands-on testing has focused on Windows 11. Reports from older systems are especially useful. [Installing full mods from downloads](docs/player-guide.md#full-mods) is next on the roadmap.
+The default build runs an [XP compatibility check](tools/check_xp.py). Hands-on testing has focused on Windows 11. Reports from older systems are especially useful.
 
 [Build and test guide](CONTRIBUTING.md) · [Build status](https://github.com/Jared-woodruff/Quake-4-Reborn/actions/workflows/build.yml) · [Report a bug](https://github.com/Jared-woodruff/Quake-4-Reborn/issues/new/choose) · [Report a security issue](SECURITY.md)
 

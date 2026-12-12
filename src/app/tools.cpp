@@ -143,7 +143,7 @@ void draw_history() {
 }
 
 bool tool_modal() {
-    return app.modal == MODAL_ENGINE || app.modal == MODAL_FIND || app.modal == MODAL_PRESETS || app.modal == MODAL_STUDIO ||
+    return app.modal == MODAL_HUB || app.modal == MODAL_ENGINE || app.modal == MODAL_FIND || app.modal == MODAL_PRESETS || app.modal == MODAL_STUDIO ||
            app.modal == MODAL_ATMOSPHERE || app.modal == MODAL_SHORTCUTS;
 }
 
@@ -219,7 +219,7 @@ void draw_shortcuts(const RectF& r) {
     Canvas& c = app.canvas;
     static const struct Shortcut { const char* key; const char* label; } entries[] = {
         { "Ctrl  1 - 9", "Go to a sidebar page" }, { "Ctrl  Tab", "Next page" },
-        { "Ctrl  Shift  Tab", "Previous page" }, { "Esc", "Close a menu or go Home" },
+        { "F3", "Open Play Hub" }, { "Esc", "Close a menu or go Home" },
         { "Ctrl  Z", "Undo the last change" }, { "Ctrl  Y", "Redo the last change" },
         { "Ctrl  S", "Save settings now" }, { "Ctrl  A", "Select all text in a field" },
         { "Ctrl  F", "Find a setting or binding" }, { "Ctrl  D", "Pin or unpin a result" },
@@ -229,12 +229,12 @@ void draw_shortcuts(const RectF& r) {
     };
     const char* groups[] = { "Navigation", "Editing", "Find", "Presets" };
     for (int group = 0; group < 4; group++) {
-        float x = r.x + S(32 + (group / 2) * 375);
-        float y = r.y + S(83 + (group % 2) * 171);
+        float x = r.x + S(32 + (group / 2) * 375.0f);
+        float y = r.y + S(83 + (group % 2) * 171.0f);
         ui_section(x, y, S(348), groups[group]);
         for (int j = 0; j < 4; j++) {
             const Shortcut& entry = entries[4 * group + j];
-            RectF row(x, y + S(26 + j * 32), S(347), S(30));
+            RectF row(x, y + S(26 + j * 32.0f), S(347), S(30));
             draw_text_in(c, F(FACE_BODY, 16), row, entry.label, th::text);
             Font* font = F(FACE_MONO, 14);
             float w = rt_max(S(48), text_width(font, entry.key) + S(22));

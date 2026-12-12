@@ -47,10 +47,19 @@ Str oq_test_queries(OqTest& t) {
     expected(t.draft,t.checks);
     Str script;
     for (const OqCheck& item : t.checks) script += item.key + "\r\n";
+    if(t.benchmark) {
+        script += "wait 534\nset g_showHud 0\nscreenshot screenshots/"+t.token+".tga\n";
+        script += "wait 16\necho Q4R_START\nset com_speeds 1\nwait 248\nset com_speeds 0\necho Q4R_END\n";
+        script += "echo "+t.token+"\nquit\n";
+    }
     return script;
 }
 
 Str oq_test_args(const OqTest& t) {
+    if(t.benchmark) return Str(" +set r_hiddenWindow 1 +set r_fullscreen 0 +set r_borderless 0"
+            " +set r_windowWidth 1280 +set r_windowHeight 720 +set win_viewlog 0 +set s_noSound 1"
+            " +set logFile 1 +set logFileName reborn-test.log +set com_fixedTic 1 +set com_skipLoadingContinue 1"
+            " +set g_autoSkipCinematics 0 +set r_swapInterval 0 +gfxInfo +path +devmap game/airdefense1 +wait 90 +exec ")+t.token+".cfg";
     Str args = " +set r_hiddenWindow 1 +set r_fullscreen 0 +set r_borderless 0"
                " +set r_windowWidth 960 +set r_windowHeight 540 +set win_viewlog 0 +set s_noSound 1"
                " +set logFile 2 +set logFileName reborn-test.log +gfxInfo +path";

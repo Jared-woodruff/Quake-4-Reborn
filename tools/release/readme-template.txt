@@ -11,6 +11,11 @@ Run Quake4Reborn.exe. It finds Quake 4 (GOG and Steam installs are found
 automatically), imports your settings and key bindings, and offers to max
 everything out for your PC. Then press Play.
 
+Press F3 for Play Hub. Build a 2x or 4x remaster, install full mod ZIPs,
+save and share play profiles or continue a campaign. Engines downloads
+verified Windows x64 packages. Benchmark compares two in-game runs.
+For the full guide see {repo}/blob/v{version}/docs/player-guide.md
+
 Press F1 for the keyboard shortcut guide or Ctrl+S to save now.
 Use Ctrl+1 through Ctrl+9 to go straight to a page in sidebar order.
 Ctrl+Tab and Ctrl+Shift+Tab cycle through pages. Esc closes an open

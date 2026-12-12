@@ -2,6 +2,7 @@
 // starting and stopping a run (game/q4remaster) and putting the finished pack
 // into the library. The page itself is drawn in pages.cpp.
 #include "app/tools.h"
+#include "app/hub.h"
 #include "core/fs.h"
 #include "core/log.h"
 #include "core/net.h"
@@ -286,6 +287,7 @@ static void add_packs() {
     Str name = parts <= 1 ? Str(pr.packName) : Str::fmt("%s (%d parts)", pr.packName, parts);
     app_toast(Str::fmt("\"%s\" was added to your packs", name.c()).c(), th::good);
     log_write("remaster: %s added to the library", name.c());
+    hub_installed();
     app.rmPendingIds.clear();
     app.rmPendingPreset = -1;
     reload_saved();

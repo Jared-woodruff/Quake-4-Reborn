@@ -2,6 +2,7 @@
 // key bindings, mods and the launcher's own options. Immediate mode: every
 // page lays itself out and draws every frame.
 #include "app/tools.h"
+#include "app/hub.h"
 #include "core/fs.h"
 #include "core/log.h"
 #include "core/pk4.h"
@@ -1251,8 +1252,8 @@ void page_home(const RectF& r) {
     } else if (running) {
         ui_button(ui_id("home_play"), play, "Running", BTN_SECONDARY, false);
         ui_spinner(play.x + S(40), play.cy(), S(11), th::info);
-    } else if (ui_button(ui_id("home_play"), play, app.oq.active ? "Play openQ4" : "Play Quake 4", BTN_PRIMARY, true, IC_PLAY)) {
-        app_launch();
+    } else if (ui_button(ui_id("home_play"), play, app.oq.active ? "Play openQ4" : hub_mod().empty() ? "Play Quake 4" : "Play mod", BTN_PRIMARY, true, IC_PLAY)) {
+        app_launch(hub_mod().c());
     }
     if (app.inst.ok) {
         int ms = app.profile.ivalue("r_multiSamples");
@@ -1288,6 +1289,7 @@ void page_home(const RectF& r) {
         draw_text_in(c, sf, summary, text_ellipsize(sf, what.c(), summary.w).c(), th::textDim, ALIGN_CENTER);
     }
 
+    hub_home(RectF(r.x + pad, r.y + S(20), r.w - pad * 2, heroH - S(30)));
     ui_panel(strip, 12, rgba(12, 17, 16, 228), th::lineStrong);
     float cw = strip.w / 4;
     for (int i = 1; i < 4; i++)
@@ -1747,6 +1749,11 @@ void page_mods(const RectF& r) {
              "change the same file, the one higher in the list wins.");
 
     flow_section(f, "Mod Folders");
+    {
+        RectF ctrl = option_row(f, "manage_library", "Mod library", "Install, update and restore mods",
+            "Drop one ZIP here or in the library. Check conflicts, play a mod or restore an archived version.", S(200));
+        if (ctrl.w > 0 && ui_button(ui_id("manage_mods"),ctrl,"Mod library",BTN_SECONDARY,true,IC_MODS)) hub_open(hub::MODS);
+    }
     {
         Str hint = !app.inst.ok ? Str("Quake 4 was not found") : (g_mods.n ? Str::fmt("%d next to q4base", g_mods.n) : Str("None installed"));
         RectF ctrl = option_row(f, "mods_dir", "In Your Quake 4 Install", hint.c(),

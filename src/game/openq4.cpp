@@ -3,8 +3,8 @@
 #include "core/sys.h"
 #include <shlobj.h>
 
-// Normal Play uses only +set. Diagnostic commands suppress normal menu
-// startup and are restricted to a separate, short-lived test client.
+// Play can start a known mission or a validated save slot. Diagnostic
+// commands only ever run under the separate, short-lived test profile.
 const OqOption OQ_OPTIONS[] = {
     {"renderer","Renderer",4, {"In game","Auto","Vulkan","OpenGL"},
         {""," +set r_renderApi best"," +set r_renderApi vulkan"," +set r_renderApi gl"}},
@@ -341,7 +341,7 @@ static bool write_queries(OqTest& test, Str& err) {
 }
 
 static bool start_client(const OqSettings& s, const Q4Install& retail, const char* library,
-                         OqTest* test, PROCESS_INFORMATION& pi, Str& cmd, Str& err) {
+                         OqTest* test, PROCESS_INFORMATION& pi, Str& cmd, Str& err, const Str& options = Str()) {
     if (const char* why = oq_unsupported()) { err = why; return false; }
     if (q4_game_running() || q4_game_running(0,OQ_CLIENT)) { err = "A game session is already running."; return false; }
     OqInstall pkg = oq_inspect(s.dir.c());
@@ -375,6 +375,7 @@ static bool start_client(const OqSettings& s, const Q4Install& retail, const cha
         si.wShowWindow = SW_HIDE;
         cmd += oq_test_args(*test);
     }
+    cmd += options;
     WBuf line(cmd);
     // The client directory is openQ4's content root. No retail DPI layers,
     // privilege changes, extra arguments, fs_devpath or config rewriting.
@@ -409,12 +410,34 @@ bool oq_test_start(OqTest& t, const OqSettings& s, const Q4Install& retail, cons
     return true;
 }
 
+bool oq_benchmark(OqTest& t,const OqSettings& s,const Q4Install& retail,const char* dir,bool baseline) {
+    if(t.process)return false;
+    t=OqTest();
+    t.draft=s;
+    t.benchmark=true;
+    t.requested=s.packs.active()?s.packs.ids.n:0;
+    t.data=path_join(dir,baseline?"capture\\original":"capture\\current");
+    Str base=path_join(oq_home(t.data.c()).c(),"baseoq4");
+    t.log=path_join(base.c(),"reborn-test.log");
+    t.token=Str::fmt("Q4R_SHOT_%u_%u",GetCurrentProcessId(),GetTickCount());
+    t.capture=path_join(base.c(),("screenshots\\"+t.token+".tga").c());
+    PROCESS_INFORMATION pi={};
+    Str cmd;
+    if(!start_client(s,retail,dir,&t,pi,cmd,t.note)){
+        t.status=OQT_FAILED;return false;
+    }
+    t.start=sys_time();
+    t.status=OQT_RUNNING;
+    t.process=pi.hProcess;
+    return true;
+}
+
 bool oq_launch(const OqSettings& s, const Q4Install& retail, const char* dataDir,
-               GameSession& session, Str& err) {
+               GameSession& session, Str& err, const Str& options) {
     if (session.process) { err = "A game session is already running."; return false; }
     PROCESS_INFORMATION pi = {};
     Str cmd;
-    if (!start_client(s,retail,dataDir,0,pi,cmd,err)) return false;
+    if (!start_client(s,retail,dataDir,0,pi,cmd,err,options)) return false;
     session.oqPacks = s.packs.active();
     session.cmdline = cmd;
     session.lostWords = 0;

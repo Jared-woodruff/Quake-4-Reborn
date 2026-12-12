@@ -2,6 +2,7 @@
 // frame pacing and the headless screenshot mode used for visual testing.
 #include "app/app.h"
 #include "app/tools.h"
+#include "app/hub.h"
 #include "core/fs.h"
 #include "core/log.h"
 #include "core/image.h"
@@ -336,7 +337,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             if (DragQueryFileW(drop, i, buf.d, len + 1)) files.push(str_from_wide(buf.d));
         }
         DragFinish(drop);
-        if (files.n && app.modal == MODAL_NONE) {
+        if (files.n && app.modal == MODAL_HUB && files.n==1 && hub::h.tab==hub::MODS) {
+            if (!hub_offer(files[0])) { close_tool(); app_go_to(P_MODS); app_packs_add(files); }
+        } else if (files.n && app.modal == MODAL_NONE) {
             app_go_to(P_MODS);
             app_packs_add(files);
             ui.request_frames();
@@ -547,6 +550,10 @@ static void open_modal(const Str& m) {
     else if (m.ieq("help")) open_tool(MODAL_SHORTCUTS);
     else if (m.ieq("find")) open_tool(MODAL_FIND);
     else if (m.ieq("presets")) open_tool(MODAL_PRESETS);
+    else if (m.istarts_with("hub") && app.headless) {
+        if (!app.docs) hub::restoreBenchmark();
+        hub_open(m.sub(3).to_int());
+    }
     else if (m.ieq("engine") && app.docs) open_tool(MODAL_ENGINE);
     else if (m.ieq("visualpacks") && app.docs) { open_tool(MODAL_ENGINE); engine_show_packs(); }
     else if (m.ieq("studio") && app.docs) open_tool(MODAL_STUDIO);

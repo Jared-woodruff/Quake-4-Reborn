@@ -6,6 +6,7 @@
 struct Pk4 {
     struct Entry {
         Str name;            // as stored, '/' separators
+        u32 crc = 0;
         u32 offset = 0;      // local header offset
         u32 csize = 0, usize = 0;
         u16 method = 0;      // 0 stored, 8 deflate
@@ -20,6 +21,7 @@ struct Pk4 {
     int  find(const char* name) const;                       // case-insensitive; '\' or '/'
     // Reads use the offset of each call, so threads may share one open Pk4.
     bool read(int idx, Vec<u8>& out);
+    bool extract(int idx, const char* destination);
     // The first n bytes of a file (fewer when it is shorter), without
     // decompressing the rest: headers of big images.
     bool read_head(int idx, int n, Vec<u8>& out);

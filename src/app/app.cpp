@@ -2,6 +2,7 @@
 // window chrome, dialogs and toasts.
 #include "app/app.h"
 #include "app/tools.h"
+#include "app/hub.h"
 #include "core/prof.h"
 #include "core/fs.h"
 #include "core/log.h"
@@ -475,6 +476,11 @@ static void art_start();
 
 bool app_set_install(const Q4Install& in, bool import) {
     bool switching = app.inst.ok && !path_ieq(app.inst.dir.c(), in.dir.c());
+    if (switching && (hub_busy() || hub::h.building)) {
+        app_toast("Finish the Play Hub task before switching installations.",th::warn);
+        return false;
+    }
+    if (switching) hub::h.offer=library::Bundle();
     if (switching && (app.session.process || app.externalPlay)) {
         app_toast("Close Quake 4 before changing the game folder.", th::warn);
         return false;
@@ -627,6 +633,7 @@ static void pack_next() {
 
 void app_packs_add(const Vec<Str>& files) {
     if (app.docs || !files.n) return;
+    if (files.n == 1 && hub_offer(files[0])) return;
     if (const char* why = app_packs_blocked(true)) { pack_notice(why, th::warn); return; }
     app.packNotice.clear();
     for (int i = 0; i < files.n; i++) app.packQueue.push(files[i]);
@@ -843,7 +850,8 @@ const ArgsFit& app_extra_args_fit(bool argsChanged) {
     return fit;
 }
 
-void app_launch(const char* game) {
+void app_launch(const char* game, const char* save) {
+    if (hub_busy() && !(hub::work.thread && hub::work.job == hub::CHECK)) { app_toast("Finish the active Play Hub task first.", th::warn); return; }
     // Headless runs (screenshots, recordings, the --docs pictures) never start
     // the game: their clicks are scripted, and the install may be the real one.
     if (!app_writes_allowed()) { app_toast("Quake 4 isn't started in a test run.", th::warn); return; }
@@ -858,7 +866,7 @@ void app_launch(const char* game) {
         }
         if (app.optionsSaveFailed && !app_save_options()) return;
         Str err;
-        if (!oq_launch(app.oq,app.inst,q4r_paths().dir.c(),app.session,err)) {
+        if (!oq_launch(app.oq,app.inst,q4r_paths().dir.c(),app.session,err,hub_args(save))) {
             app.oqNeedsSetup = true;
             open_tool(MODAL_ENGINE);
             app_toast(err.c(),th::bad);
@@ -868,6 +876,7 @@ void app_launch(const char* game) {
         app.sessionGame.clear();
         app.oqNeedsSetup = false;
         app.sessionTitle = "openQ4";
+        hub_started(true, "");
         app_toast("openQ4 launched with its own profile.",th::good);
         if (app.afterLaunch == AFTER_MINIMIZE) ShowWindow(app.hwnd, SW_MINIMIZE);
         else if (app.afterLaunch == AFTER_CLOSE) PostMessageW(app.hwnd, WM_CLOSE, 0, 0);
@@ -901,6 +910,7 @@ void app_launch(const char* game) {
         }
     }
     LaunchOptions o = launch_options(mod.folder.c(), packArgs);
+    o.extraArgs += hub_args(save);
     Str err;
     if (!q4_launch(app.inst, app.profile, o, app.session, err)) { app_toast(err.c(), th::bad); return; }
     q4_snapshot_force(forced);
@@ -909,6 +919,7 @@ void app_launch(const char* game) {
     app.sessionStart = sys_time();
     app.sessionGame = mod.folder;
     app.sessionTitle = mod.title;
+    hub_started(false,mod.folder);
     if (mod.folder.empty()) app_toast("Quake 4 launched. Good hunting, Marine.", th::good);
     else app_toast(Str::fmt("%s launched. Good hunting, Marine.", mod.title.c()).c(), th::good);
     int lost = app.session.lostWords;
@@ -1183,6 +1194,10 @@ static void draw_particles(float dt) {
         if (a <= 0.01f) continue;
         a *= f_clamp01((app.bh - p.y - S(90)) / S(100));
         if (a <= 0.01f) continue;
+        if (app.page == P_HOME && i % 6 == 0) {
+            float glow = (0.045f + 0.018f * f_sin(tm * 2.4f + p.flick)) * a;
+            c.fill_circle(p.x,p.y,p.size * 8,col_alpha(rgba(255,118,30),glow),true);
+        }
         float dx = f_sin(p.flick) * p.size;
         for (int k = 4; k > 1; k--)
             c.fill_circle(p.x, p.y, p.size * k, col_alpha(rgba(255, 92, 8), 0.24f * a / k), true);
@@ -1210,6 +1225,7 @@ static void navigation_keys() {
     for (int i = 0; i < ui.in.keys.n; i++) {
         const KeyEvent& key = ui.in.keys[i];
         if (!key.down || (key.lp & (1 << 30))) continue;
+        if (key.vk == VK_F3) { ui.in.keys[i].down = false; hub_open(); return; }
         if (key.vk == VK_F1) { ui.in.keys[i].down = false; open_tool(MODAL_SHORTCUTS); return; }
         if (key.ctrl && key.vk == 'S') { save_shortcut(); return; }
         if (key.ctrl && (key.vk == 'F' || key.vk == 'K')) { open_tool(MODAL_FIND); return; }
@@ -1351,7 +1367,7 @@ static void draw_nav() {
     // Leave the nine page numbers and Ctrl+Tab order unchanged.
     float available = r.h - S(143);
     float toolH = rt_min(S(44), available / (P_COUNT + 3));
-    float ih = rt_min(S(51), (available - 3*toolH) / P_COUNT);
+    float ih = rt_min(S(51), (available - 3*toolH) / (float)P_COUNT);
     Font* f = F(FACE_BOLD, compact ? 16.0f : 17.0f);
     for (int i = 0; i < P_COUNT; i++) {
         if (i == P_DISPLAY || i == P_MODS) {
@@ -1447,8 +1463,8 @@ static void draw_footer() {
         if (running) {
             ui_button(ui_id("footer_play"), pb, "Running", BTN_SECONDARY, false);
             ui_spinner(pb.x + S(26), pb.cy(), S(8), th::info);
-        } else if (ui_button(ui_id("footer_play"), pb, app.oq.active ? "Play openQ4" : "Play Quake 4", BTN_PRIMARY, app.inst.ok, IC_PLAY)) {
-            app_launch();
+        } else if (ui_button(ui_id("footer_play"), pb, app.oq.active ? "Play openQ4" : hub_mod().empty() ? "Play Quake 4" : "Play mod", BTN_PRIMARY, app.inst.ok, IC_PLAY)) {
+            app_launch(hub_mod().c());
         }
     }
 }
@@ -1755,6 +1771,7 @@ static void modal_confirm() {
 // Non-drawing work: game session, GPU probe, autosave. Runs even while the
 // window is minimized (the frame itself is not drawn then).
 void app_update(float dt) {
+    hub_tick();
     engine_tick();
     if (app.externalPlay && sys_time() >= app.nextGameCheck) {
         app.nextGameCheck = sys_time() + 1;
@@ -1777,6 +1794,7 @@ void app_update(float dt) {
     if (app.session.process && !app.session.running) {
         DWORD code = (DWORD)app.session.exitCode;
         double dur = sys_time() - app.session.startTime;
+        hub_finished(dur);
         q4_session_close(app.session);
         on_session_end(code, dur);
     }
@@ -1883,9 +1901,10 @@ void app_frame(float dt) {
             if (app.modal) modal_confirm();
             break;
         case MODAL_HARDWARE: modal_hardware(); break;
-        case MODAL_ENGINE: case MODAL_ATMOSPHERE: case MODAL_STUDIO: case MODAL_SHORTCUTS: case MODAL_FIND: case MODAL_PRESETS: {
+        case MODAL_HUB: case MODAL_ENGINE: case MODAL_ATMOSPHERE: case MODAL_STUDIO: case MODAL_SHORTCUTS: case MODAL_FIND: case MODAL_PRESETS: {
             bool find = app.modal == MODAL_FIND;
-            RectF r = app.modal == MODAL_SHORTCUTS ? modal_frame(790, 490, "Keyboard shortcuts", th::accent) :
+            RectF r = app.modal == MODAL_HUB ? modal_frame(994,568,"Play hub",th::accent) :
+                      app.modal == MODAL_SHORTCUTS ? modal_frame(790, 490, "Keyboard shortcuts", th::accent) :
                       app.modal == MODAL_ENGINE ? modal_frame(964, 554, "Engine setup", th::accent) :
                       app.modal == MODAL_ATMOSPHERE ? modal_frame(964, 554, "Atmosphere", th::accent) :
                       app.modal == MODAL_STUDIO ? modal_frame(964, 554, "Material studio", th::accent) :
@@ -1893,6 +1912,7 @@ void app_frame(float dt) {
                            : modal_frame(844, 548, "Presets", th::accent);
             if (ui_icon_button(ui_id("tool_close"), RectF(r.r() - S(62), r.y + S(14), S(38), S(38)), IC_CLOSE))
                 close_tool();
+            else if (app.modal == MODAL_HUB) draw_hub(r);
             else if (app.modal == MODAL_ENGINE) draw_engine(r);
             else if (app.modal == MODAL_ATMOSPHERE) draw_atmosphere(r);
             else if (app.modal == MODAL_STUDIO) draw_studio(r);
@@ -1995,6 +2015,7 @@ void app_start_art_sync() {   // headless: load art on this thread
 }
 
 void app_shutdown() {
+    hub_shutdown();
     engine_end();
     atmosphere_end();
     studio_reap(true);

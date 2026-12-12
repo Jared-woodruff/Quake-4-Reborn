@@ -46,6 +46,7 @@ OPENQ4 = "2:key=39;3:mouse=899,350;4:click;6:mouse=903,309;7:click"
 # panel explains it.
 STILLS = {
     "home": ["--page", "home"],
+    "play-hub": ["--page", "home", "--modal", "hub0"],
     "shortcuts": ["--modal", "help"],
     "find": ["--modal", "find", "--script", "2:text=mouse;4:key=68,1"],
     "presets": ["--modal", "presets", "--script", "2:key=40"],

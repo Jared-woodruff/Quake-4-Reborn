@@ -44,6 +44,8 @@ def _names(text):
 ALLOWED = {
     "kernel32.dll": _names("""
         CloseHandle CopyFileW CreateDirectoryW CreateEventW CreateFileW CreateMutexW
+        CreateFileMappingW MapViewOfFile FlushViewOfFile UnmapViewOfFile
+        FileTimeToLocalFileTime FileTimeToSystemTime
         CreateProcessW CreateThread CreateToolhelp32Snapshot DeleteFileW ExitProcess
         ExpandEnvironmentStringsW FindClose FindFirstFileW FindNextFileW FindResourceW
         FlushFileBuffers FormatMessageW GetCommandLineW GetCurrentProcess GetDriveTypeW
@@ -70,7 +72,7 @@ ALLOWED = {
         GetClassNameW GetClientRect GetClipboardData GetDC GetKeyState GetMonitorInfoW
         GetSystemMetrics GetWindowLongW GetWindowPlacement GetWindowRect
         GetWindowThreadProcessId IsIconic IsWindowVisible IsZoomed LoadCursorW LoadIconW
-        LoadImageW MessageBoxA MessageBoxW MonitorFromRect MonitorFromWindow
+        LoadImageW MessageBeep MessageBoxA MessageBoxW MonitorFromRect MonitorFromWindow
         MsgWaitForMultipleObjects OpenClipboard PeekMessageW PostMessageW PostQuitMessage
         RegisterClassExW RegisterClassW ReleaseCapture ReleaseDC ScreenToClient SendMessageW
         SetCapture SetCursor SetForegroundWindow SetWindowLongW SetWindowPos ShowWindow

@@ -1,5 +1,6 @@
 // Native engine selector. Edits stay in the dialog until Apply.
 #include "app/tools.h"
+#include "app/hub.h"
 #include "core/fs.h"
 
 namespace {
@@ -9,6 +10,7 @@ struct EngineDialog {
     Str message, gameProblem;
     bool voices = true, packTab = false, testTab = false;
     bool advanced = false, details = false;
+    bool confirmInstaller = false;
     float reportScroll = 0;
     OqTest test;
     PackLibrary lib;
@@ -101,8 +103,21 @@ void setup(float x, float y, float w) {
         if (sys_browse_folder(app.hwnd,"Select the folder containing " OQ_CLIENT,dir)) select_install(oq_inspect(dir.c()));
     }
     RectF links(x,y+S(260),w,S(34));
-    if (ui_button(ui_id("oq_releases"),links.cut_left(half),"Get openQ4",BTN_GHOST,true,IC_ARROW_RIGHT) && app_writes_allowed() && !app.docs)
-        sys_shell_open(OQ_RELEASES);
+    if (ui_button(ui_id("oq_releases"),links.cut_left(half),
+                  ed.confirmInstaller ? "Discard edits" : ed.pkg.ok() ? "Updates" : "Install",
+                  BTN_GHOST,true,IC_ARROW_RIGHT)) {
+        bool dirty = ed.edit.packs.enabled != app.oq.packs.enabled || ed.edit.packs.ids.n != app.oq.packs.ids.n;
+        for (int i=0; !dirty && i<ed.edit.packs.ids.n; ++i) dirty = ed.edit.packs.ids[i] != app.oq.packs.ids[i];
+        for (int i=0; i<OQ_COUNT; ++i) if (ed.edit.values[i] != app.oq.values[i]) dirty = true;
+        if (dirty && !ed.confirmInstaller) {
+            ed.confirmInstaller = true;
+            ed.message = "Apply changes first or select Discard edits to open the installer.";
+        } else {
+            close_tool();
+            hub_open(hub::ENGINES);
+            return;
+        }
+    }
     links.cut_left(S(10));
     if (ui_button(ui_id("oq_folder"),links,"Profile",BTN_GHOST,true,IC_FOLDER) && app_writes_allowed() && !app.docs) {
         Str dir = oq_home(q4r_paths().dir.c());
@@ -681,6 +696,7 @@ void draw_engine(const RectF& r) {
         card(cards,true);
         y += S(96);
         setup(x,y,S(290));
+        if (app.modal != MODAL_ENGINE) return;
         c.fill_rect(RectF(x+S(310),y,S(1),S(294)),th::lineStrong);
         hint = visuals(x+S(330),y,w-S(330));
     }

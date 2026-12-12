@@ -2,7 +2,7 @@
 
 # Play with openQ4
 
-**Quake 4 Reborn 1.4.0 · Windows x64 · Optional**
+**Quake 4 Reborn 1.5.0 · Windows x64 · Optional**
 
 Use your installed Quake 4 data with the [openQ4 engine](https://github.com/themuffinator/openQ4). You can switch back to the original game at any time. Reborn remembers your engine choice and keeps a separate openQ4 profile.
 
@@ -12,6 +12,14 @@ Use your installed Quake 4 data with the [openQ4 engine](https://github.com/them
 
 Choose **openQ4** below **Mods** or press **Ctrl+E**. Your current engine stays active until you choose **Apply**.
 
+## Install or update in Reborn
+
+Open **F3 → Engines**, or use **Install** or **Updates** in Engine setup. Choose **Refresh list** for recent Windows x64 builds, pick a release and select **Download**. Reborn matches the archive to the SHA-256 digest published with its [official release](https://github.com/themuffinator/openQ4/releases) before extraction. The bundled entry for 0.15.0 works without refreshing the list. Downloads still require internet access.
+
+Each version has a separate folder under `Engines`. Choose **Use installed** to switch. Keep your previous version for rollback. Both versions share the normal openQ4 profile. Back up saves before moving between versions.
+
+Use **[Benchmark and missions](player-guide.md#benchmark-and-missions)** for a two-pass in-game comparison, mission lighting and live counters. The quick **Test** in Engine setup still checks startup and settings without loading a level.
+
 ## Get to the menu
 
 1. Set up your copy of Quake 4 in Reborn. Leave the original game folder selected under **Launcher → Game Folder**.
@@ -20,7 +28,7 @@ Choose **openQ4** below **Mods** or press **Ctrl+E**. Your current engine stays 
 4. Leave everything on **In game** for the first launch. Choose **Apply**, then **Play openQ4**. Let openQ4 detect your hardware and choose your resolution in its Display menu.
 5. After quitting, open **Engine setup** on Home to try a different look. To go back, select **Quake 4 → Apply**. **Esc** returns from a subpage. **Cancel** or **Esc** on the main screen discards the draft.
 
-The [openQ4 setup guide](https://github.com/themuffinator/openQ4/blob/v0.15.0/docs/user/getting-started.md) covers the engine's own installation and first run. Reborn doesn't download the engine or supply game files.
+The [openQ4 setup guide](https://github.com/themuffinator/openQ4/blob/v0.15.0/docs/user/getting-started.md) covers the engine's own installation and first run. Reborn can install the client. You still need your own copy of Quake 4.
 
 ## Test before applying
 
@@ -117,6 +125,8 @@ The dialog checks for a nonempty x64 client file, OpenAL, the OpenGL and Vulkan 
 Reborn starts the client from its own folder, sets `fs_basepath` to your Quake 4 installation and points `fs_homepath` and `fs_savepath` at the Reborn openQ4 profile. Only explicit visual choices add graphics arguments. For implementation details see [openq4.cpp](../src/game/openq4.cpp), the upstream [filesystem](https://github.com/themuffinator/openQ4/blob/v0.15.0/src/framework/FileSystem.cpp) and [startup sequence](https://github.com/themuffinator/openQ4/blob/v0.15.0/src/framework/Common.cpp).
 
 ## Verification status
+
+The v1.5.0 test installed the official 0.15.0 ZIP with digest verification and ran paired Vulkan captures using separate profiles. Both passes produced 240 post-warm-up timing samples. A separate Air Defense Trenches session verified save creation and read back all three performance counters.
 
 We tested the full [openQ4 0.15.0 Windows x64 client](https://github.com/themuffinator/openQ4/releases/tag/v0.15.0) with Steam game data on one GeForce RTX 4070 Ti. The download matched the published SHA-256. Each renderer used a separate local profile.
 

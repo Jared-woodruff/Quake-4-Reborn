@@ -6,6 +6,7 @@
 // the exit code is the number of failed checks.
 #include "app/app.h"
 #include "app/tools.h"
+#include "app/hub.h"
 #include "core/fs.h"
 #include "core/pk4.h"
 #include "core/log.h"
@@ -2274,6 +2275,200 @@ static void profile_tools_checks(const Str& root) {
     app.canvas.bind(0, 0, 0);
 }
 
+static void hub_checks(const Str& root, const Q4Install& game) {
+    using namespace library;
+    Str dir = join(root, Str::fmt("hub-%u", GetTickCount()));
+    fs_mkdirs(dir.c());
+    check(!component("CON.txt") && !component("..") && !component("file:stream") && !validPath("a/../b") &&
+              !slot("save +quit") && slot("Checkpoint 02"),
+          "hub paths reject devices, escapes and console commands");
+    check(newer("v1.10.0", "1.9.9") && !newer("1.5.0", "v1.5.0") && !newer("v2.x.0", "1.5.0"),
+          "release comparison is numeric and stable only");
+    Str digest = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
+    Str json = "{\"tag_name\":\"v0.15.0\",\"assets\":[{\"uploader\":{},\"digest\":\"sha256:" + digest +
+               "\",\"browser_download_url\":\"https://github.com/themuffinator/openQ4/releases/download/v0.15.0/"
+               "openq4-0.15.0-windows-x64.zip\"}]}";
+    Vec<Release> feed;
+    releases(json, feed);
+    check(feed.n == 1 && feed[0].hash == digest, "engine feed requires the exact release and its digest");
+    json.p[json.find("github.com")] = 'x';
+    releases(json, feed);
+    check(!feed.n, "engine feed rejects alternate hosts");
+    Str log = "frame: all:30000\nQ4R_START\n";
+    for (int i = 0; i < 108; i++)
+        log += i < 8 ? "frame: all:30000\n" : "frame: all: 20 gfr:0\n";
+    check(!timings(log).frames, "benchmark ignores an interrupted run");
+    Sample sample = timings(log + "Q4R_END\n");
+    check(sample.frames == 100 && sample.fps == 50 && sample.average10 == 200 && sample.slow10 == 200,
+          "benchmark excludes startup and reports measured timings");
+    check(modId("TestMod_1.2") && !modId("q4base") && !modId("bad..name") && !modId("a/b") && !modId("test +exec") &&
+              !slot("checkpoint.exe"),
+          "mod versions allow dots without weakening save names");
+    {
+        Ini prev = app.ini;
+        auto before = app.inst;
+        auto previousEngine = app.oq;
+        app.inst = game;
+        app.oq.active = false;
+        Str mod = "oldMod_1.2";
+        app.ini.set("playMod", hub::folderKey().c(), mod.c());
+        check(hub_mod() == mod && hub::saveDir(false, "Bravo") == q4_real_file(game, "savegames", mod.c()) &&
+                  hub::saveDir(false, "../unsafe").empty(),
+              "home and save copies share the versioned mod folder");
+        app.oq.active = true;
+        check(hub_mod().empty() && scope(game, true, "") != scope(game, false, "OpenQ4"),
+              "a retail mod cannot alias the engine save backup folder");
+        Str capture = join(hub::location("capture"), Str::fmt("case-%u", GetTickCount()));
+        fs_mkdirs(capture.c());
+        Str a = join(capture, "left.tga"), b = join(capture, "right.tga");
+        fs_write_text(a.c(), "sample");
+        app.ini.set("benchmark", "classic", a.c());
+        app.ini.set("benchmark", "current", b.c());
+        app.ini.set_int("classic", "frames", 100);
+        app.ini.set_int("current", "frames", 120);
+        hub::h.captures[0] = "old left";
+        hub::h.captures[1] = "old right";
+        hub::restoreBenchmark();
+        check(hub::h.captures[0] == "old left" && hub::h.captures[1] == "old right",
+              "partial captures preserve the previous pair");
+        fs_write_text(b.c(), "sample");
+        hub::restoreBenchmark();
+        check(hub::h.captures[0] == a && hub::h.captures[1] == b && hub::h.samples[1].frames == 120,
+              "benchmark restores a complete pair together");
+        app.inst = before;
+        app.oq = previousEngine;
+        app.ini = prev;
+    }
+    Str mod = "HubDemo_1.2_" + Str::fmt("%u", GetTickCount());
+    Str file = join(dir, "bundle.zip"), pk4 = join(dir, "local.pk4"), err;
+    Vec<Pk4File> assets;
+    add_file(assets, "textures/hub/demo.tga", "sample texture");
+    check(pk4_write_stored(pk4.c(), assets) && !inspect(game, pk4).full,
+          "standalone pack remains on the asset route");
+    Vec<Pk4File> zip;
+    Pk4File& pack = zip.push();
+    pack.name = mod + "/pak001.pk4";
+    fs_read(pk4.c(), pack.data);
+    add_file(zip, (mod + "/description.txt").c(), "Hub test\nAn example campaign");
+    add_file(zip, (mod + "/version.txt").c(), "1.0");
+    auto package = [&]() {
+        pk4_write_stored(file.c(), zip);
+        return inspect(game, file);
+    };
+    auto m = package();
+    check(m.full && !m.update && m.reason.empty() && m.packs == 1 && m.folder == mod && m.version == "1.0",
+          "mod ZIP detection reads metadata and the unique root", m.reason.c());
+    check(install(game, m, err), "install a complete data mod in the fixture", err.c());
+    Str folder = join(game.dir, mod), saved = join(folder, "savegames"), cfg = join(folder, "Quake4Config.cfg");
+    fs_mkdirs(saved.c());
+    fs_write_text(cfg.c(), "fixture");
+    fs_write_text(join(saved, "autosave_game_airdefense1.save").c(), "state");
+    fs_write_text(join(saved, "autosave_game_airdefense1.txt").c(), "\"Fixture\"");
+    fs_write_text(join(saved, "autosave_game_airdefense1.tga").c(), "thumbnail");
+    Vec<Entry> saves;
+    scan(game, dir, false, mod, false, saves);
+    check(saves.n == 1 && saves[0].name == "Fixture" && hub::mission(saves[0].id) == 0,
+          "scan the mod's saves and locate the mission");
+    Str copies = join(dir, "copies");
+    check(saves.n && copySave(saves[0], copies, "Alpha", err) && fs_exists(join(copies, "Alpha.tga").c()) &&
+              !copySave(saves[0], copies, "Alpha", err) && !copySave(saves[0], copies, "../bad", err),
+          "backups include thumbnails, never overwrite and reject traversal");
+    Str namedText;
+    check(saves.n && copySave(saves[0], copies, "Bravo", err, true) &&
+              fs_read_text(join(copies, "Bravo.txt").c(), namedText) && namedText.starts_with("\"Bravo\""),
+          "renamed playable copies also update the in-game label");
+    check(scope(game, true, "") != scope(game, false, "") && scope(game, false, mod) != scope(game, false, ""),
+          "save roots are unique per engine and mod");
+    scan(game, dir, true, "", false, saves);
+    check(!saves.n, "retail saves never leak into the openQ4 list");
+    PackLibrary lib;
+    auto& p = lib.packs.push();
+    p.enabled = true;
+    p.path = pk4;
+    p.file = "pack.pk4";
+    Conflict conflict = conflicts(game, mod, lib);
+    check(conflict.count == 1 && conflict.winner == mod, "mod conflict reports the higher priority folder");
+    err.clear();
+    m = package();
+    check(m.update && install(game, m, err) && fs_exists(cfg.c()) &&
+              fs_exists(join(saved, "autosave_game_airdefense1.save").c()),
+          "mod update preserves saves and config", err.c());
+    add_file(zip, (mod + "/../escape.pk4").c(), "bad");
+    check(!package().reason.empty() && !fs_exists(join(game.dir, "escape.pk4").c()),
+          "mod ZIP rejects relative traversal");
+    Str archived;
+    check(retire(game, mod, archived) && !fs_dir_exists(folder.c()) &&
+              fs_exists(join(archived, "Quake4Config.cfg").c()),
+          "managed uninstall archives all user data");
+    Vec<Archived> backups;
+    archives(game, backups);
+    bool restored = false;
+    for (const auto& a : backups)
+        if (a.path == archived) {
+            restored = restore(game, a, err) && !restore(game, a, err) && fs_exists(cfg.c());
+            break;
+        }
+    check(restored, "restore a managed archive without overwriting an existing mod");
+    check(!retire(game, "q4base", archived), "retail folders cannot be uninstalled");
+    Pk4 bad;
+    check(patch_cd16(file.c(), 16, 0) && bad.open(file.c()) && !bad.extract(0, join(dir, "corrupt.pk4").c()) &&
+              !fs_exists(join(dir, "corrupt.pk4").c()),
+          "bad CRC aborts mapped extraction and leaves no output file");
+    auto oq = app.oq;
+    auto packs = app.packs;
+    app.oq.active = false;
+    app.oq.dir = "PrivateDirectory";
+    app.oq.packs.ids.clear();
+    app.oq.packs.ids.push("example");
+    app.packs.packs.clear();
+    auto& asset = app.packs.packs.push();
+    asset.id = "example";
+    asset.enabled = true;
+    app.oq.values[OQ_FILTER] = 3;
+    Ini ini;
+    hub::profileWrite(ini, "Trial", mod);
+    Str path = join(dir, "trial.q4r"), text;
+    ini.save(path.c());
+    fs_read_text(path.c(), text);
+    ini.load(path.c());
+    SavedPreset preset;
+    Str chosen;
+    OqSettings engine;
+    Vec<Str> order;
+    check(text.find("PrivateDirectory") < 0 && hub::profileRead(ini, preset, chosen, engine, order, err) &&
+              order.n == 1 && order[0] == "1example" && engine.packs.index("example") == 0 &&
+              engine.values[OQ_FILTER] == 3 && chosen == mod && engine.dir == "PrivateDirectory" &&
+              !preset.setup.profile.has_binds(),
+          "portable profile round trip preserves both orders without local paths or bindings", err.c());
+    ini.set("play", "mod", "NewMod");
+    check(!hub::profileRead(ini, preset, chosen, engine, order, err), "profiles reject modified payloads");
+    const auto& pr = rm_preset(RM_EVERYTHING);
+    hub::Group group;
+    group.preset = RM_EVERYTHING;
+    app.packs.packs.clear();
+    for (int k = 1; k <= 8; k++) {
+        auto& part = app.packs.packs.push();
+        part.id = Str::fmt("%s_%d", pr.packId, k);
+        group.ids.push(part.id);
+        part.name = Str::fmt("%s (%d of 8)", pr.packName, k);
+        part.author = "Quake 4 Reborn";
+        part.version = "4x";
+        part.readable = true;
+        part.files = part.ddsFiles = 1;
+        part.description = Str(pr.what) + ", rebuilt at 4x with Real-ESRGAN on this PC. Finish: Refined.";
+    }
+    check(hub::complete(group, 4) && !hub::complete(group, 2),
+          "eight generated Ultra parts are one scale-specific collection");
+    for (auto& part : app.packs.packs)
+        part.description = Str(pr.what) + ", rebuilt at 4x with Real-ESRGAN on this PC.";
+    check(hub::complete(group, 4), "wizard reuses older AI sets without a finish field");
+    group.ids.remove(7);
+    app.packs.packs.remove(7);
+    check(!hub::complete(group), "an incomplete collection cannot be reused by the wizard");
+    app.oq = oq;
+    app.packs = packs;
+}
+
 int selftest_main(const char* dir, const char* aiDir) {
     if (!dir || !*dir) return 100;
     Str root = fs_full_path(dir);
@@ -2727,6 +2922,7 @@ int selftest_main(const char* dir, const char* aiDir) {
     badge_checks(root, found[0]);
     recovery_checks(in);
     profile_tools_checks(root);
+    hub_checks(root, in);
 
     say("%d passed, %d failed", g_pass, g_fail);
     fs_write_text(path_join(root.c(), "selftest.log").c(), g_log);

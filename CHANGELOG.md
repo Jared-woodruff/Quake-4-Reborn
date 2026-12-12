@@ -8,6 +8,23 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-12
+
+**Reinforcements**
+
+Press **F3** on Home to open the Play Hub. The new tools share the existing settings, engine and pack libraries.
+
+### Added
+
+- Build a 2× or 4× remaster from the full game, reuse complete AI collections or switch back to retail. The wizard recommends a tier and estimates time and storage.
+- Install data mods from ZIPs, review conflicts and restore archived versions. Generated multipart packs get a single switch.
+- Save, import and export play profiles with graphics, engine choice, mod folder and both pack lists.
+- Download official openQ4 Windows x64 releases with SHA-256 verification. Compare two measured Air Defense Bunker runs, choose mission lighting and turn on performance counters.
+- Continue the most recent campaign, back up saves and compare screenshots. Retail, full mods and openQ4 keep separate histories.
+- Search offline help, enable ambient music and menu sounds or opt into launcher update checks.
+
+[Play Hub guide](https://github.com/Jared-woodruff/Quake-4-Reborn/blob/v1.5.0/docs/player-guide.md#play-hub)
+
 ## [1.4.0] - 2026-12-12
 
 Open **openQ4** below **Mods** or press **Ctrl+E**, then choose **Advanced**.
@@ -280,7 +297,8 @@ The first release.
 - One 32-bit exe with no runtime to install, for Windows XP SP3 to
   Windows 11.
 
-[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.1.0...v1.2.0

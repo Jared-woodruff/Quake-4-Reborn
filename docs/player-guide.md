@@ -2,7 +2,7 @@
 
 # Player guide
 
-[First launch](#first-launch) · [openQ4](#openq4) · [Settings](#settings) · [Find](#find-and-pin) · [Presets](#presets) · [Settings Guard](#settings-guard) · [Optimize](#optimize) · [Asset packs](#asset-packs) · [Atmosphere](#atmosphere) · [Remaster textures](#remaster-textures) · [Full mods](#full-mods) · [Backups](#files-and-backups) · [Troubleshooting](#troubleshooting)
+[First launch](#first-launch) · [Play Hub](#play-hub) · [openQ4](#openq4) · [Settings](#settings) · [Find](#find-and-pin) · [Presets](#presets) · [Settings Guard](#settings-guard) · [Optimize](#optimize) · [Asset packs](#asset-packs) · [Atmosphere](#atmosphere) · [Remaster textures](#remaster-textures) · [Full mods](#full-mods) · [Backups](#files-and-backups) · [Troubleshooting](#troubleshooting)
 
 ## First launch
 
@@ -22,7 +22,7 @@ On Home, the line under **Play Quake 4** shows what you'll use now. The line und
 - Use your own copy of Quake 4, preferably patched to **1.4.2 or later**. Development began with GOG 1.4.3.
 - The 32-bit launcher targets **Windows XP SP3, Vista, 7, 8, 8.1, 10 and 11**, on 32-bit or 64-bit systems with SSE. It needs no separate runtime. The standard build includes an [XP compatibility check](../tools/check_xp.py). Hands-on testing has focused on Windows 11.
 - [Remaster Textures](#remaster-textures) has additional requirements. You can use the rest of the launcher without Real-ESRGAN.
-- Windows may flag an unsigned download. The release page lists a SHA-256 checksum for the ZIP. To compare it in PowerShell, run `Get-FileHash .\Quake4Reborn-1.4.0.zip` from the download folder, substituting the filename you downloaded. If it differs, discard the ZIP.
+- Windows may flag an unsigned download. The release page lists a SHA-256 checksum for the ZIP. To compare it in PowerShell, run `Get-FileHash .\Quake4Reborn-1.5.0.zip` from the download folder, substituting the filename you downloaded. If it differs, discard the ZIP.
 
 </details>
 
@@ -30,7 +30,7 @@ On Home, the line under **Play Quake 4** shows what you'll use now. The line und
 
 Choose **openQ4** below **Mods** or press **Ctrl+E**. **Graphics** and **Display** also have an **openQ4 settings** button. The other controls on those pages still change retail Quake 4.
 
-1. Check the detected client or browse to the [full Windows x64 installation](openq4.md#get-to-the-menu). For the first launch, leave the visual options on **In game**.
+1. Use **[F3 → Engines](openq4.md#install-or-update-in-reborn)** to download a build, check the detected client or browse to the [full Windows x64 installation](openq4.md#get-to-the-menu). For the first launch, leave the visual options on **In game**.
 2. Try **Classic** or **Enhanced**. Choose **[Advanced](openq4.md#advanced-visuals)** for the Balanced and Cinematic presets, lighting, temporal AA, render scale and FPS cap. Hover over a row for tips.
 3. Use **[Test setup](openq4.md#test-before-applying) → Run test** to check the renderer, graphics settings and packs. Choose **View values** to compare your overrides with the client report. A first run can take a couple of minutes.
 4. Return to the settings and choose **Apply** to switch the Play button to openQ4. **Cancel** discards your draft. To return to retail, select **Quake 4 → Apply** in Engine setup.
@@ -151,6 +151,62 @@ Reborn remembers your hardware. A new display can trigger an offer to update the
 
 </details>
 
+## Play Hub
+
+Press **F3** or select **Play Hub** on Home. Start with a play profile if you want to keep a particular setup. The Hub uses the same library as Mods and Engine setup.
+
+![Play Hub with hardware recommendation and the Refined material comparison](media/screens/play-hub.jpg)
+
+### Build your remaster
+
+| Edition | Startup | Approximate output | Planning estimate |
+|---|---|---|---|
+| Original | Retail campaign with asset packs switched off | No new files | Seconds |
+| Reborn | 2× AI textures, up to 2,048 px | 3.6 GB | 1–4 hours |
+| Reborn Ultra | 4× AI textures, up to 4,096 px | 15 GB | 2–8 hours |
+
+**Build my remaster** uses the full Everything preset. For the two AI editions Reborn downloads openQ4 and Real-ESRGAN if needed, checks their downloads and builds textures from your own game. Allow at least 9 GB free for Reborn or 32 GB for Ultra on the launcher data drive, plus space for downloads and existing packs. The times are rough planning ranges. GPU speed and the source textures determine actual build time. Keep the wizard open while the tools download. Once processing starts, **Mods** shows progress and can stop or resume a build.
+
+The recommendation uses reported video memory and desktop resolution. A typical 8 GB card qualifies for Ultra at 1080p. At higher resolutions the suggested threshold is 12 GB. Unknown VRAM gets a conservative 2× suggestion. Check Vulkan support before starting. **Mods → Remaster Textures → Local** is still available for CPU builds.
+
+The AI editions use Vulkan, native resolution, soft shadow maps, GTAO, High SMAA, 16× anisotropy and soft particles. Bloom, blur, volumetric lighting, reflections, bounced light, HDR, TAA and MSAA start off. Enable **Add volumetric light** if desired. A complete matching Refined AI collection can be reused. Reborn also recognises legacy AI sets created before the finish setting was added. Building a different Everything pack replaces existing generated parts for that preset. Save a copy of the old archives separately if you want to keep both scales. Original leaves installed packs available.
+
+The first divider illustrates a sample material. Run **Benchmark** to replace it with two captures from your PC. For a specific game texture, use the Material Studio in Mods.
+
+### Mod library and collections
+
+Drop one ZIP on Home or **Mod library**. Standalone PK4s and ZIPs containing assets go to the pack manager. A ZIP with PK4s inside opens an installation review. Check the mod, version, target folder and download source before proceeding.
+
+* Supported packages have one folder of PK4s, or PK4s at the archive root. A flat package uses the ZIP filename as its folder name. Use plain folder names up to 48 characters. Version numbers such as `Mod_1.2` are supported. Optional metadata includes `description.txt`, `version.txt`, `cover.png`, `cover.tga`, readme and license files.
+* Use standard unencrypted ZIP files. The installer accepts up to 256 PK4s, 1 GB per entry and 3 GB expanded in total. For native code, loose files or multiple folders, follow the author's installation guide. Only install trusted mods.
+* **Play mod** selects retail and remembers the mod for Home. Recently played mods appear first in the library. **Select campaign** clears that choice. **Check conflicts** scans exact PK4 paths in the selected mod and enabled retail packs. The full mod takes precedence. Shared paths are common for deliberate overrides.
+* Installing an update for a managed folder archives the original and carries the config, saves and screenshots forward. **Uninstall** asks twice and moves the complete folder into `Reborn-archive` beside `q4base`. To roll back, archive the current version first, pick the earlier archive and choose **Restore**. Reborn leaves manually installed folders alone.
+* **Collections** groups generated parts behind one switch for the current engine. An incomplete collection needs the missing parts before you can enable it. **Order and details** opens individual files. Only compatible image packs can be selected for openQ4.
+
+### Play profiles
+
+Choose **Play profiles**, review your engine and mod, enter a name and select **Save profile**. **Load** restores managed game options, borderless mode, openQ4 settings, the full mod and both engines' pack lists in order. Additional retail packs stay installed and are switched off. Missing required packs or a missing full mod must be installed first.
+
+**Export setup** writes the current choices to a `.q4r` file in `Exports` and opens its location. **Import** adds a profile without applying it. Import only files from people you trust. The format omits local executable paths, key bindings, custom command lines, saves and pack contents. A profile references pack IDs, so it does not preserve older versions of the underlying archives.
+
+### Continue, saves and screenshots
+
+**Continue campaign** uses the newest save found for the current installation, engine and full mod. Reborn cannot check every engine or mod revision for save compatibility. For a specific checkpoint, use **Saves → Load save**. Progress uses the most recently saved campaign map start, so replaying a mission can change it. Time reflects sessions launched while Reborn stays open. Choose Minimize or Keep open to count a session.
+
+Use **Back up** to copy a save with its available metadata and thumbnail into `Save backups`. **Backups → Restore copy** and **Save a copy** require an unused name. You can also use **Gallery** to compare two PNG or TGA screenshots, drag the split and open the selected file's folder. Refresh after adding files while the launcher is open.
+
+### Benchmark and missions
+
+Connect openQ4 0.15.0 or newer first. **Run benchmark** starts two muted, hidden 1280 × 720 passes of Air Defense Bunker in separate test profiles. Classic uses the same renderer without visual packs. The second pass uses the selected settings and visual packs. Wait for both passes, then drag the divider. The latest comparison is remembered between launches.
+
+Timing starts after the level and capture have loaded. The test discards eight warm-up samples and shows average FPS, mean frame time and the 95th percentile. A 20 ms P95 means 95% of frames took 20 ms or less. The fixed simulation step can limit FPS. Compare frame times on the same PC. These results do not predict uncapped performance at your desktop resolution.
+
+**Missions** starts a map with standard equipment. Its lighting choice applies at mission launch and for matching campaign autosaves. The override lasts until exit, including subsequent map transitions. Choose **Use global** to clear it. The optional overlay requests FPS, frame pacing and renderer memory counters. What appears depends on the connected build and renderer.
+
+### Preferences and troubleshooting
+
+**Engines** can refresh official Windows x64 builds, check for Reborn updates and enable optional startup checks. Checks contact GitHub. Launcher updates open release notes for you to review. **Help & audio** searches offline troubleshooting tips. Both menu sounds and ambient music are optional. Music pauses when the launcher loses focus or a game starts.
+
 ## Asset packs
 
 For openQ4, use **Engine setup → [Visual packs](openq4.md#visual-packs)** to select DDS and TGA packs from your library. Your retail switches and priority are independent. This feature is experimental and requires NTFS.
@@ -237,7 +293,7 @@ A full mod has its own directory beside `q4base`. Look under **Mods → Mod Fold
 
 Each mod keeps its own config. Reborn backs it up, applies your profile and skips the first-run hardware check. You still get your asset packs and session report. Where a mod and pack both replace a file, the **mod wins**.
 
-Follow the mod author's installation instructions, then use Reborn to launch it. Direct installation from a download and one-click removal are planned.
+Use the [Mod library](#mod-library-and-collections) to install, update or restore a managed data mod. Other mods still support manual installation.
 
 ## Files and backups
 
@@ -264,6 +320,8 @@ To undo a change, open **Launcher → Config Backups**. Choose **Show older back
 
 - `mods\q4base\` holds active packs and the badge. `mods\disabled\` holds inactive packs.
 - `remaster\` holds in-progress work until Reborn adds the finished pack.
+- `PlayProfiles` and `Exports` hold portable setup files. `Save backups` keeps named copies separate by game, engine and mod.
+- `Engines` holds installed openQ4 releases. `capture` contains isolated benchmark profiles, screenshots, logs and caches.
 - `tools\realesrgan\` holds the downloaded upscaler.
 
 In the game's `q4base` folder, Reborn updates `Quake4Config.cfg` and creates `config.spec`. The outside guard also uses `autoexec.cfg` and `q4reborn.cfg`. A full mod has its own config and detection marker. Reborn leaves `Quake4.exe` and the game's original archives intact and never reads your CD key.

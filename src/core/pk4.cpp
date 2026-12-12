@@ -47,6 +47,7 @@ bool Pk4::open(const char* path) {
         Entry& e = entries.push();
         e.flags = rd16(h + 8);
         e.method = rd16(h + 10);
+        e.crc = rd32(h + 16);
         e.csize = rd32(h + 20);
         e.usize = rd32(h + 24);
         e.offset = rd32(h + 42);
@@ -87,7 +88,7 @@ static bool data_offset(HANDLE f, const Pk4::Entry& e, u32* data) {
 bool Pk4::read(int idx, Vec<u8>& out) {
     if (idx < 0 || idx >= entries.n || f == INVALID_HANDLE_VALUE) return false;
     const Entry& e = entries[idx];
-    if (e.usize > 64u * 1024 * 1024 || e.csize > (65u << 20) || (e.flags & 1)) return false;
+    if (e.usize > (64u << 20) || e.csize > (65u << 20) || (e.flags & 1)) return false;
     u32 data;
     if (!data_offset(f, e, &data)) return false;
     out.resize((int)e.usize);
@@ -98,6 +99,46 @@ bool Pk4::read(int idx, Vec<u8>& out) {
     if (!read_at(f, data, comp.d, e.csize)) return false;
     int got = 0;
     return zinflate(comp.d, comp.n, out.d, out.n, &got) == ZINF_DONE && got == (int)e.usize;
+}
+
+// File-backed buffers keep the full Windows engine package out of the heap.
+// The caller owns a new, private staging directory. Never replace an existing file.
+bool Pk4::extract(int idx, const char* destination) {
+    if (idx < 0 || idx >= entries.n || f == INVALID_HANDLE_VALUE) return false;
+    const Entry& e = entries[idx];
+    u32 offset;
+    if (e.usize > (1024u << 20) || e.csize > (1025u << 20) || (e.flags & 1) ||
+        (e.method != 0 && e.method != 8) || !data_offset(f,e,&offset) ||
+        offset > GetFileSize(f,0) || e.csize > GetFileSize(f,0)-offset) return false;
+    WBuf file(destination);
+    HANDLE out = CreateFileW(file,GENERIC_READ|GENERIC_WRITE,0,0,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,0);
+    if (out == INVALID_HANDLE_VALUE) return false;
+    bool ok = false;
+    if (!e.usize) {
+        ok = e.crc == 0;
+    } else if (e.csize) {
+        SYSTEM_INFO sys; GetSystemInfo(&sys);
+        DWORD gap = offset % sys.dwAllocationGranularity;
+        HANDLE inMap = CreateFileMappingW(f,0,PAGE_READONLY,0,0,0);
+        HANDLE outMap = CreateFileMappingW(out,0,PAGE_READWRITE,0,e.usize,0);
+        const u8* base = inMap ? (const u8*)MapViewOfFile(inMap,FILE_MAP_READ,0,offset-gap,e.csize+gap) : 0;
+        u8* dst = outMap ? (u8*)MapViewOfFile(outMap,FILE_MAP_WRITE,0,0,e.usize) : 0;
+        if (base && dst) {
+            int written = 0;
+            if (e.method == 8)
+                ok = zinflate(base+gap,e.csize,dst,e.usize,&written) == ZINF_DONE && written == (int)e.usize;
+            else if (e.csize == e.usize) { memcpy(dst,base+gap,e.usize); ok = true; }
+            ok = ok && crc32_update(0,dst,e.usize) == e.crc && FlushViewOfFile(dst,0);
+        }
+        if (dst) UnmapViewOfFile(dst);
+        if (base) UnmapViewOfFile(base);
+        if (outMap) CloseHandle(outMap);
+        if (inMap) CloseHandle(inMap);
+    }
+    if (ok) ok = FlushFileBuffers(out) != 0;
+    CloseHandle(out);
+    if (!ok) DeleteFileW(file);
+    return ok;
 }
 
 bool Pk4::read_head(int idx, int n, Vec<u8>& out) {
