@@ -22,17 +22,20 @@ On Home, the line under **Play Quake 4** shows what you'll use now. The line und
 - Use your own copy of Quake 4, preferably patched to **1.4.2 or later**. Development began with GOG 1.4.3.
 - The 32-bit launcher targets **Windows XP SP3, Vista, 7, 8, 8.1, 10 and 11**, on 32-bit or 64-bit systems with SSE. It needs no separate runtime. The standard build includes an [XP compatibility check](../tools/check_xp.py). Hands-on testing has focused on Windows 11.
 - [Remaster Textures](#remaster-textures) has additional requirements. You can use the rest of the launcher without Real-ESRGAN.
-- Windows may flag an unsigned download. The release page lists a SHA-256 checksum for the ZIP. To compare it in PowerShell, run `Get-FileHash .\Quake4Reborn-1.3.0.zip` from the download folder, substituting the filename you downloaded. If it differs, discard the ZIP.
+- Windows may flag an unsigned download. The release page lists a SHA-256 checksum for the ZIP. To compare it in PowerShell, run `Get-FileHash .\Quake4Reborn-1.4.0.zip` from the download folder, substituting the filename you downloaded. If it differs, discard the ZIP.
 
 </details>
 
 ## openQ4
 
-Select **Home → Game Engine** or **Launcher → Engine setup**. Choose **openQ4**, browse to a full Windows x64 installation and select **Apply**. The original game stays the default until you switch. Press **Play openQ4** with visual options set to **In game** for the first run.
+Choose **openQ4** below **Mods** or press **Ctrl+E**. **Graphics** and **Display** also have an **openQ4 settings** button. The other controls on those pages still change retail Quake 4.
 
-Use **Classic** or **Enhanced** for a starting point. Hover over an effect for a tip, then change individual settings. **Reset** stops overriding the renderer and effects on launch. To return to the retail settings, mods and packs described below, choose **Quake 4** and **Apply**.
+1. Check the detected client or browse to the [full Windows x64 installation](openq4.md#get-to-the-menu). For the first launch, leave the visual options on **In game**.
+2. Try **Classic** or **Enhanced**. Choose **[Advanced](openq4.md#advanced-visuals)** for the Balanced and Cinematic presets, lighting, temporal AA, render scale and FPS cap. Hover over a row for tips.
+3. Use **[Test setup](openq4.md#test-before-applying) → Run test** to check the renderer, graphics settings and packs. Choose **View values** to compare your overrides with the client report. A first run can take a couple of minutes.
+4. Return to the settings and choose **Apply** to switch the Play button to openQ4. **Cancel** discards your draft. To return to retail, select **Quake 4 → Apply** in Engine setup.
 
-Use **[Test setup](openq4.md#test-before-applying) → Run test** to check the active renderer, graphics overrides and pack order before you apply a change. A slow first launch can take a couple of minutes. Use **Show log** to find the client report, then **Back to engine** to keep editing.
+**Reset** on Advanced clears only that panel. **Reset** on the main screen clears all visual overrides and the renderer. Both keep the pack order you chose in **Mods → openQ4 packs**.
 
 [Installation, graphics and separate saves](openq4.md) · [Engine setup](media/screens/engine.jpg) · [Visual packs](openq4.md#visual-packs)
 

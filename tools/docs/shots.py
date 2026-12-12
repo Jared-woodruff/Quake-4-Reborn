@@ -32,8 +32,8 @@ FPS = 20                # GIF delays are in 1/100 s, so 20 fps is exact (5 cs)
 
 # Where things are, in 96-DPI units (scale 1)
 NAV_X = 100
-NAV = {"home": 91, "optimize": 142, "display": 229, "graphics": 280, "audio": 331,
-       "controls": 382, "gameplay": 433, "mods": 520, "launcher": 718}
+NAV = {"home": 90, "optimize": 140, "display": 225, "graphics": 274, "audio": 323,
+       "controls": 372, "gameplay": 421, "mods": 506, "openq4": 558, "launcher": 719}
 FIX_ALL = (777, 179)
 WELCOME_MAX = (550, 628)            # first run: "Max out" on the welcome screen
 REPORT_RESTORE_SENS = (919, 435)    # session report: "Restore mine" on Mouse Sensitivity
@@ -67,6 +67,11 @@ STILLS = {
     "diagnostics": ["--page", "launcher", "--modal", "engine", "--script",
                     OPENQ4 + ";9:key=80;10:mouse=665,275;11:click;13:mouse=665,337;14:click;"
                     "16:key=80;17:mouse=620,156;18:click;20:mouse=990,632;21:click;23:mouse=250,266"],
+    "startup-values": ["--page", "home", "--modal", "engine", "--script",
+                       OPENQ4 + ";10:key=65;12:mouse=880,238;13:click;16:key=84;18:mouse=990,632;19:click;"
+                       "22:mouse=620,156;23:click;25:mouse=800,453;26:wheel=-4;28:hide"],
+    "advanced": ["--page", "home", "--modal", "engine", "--script",
+                 OPENQ4 + ";10:key=65;12:mouse=880,238;13:click;16:mouse=1084,388;17:hide"],
     "engine": ["--page", "launcher", "--modal", "engine", "--script", OPENQ4 + ";10:mouse=805,274"],
     "openq4": ["--page", "home", "--modal", "engine", "--script", OPENQ4 + ";10:mouse=1002,630;11:click"],
     "launcher": ["--page", "launcher", "--mouse", "380,476"],    # Guard Outside the Launcher
@@ -202,15 +207,16 @@ def lighting():
 
 
 def switch_engine():
-    """Select the sample client, compare two looks, and return to the updated Home page."""
+    """Use the sidebar, combine Enhanced with Cinematic and show the result on Home."""
     s = Script()
     s.mouse(485, 455)
     s.wait(0.55)
-    s.go(366, 680, hold=0.75)
-    s.go(775, 243, hold=0.6)
+    s.nav("openq4", hold=1.0)
     s.go(899, 350, hold=0.45)
     s.go(784, 309, hold=0.95)
-    s.go(903, 309, hold=1.4)
+    s.go(903, 309, hold=1.0)
+    s.go(456, 157, hold=0.65)
+    s.go(877, 238, hold=1.55)
     s.go(1002, 630, hold=0.45)
     s.move(901, 545, sec=0.4)
     s.add("hide")

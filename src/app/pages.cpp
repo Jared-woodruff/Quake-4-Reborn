@@ -50,10 +50,23 @@ static float page_header(const RectF& r, int p) {
     Str t = Str(page_title(p)).upper();
     float w = draw_text(c, tf, r.x, r.y, t.c(), th::text, S(4));
     float lineX = r.x + w + S(20);
-    c.fill_grad_h(RectF(lineX, r.y + S(15), r.r() - lineX, 1), th::lineStrong, th::line);
-    ui_stripes(RectF(r.r() - S(72), r.y + S(10), S(72), S(10)), col_alpha(th::olive, 0.65f));
+    bool visuals = p == P_DISPLAY || p == P_GRAPHICS;
+    bool packs = p == P_MODS;
+    float end = r.r();
+    if (visuals || packs) {
+        RectF button(r.r()-S(212),r.y-S(4),S(212),S(38));
+        if (ui_button(ui_id("oq_page",p),button,packs ? "openQ4 packs" : "openQ4 settings",
+                      BTN_SECONDARY,true,packs ? IC_MODS : IC_CHIP)) open_oq_settings(packs ? OQ_PACK_PAGE : OQ_MAIN_PAGE);
+        end = button.x-S(16);
+    }
+    c.fill_grad_h(RectF(lineX, r.y + S(15), end - lineX, 1), th::lineStrong, th::line);
+    if (!visuals && !packs)
+        ui_stripes(RectF(r.r() - S(72), r.y + S(10), S(72), S(10)), col_alpha(th::olive, 0.65f));
     Font* sf = F(FACE_BODY, 17);
-    draw_text(c, sf, r.x + S(1), r.y + S(34), text_ellipsize(sf, page_subtitle(p), r.w).c(), th::textDim);
+    const char* subtitle = page_subtitle(p);
+    if (app.oq.active && p == P_DISPLAY) subtitle = "Retail display settings. Set openQ4 resolution and window mode in the game.";
+    if (app.oq.active && p == P_GRAPHICS) subtitle = "Retail graphics settings. Use openQ4 settings for the renderer, shadows and effects.";
+    draw_text(c, sf, r.x + S(1), r.y + S(34), text_ellipsize(sf, subtitle, r.w).c(), th::textDim);
     return S(74);
 }
 
@@ -1247,10 +1260,10 @@ void page_home(const RectF& r) {
         Str options = Str::fmt("%d \xC3\x97 %d   /   %s   /   %d\xC2\xB0 FOV", d.w, d.h, aa.c(), app.profile.ivalue("g_fov"));
         if (app.oq.active) {
             const char* api = app.oq.values[OQ_API] ? OQ_OPTIONS[OQ_API].choices[app.oq.values[OQ_API]] : "In-game renderer";
-            const char* look = oq_look_name(app.oq);
-            if (str_ieq(look,"In game"))
+            Str look = oq_visual_name(app.oq);
+            if (look == "In game")
                 options = app.oq.values[OQ_API] ? Str::fmt("%s   /   In-game visuals",api) : Str("Renderer and effects set in openQ4");
-            else options = Str::fmt("%s   /   %s visuals",api,look);
+            else options = Str::fmt("%s   /   %s",api,look.c());
         }
         Font* sf = F(FACE_BODY, 16);
         RectF summary(play.x - S(20), play.b() + S(5), play.w + S(40), S(30));
@@ -1291,8 +1304,9 @@ void page_home(const RectF& r) {
         int api = app.oq.values[OQ_API];
         status_link(cell.offset(cw,0), IC_MONITOR, "RENDERER", api ? OQ_OPTIONS[OQ_API].choices[api] : "In game",
                     "Change renderer", th::olive, P_COUNT);
-        status_link(cell.offset(2*cw,0), IC_GRAPHICS, "VISUALS",oq_look_name(app.oq),
-                    "Tune openQ4", th::olive, P_COUNT);
+        Str detail = oq_detail(app.oq) == OQ_INHERIT ? Str("Tune openQ4") :
+                     Str::fmt("Advanced   /   %s",oq_detail_name(app.oq));
+        status_link(cell.offset(2*cw,0), IC_GRAPHICS, "VISUALS",oq_look_name(app.oq),detail,th::olive,P_COUNT);
         status_link(cell.offset(3*cw,0), IC_FOLDER, "GAME DATA",app.inst.source,app.inst.dir,th::olive,P_SETTINGS);
         return;
     }
@@ -1666,8 +1680,7 @@ void page_mods(const RectF& r) {
             "Select image-only packs, including Atmosphere and remastered textures. You can use packs that are "
             "off in retail. openQ4 uses its own selection and priority. Experimental, requires NTFS.",cw);
         if (ctrl.w > 0 && ui_button(ui_id("oq_mods"),ctrl,"Visual packs",BTN_SECONDARY,true,IC_MODS)) {
-            open_tool(MODAL_ENGINE);
-            engine_show_packs();
+            open_oq_settings(OQ_PACK_PAGE);
         }
     }
     atmosphere_row(f);
@@ -1803,7 +1816,7 @@ void page_launcher(const RectF& r) {
     }
 
     {
-        RectF ctrl = option_row(f, "set_engine", "Game Engine", app.oq.active ? "openQ4   /   Windows x64" : "Retail Quake 4",
+        RectF ctrl = option_row(f, "set_engine", "Game Engine", app.oq.active ? "openQ4   /   Windows x64" : "Retail Quake 4   /   Try openQ4",
             "Choose the original game or a separate openQ4 installation. Set the renderer and effects for openQ4 "
             "here. The other settings pages control retail Quake 4.", cw);
         if (ctrl.w > 0 && ui_button(ui_id("engine_setup"),ctrl,"Engine setup",BTN_SECONDARY,true,IC_CHIP))

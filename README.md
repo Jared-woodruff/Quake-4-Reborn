@@ -21,7 +21,7 @@
 
 <img src="docs/media/screens/home.jpg" width="100%" alt="Home shows your current resolution, anti-aliasing and field of view above a suggested Max out preset. Shortcuts below open Engine setup, Display, Settings Guard and Optimize.">
 
-<sub>[What's new in 1.3.0](https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.3.0) · [First run](docs/media/screens/welcome.jpg) · [Settings tour](docs/media/screens/tour.gif)</sub>
+<sub>[What's new in 1.4.0](https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.4.0) · [First run](docs/media/screens/welcome.jpg) · [Settings tour](docs/media/screens/tour.gif)</sub>
 
 <a id="features"></a>
 <a id="the-problem"></a>
@@ -71,13 +71,15 @@ Try **Effects** or **Reflections** at 2×, then open **[Material Studio](docs/pl
 
 ## Play with openQ4
 
-Switch engines from **Home → Game Engine**. Install [openQ4 for Windows x64](https://github.com/themuffinator/openQ4/releases/tag/v0.15.0) separately and point Reborn at the client folder. Your original Quake 4 installation stays selected for game data.
+Choose **openQ4** below **Mods** or press **Ctrl+E**. Install the [full Windows x64 package](https://github.com/themuffinator/openQ4/releases/tag/v0.15.0) separately and point Reborn at its folder. Keep your original Quake 4 installation selected for game data.
 
-[![Engine setup with Vulkan selected and the Enhanced look applied](docs/media/screens/engine.jpg)](docs/openq4.md)
+| [Engine setup](docs/openq4.md#choose-a-look) | [Advanced visuals](docs/openq4.md#advanced-visuals) |
+| :--- | :--- |
+| [![Engine setup with Vulkan and Enhanced selected](docs/media/screens/engine.jpg)](docs/media/screens/engine.jpg) | [![Cinematic with volumetric lighting, reflections and temporal AA](docs/media/screens/advanced.jpg)](docs/media/screens/advanced.jpg) |
 
-Try **Classic** for sharp stencil shadows or **Enhanced** for soft shadow maps, GTAO, Ultra SMAA and bloom. Leave any option on **In game** to control it from openQ4. Each engine has its own settings and saves. Settings Guard and full mod folders stay with retail Quake 4.
+Try **Classic** for crisp stencil shadows or **Enhanced** for soft shadows, GTAO and bloom. Under **Advanced**, choose **Balanced** for an 85% render scale or **Cinematic** for native resolution with reflections and bounced light. Both presets add experimental volumetric lighting.
 
-Want to check a new combination before switching? **[Test setup](docs/openq4.md#test-before-applying)** starts openQ4 in a hidden window and reports the active renderer, graphics settings and pack order. Your normal profile stays separate.
+**[Test setup](docs/openq4.md#test-before-applying)** checks your renderer, graphics settings and pack order in a separate profile. **[View values](docs/media/screens/startup-values.jpg)** shows what the client actually reported. Choose **Apply** when you're ready to switch. Each engine keeps its own settings and saves.
 
 Use **[Visual packs](docs/openq4.md#visual-packs)** to try Atmosphere and remastered textures in openQ4. Choose a separate pack order, see which textures overlap and switch everything off for comparison. This experimental feature uses NTFS hard links to avoid a second copy of each archive.
 

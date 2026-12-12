@@ -85,8 +85,13 @@ static void catalog() {
     }
     const char* on = "On";
     const char* off = "Off";
-    add(P_SETTINGS, "set_engine", "Game Engine", "Quake 4", app.oq.active ? "openQ4" : "Retail",
-        "openQ4 engine visual packs renderer Vulkan OpenGL bloom motion blur GTAO HBAO SSAO SMAA soft shadows");
+    add(P_SETTINGS, "oq_settings", "openQ4", "Graphics and engine setup", app.oq.active ? "Selected" : "Set up",
+        "open q4 quake 4 settings visual renderer Vulkan OpenGL bloom motion blur GTAO HBAO SSAO SMAA soft shadows test setup Enhanced Classic");
+    add(P_GRAPHICS, "oq_advanced", "openQ4 advanced", "Lighting and image quality", oq_visual_name(app.oq),
+        "open q4 beams volumetrics volumetric fog haze reflections SSR bounce SSGI light grids tone mapping soft particles temporal AA TAA sharpen render scale dynamic resolution MSAA anisotropy filtering fps cap Balanced Cinematic");
+    add(P_MODS, "oq_packs", "openQ4 visual packs", "Pack order",
+        app.oq.packs.active() ? str_from_int(app.oq.packs.ids.n) : Str("Off"), "open q4 texture lighting priority");
+    add(P_SETTINGS, "set_engine", "Game Engine", "Quake 4", app.oq.active ? "openQ4" : "Retail", "switch engine retail");
     add(P_SETTINGS, "set_dir", "Game Folder", "Installation", "", "browse detect path");
     add(P_SETTINGS, "set_policy", "After You Play", "Session report",
         app.policy == POLICY_ASK ? "Ask" : app.policy == POLICY_KEEP ? "Keep" : "Restore", "guard changes");
@@ -154,6 +159,10 @@ void find_begin() {
 
 static void jump(const FindResult& r) {
     close_tool();
+    if (r.key == "oq_settings" || r.key == "oq_packs" || r.key == "oq_advanced") {
+        open_oq_settings(r.key == "oq_packs" ? OQ_PACK_PAGE : r.key == "oq_advanced" ? OQ_ADVANCED_PAGE : OQ_MAIN_PAGE);
+        return;
+    }
     app_go_to(r.page);
     app.findRow = r.row;
     app.findPending = true;

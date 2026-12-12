@@ -8,6 +8,44 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-12
+
+Open **openQ4** below **Mods** or press **Ctrl+E**, then choose **Advanced**.
+Try **Balanced** for an 85% render scale or **Cinematic** for native resolution
+with screen-space reflections and bounced light. Your current engine stays
+selected until you choose **Apply**.
+
+### Added
+
+- Twelve advanced controls cover volumetric lighting, reflections, bounce
+  light, light grids, tone mapping, soft particles, temporal AA, sharpening,
+  render scale, MSAA, anisotropic filtering and frame rate.
+- **Test setup → Run test → View values** compares your choices with the
+  client report and puts missing or different values first.
+
+### Changed
+
+- **Graphics** and **Display** open the engine settings. **Mods** links to
+  the openQ4 pack order even while retail Quake 4 is selected.
+- Search for **openQ4**, **openQ4 advanced** or **openQ4 packs** to jump
+  straight to the controls. Home shows both your main and advanced presets.
+
+### Fixed
+
+- If Reborn can't save your settings, the engine stays unchanged and the
+  draft remains open for another attempt.
+- **Detect** rechecks a custom client folder, including after a repair.
+  Holding **Esc** no longer cancels edits as you leave a test.
+- Startup checks fit within the client's command limit and account for
+  the shared lighting switch when verifying each effect.
+
+### Using openQ4
+
+Install the [full openQ4 0.15.0 Windows x64 package](https://github.com/themuffinator/openQ4/releases/tag/v0.15.0)
+separately on 64-bit Windows 7 or later. The launcher still supports retail
+Quake 4 without openQ4. Volumetric lighting, reflections and bounced light
+are experimental. [See the setup guide and screenshots](https://github.com/Jared-woodruff/Quake-4-Reborn/blob/v1.4.0/docs/openq4.md).
+
 ## [1.3.0] - 2026-12-12
 
 Compare textures in **Material Studio**, tune the lighting in **Atmosphere**
@@ -242,7 +280,8 @@ The first release.
 - One 32-bit exe with no runtime to install, for Windows XP SP3 to
   Windows 11.
 
-[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.0.0...v1.1.0

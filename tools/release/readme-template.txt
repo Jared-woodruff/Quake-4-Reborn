@@ -38,16 +38,24 @@ The launcher and retail features run on Windows XP SP3 through Windows 11,
 32-bit or 64-bit. The launcher needs no installer.
 
 Optional openQ4 support targets the full Windows x64 package of openQ4
-0.15.0 on 64-bit Windows 7 or newer. From Home, select Game Engine, then
-openQ4. Browse to the extracted folder, Apply and press Play openQ4.
-Try Enhanced for soft shadows, GTAO, Ultra SMAA and bloom. Reset leaves
-these choices and the renderer to openQ4. Select Quake 4 and Apply to
+0.15.0 on 64-bit Windows 7 or newer. Select openQ4 in the sidebar or
+press Ctrl+E. Check the detected installation or browse to the extracted
+folder. Keep your original Quake 4 folder selected for the game data.
+Try Enhanced for soft shadows, GTAO, Ultra SMAA and bloom.
+Select Advanced for Balanced (85% scale) or Cinematic (native scale
+with reflections and bounced light). Temporal AA takes priority over
+SMAA when active. Volumetric lighting, reflections and bounced light
+are experimental.
+Reset on Advanced clears that panel. Reset in Engine setup clears
+all visual overrides and the renderer. Select Quake 4 and Apply to
 return to retail settings, mod folders and Settings Guard.
 
 Before applying changes, select Test setup > Run test. Reborn starts
 the selected client in a hidden window with a separate test profile.
-Check the renderer, GPU, visual overrides and pack order. Show log opens
-the folder containing the latest report. Back to engine keeps your edits.
+Check the renderer, GPU, visual overrides and pack order. View values
+compares your choices with the client's startup settings. Show log opens
+the folder containing the latest report. Return to settings and choose
+Apply, then Play openQ4.
 
 Experimental openQ4 support for packs is off by default. Under Engine
 setup > Visual packs, add a DDS or TGA texture pack from Mods. The top

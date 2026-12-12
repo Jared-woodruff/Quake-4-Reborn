@@ -18,7 +18,36 @@ const OqOption OQ_OPTIONS[] = {
     {"bloom","Bloom",3, {"In game","Off","On"},
         {""," +set r_bloom 0"," +set r_bloom 1"}},
     {"blur","Motion blur",3, {"In game","Off","On"},
-        {""," +set r_motionBlur 0"," +set r_motionBlur 1"}}
+        {""," +set r_motionBlur 0"," +set r_motionBlur 1"}},
+    {"volumetrics","Volumetrics",4, {"In game","Off","Half","Full"},
+        {""," +set r_rendererFroxelVolumetrics 0",
+         " +set r_rendererFroxelVolumetrics 1 +set r_volumetricResolution 2",
+         " +set r_rendererFroxelVolumetrics 1 +set r_volumetricResolution 1"}},
+    {"reflections","Reflections",3, {"In game","Off","On"},
+        {""," +set r_rendererSSR 0"," +set r_rendererSSR 1"}},
+    {"bounce","Bounce light",3, {"In game","Off","On"},
+        {""," +set r_rendererSSGI 0"," +set r_rendererSSGI 1"}},
+    {"lightGrids","Light grids",3, {"In game","Off","On"},
+        {""," +set r_useLightGrid 0"," +set r_useLightGrid 1"}},
+    {"toneMap","Tone mapping",3, {"In game","Off","On"},
+        {""," +set r_hdrToneMap 0"," +set r_hdrToneMap 1"}},
+    {"softParticles","Soft particles",3, {"In game","Off","On"},
+        {""," +set r_softParticles 0"," +set r_softParticles 1"}},
+    {"temporalAA","Temporal AA",4, {"In game","Off","Auto","On"},
+        {""," +set r_temporalAA 0"," +set r_temporalAA 2"," +set r_temporalAA 1"}},
+    {"taaSharpness","TAA sharpen",4, {"In game","Off","50%","80%"},
+        {""," +set r_temporalAASharpness 0"," +set r_temporalAASharpness 0.5"," +set r_temporalAASharpness 0.8"}},
+    {"renderScale","Render scale",5, {"In game","70%","85%","100%","Auto"},
+        {""," +set r_rendererDynamicResolution 0 +set r_screenFraction 70 +set r_resolutionScaleMode 1",
+         " +set r_rendererDynamicResolution 0 +set r_screenFraction 85 +set r_resolutionScaleMode 1",
+         " +set r_rendererDynamicResolution 0 +set r_screenFraction 100",
+         " +set r_rendererDynamicResolution 1 +set r_dynamicResolutionMinScale 70 +set r_dynamicResolutionMaxScale 100 +set r_screenFraction 100 +set r_resolutionScaleMode 1"}},
+    {"msaa","MSAA",5, {"In game","Off","2x","4x","8x"},
+        {""," +set r_multiSamples 0"," +set r_multiSamples 2"," +set r_multiSamples 4"," +set r_multiSamples 8"}},
+    {"filter","Anisotropy",4, {"In game","4x","8x","16x"},
+        {""," +set image_anisotropy 4"," +set image_anisotropy 8"," +set image_anisotropy 16"}},
+    {"frameCap","FPS cap",5, {"In game","60","120","144","240"},
+        {""," +set com_maxfps 60"," +set com_maxfps 120"," +set com_maxfps 144"," +set com_maxfps 240"}}
 };
 static_assert(COUNTOF(OQ_OPTIONS) == OQ_COUNT);
 
@@ -38,24 +67,74 @@ void oq_write(Ini& ini, const OqSettings& s) {
 }
 // Effects from Shadows through Motion blur. Keep the selected backend
 // independent so the same look can be compared on Vulkan and OpenGL.
-static const int looks[][OQ_COUNT] = {
+static const int looks[][OQ_ADVANCED] = {
     {0,0,0,0,0,0},   // leave everything to openQ4
     {0,1,1,3,1,1},   // stencil, no AO, high SMAA, no bloom or blur
     {0,2,4,4,2,1}    // soft maps, GTAO, ultra SMAA, bloom, no blur
 };
 void oq_set_look(OqSettings& s, OqLook look) {
     if (look < OQ_DEFAULT || look >= OQ_CUSTOM) return;
-    for (int i = look == OQ_DEFAULT ? 0 : 1; i < OQ_COUNT; ++i) s.values[i] = looks[look][i];
+    if (look == OQ_DEFAULT) {
+        for (int& value : s.values) value = 0;
+        return;
+    }
+    for (int i = OQ_SHADOWS; i < OQ_ADVANCED; ++i) s.values[i] = looks[look][i];
 }
 const char* oq_look_name(const OqSettings& s) {
     static const char* const names[] = {"In game","Classic","Enhanced"};
     static_assert(COUNTOF(looks) == COUNTOF(names) && COUNTOF(looks) == OQ_CUSTOM);
     for (int n = 0; n < OQ_CUSTOM; ++n) {
         int i = 1;
-        while (i < OQ_COUNT && choice(i,s.values[i]) == looks[n][i]) ++i;
-        if (i == OQ_COUNT) return names[n];
+        while (i < OQ_ADVANCED && choice(i,s.values[i]) == looks[n][i]) ++i;
+        if (i == OQ_ADVANCED) return names[n];
     }
     return "Custom";
+}
+
+// Volumetrics through soft particles, then TAA, sharpening, scale, MSAA and filtering.
+static const int details[][OQ_CAP-OQ_ADVANCED] = {
+    {0,0,0,0,0,0, 0,0,0,0,0},
+    {2,1,1,2,2,2, 2,2,2,1,3}, // half-resolution haze, 85% scene with automatic TAA
+    {2,2,2,2,2,2, 3,2,3,1,3}  // reflections and bounce, native scene with TAA
+};
+static_assert(COUNTOF(details) == OQ_TUNED);
+void oq_set_detail(OqSettings& s, OqDetail detail) {
+    if (detail < OQ_INHERIT || detail >= OQ_TUNED) return;
+    for (int i = OQ_ADVANCED; i < OQ_CAP; ++i) s.values[i] = details[detail][i-OQ_ADVANCED];
+    if (detail == OQ_INHERIT) s.values[OQ_CAP] = 0;
+}
+
+OqDetail oq_detail(const OqSettings& s) {
+    for (int n = 0; n < OQ_TUNED; ++n) {
+        int i = OQ_ADVANCED;
+        while (i < OQ_CAP && choice(i,s.values[i]) == details[n][i-OQ_ADVANCED]) ++i;
+        if (i == OQ_CAP && (n || !choice(OQ_CAP,s.values[OQ_CAP]))) return (OqDetail)n;
+    }
+    return OQ_TUNED;
+}
+
+const char* oq_detail_name(const OqSettings& s) {
+    static const char* const names[] = {"In game","Balanced","Cinematic","Custom"};
+    static_assert(COUNTOF(names) == OQ_TUNED+1);
+    return names[oq_detail(s)];
+}
+
+Str oq_visual_name(const OqSettings& s) {
+    const char* base = oq_look_name(s);
+    const char* name = oq_detail_name(s);
+    if (str_eq(name,"In game") || str_eq(base,name)) return base;
+    return str_eq(base,"In game") ? Str(name) : Str::fmt("%s + %s",base,name);
+}
+
+Str oq_option_args(const OqSettings& s, int i) {
+    const char* args = OQ_OPTIONS[i].args[choice(i,s.values[i])];
+    // The three experimental lights share a master switch. Send and check it
+    // exactly once, and leave it alone when no effect explicitly needs it.
+    if (i >= OQ_VOLUME && i <= OQ_BOUNCE && choice(i,s.values[i]) >= 2) {
+        for (int j = OQ_VOLUME; j < i; ++j) if (choice(j,s.values[j]) >= 2) return args;
+        return Str(" +set r_rendererModernQuality 1") + args;
+    }
+    return args;
 }
 
 const char* oq_unsupported() {
@@ -120,7 +199,11 @@ OqInstall oq_inspect(const char* folder) {
     return p;
 }
 
-OqInstall oq_detect(const char* gameDir) {
+OqInstall oq_detect(const char* gameDir, const char* selectedDir) {
+    // Recheck a folder the player picked, including a repaired installation
+    // outside the standard locations. Prefer it over a second copy.
+    OqInstall best = oq_inspect(selectedDir);
+    if (best.ok()) return best;
     Vec<Str> dirs;
     const char* key = "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" OQ_CLIENT;
     HKEY roots[] = {HKEY_CURRENT_USER,HKEY_LOCAL_MACHINE};
@@ -141,7 +224,6 @@ OqInstall oq_detect(const char* gameDir) {
         nearby(path_dir(gameDir));
         dirs.push(Str(gameDir));
     }
-    OqInstall best = oq_inspect("");
     for (int i = 0; i < dirs.n; i++) {
         OqInstall found = oq_inspect(dirs[i].c());
         if (found.ok()) return found;
@@ -217,7 +299,7 @@ bool oq_command(const OqSettings& s, const Q4Install& retail, const char* dataDi
         }
         cmd += Str::fmt(" +set fs_cachepath \"%s\"",cache.c());
     }
-    for (int i = 0; i < OQ_COUNT; i++) cmd += OQ_OPTIONS[i].args[choice(i,s.values[i])];
+    for (int i = 0; i < OQ_COUNT; i++) cmd += oq_option_args(s,i);
     return true;
 }
 
@@ -242,6 +324,22 @@ bool oq_prepare(const char* dataDir, Str& err) {
     return ok;
 }
 
+static bool write_queries(OqTest& test, Str& err) {
+    Str script = oq_test_queries(test);
+    if (script.empty()) return true;
+    Str path = path_join(path_dir(test.log.c()).c(),(test.token + ".cfg").c());
+    HANDLE file = CreateFileW(WBuf(path),GENERIC_WRITE,0,0,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,0);
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD n = 0;
+        bool ok = WriteFile(file,script.c(),script.len(),&n,0) && n == (DWORD)script.len();
+        CloseHandle(file);
+        if (ok) { test.queryPath = path; return true; }
+        DeleteFileW(WBuf(path));
+    }
+    err = "Could not write the settings check in the test profile.";
+    return false;
+}
+
 static bool start_client(const OqSettings& s, const Q4Install& retail, const char* library,
                          OqTest* test, PROCESS_INFORMATION& pi, Str& cmd, Str& err) {
     if (const char* why = oq_unsupported()) { err = why; return false; }
@@ -264,7 +362,11 @@ static bool start_client(const OqSettings& s, const Q4Install& retail, const cha
         err = "Close the last test log and try again.";
         return false;
     }
-    if (!oq_mount(s.packs,dataDir,dds,err,library,test ? &test->paths : 0)) return false;
+    if (test && !write_queries(*test,err)) return false;
+    if (!oq_mount(s.packs,dataDir,dds,err,library,test ? &test->paths : 0)) {
+        if (test && !test->queryPath.empty()) DeleteFileW(WBuf(test->queryPath));
+        return false;
+    }
     if (dds) cmd += " +set image_usePrecompressedTextures 1";
     STARTUPINFOW si = {};
     si.cb = sizeof(si);
@@ -278,6 +380,7 @@ static bool start_client(const OqSettings& s, const Q4Install& retail, const cha
     // privilege changes, extra arguments, fs_devpath or config rewriting.
     if (!CreateProcessW(WBuf(pkg.exe),line.w,0,0,FALSE,0,0,WBuf(pkg.dir),&si,&pi)) {
         err = "Could not start openQ4. " + sys_error_text(GetLastError());
+        if (test && !test->queryPath.empty()) DeleteFileW(WBuf(test->queryPath));
         if (s.packs.active()) oq_unmount(dataDir);
         return false;
     }

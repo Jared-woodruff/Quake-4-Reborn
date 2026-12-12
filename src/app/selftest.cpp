@@ -828,6 +828,9 @@ static void engine_checks(const Str& root, const Q4Install& retail) {
     pkg = oq_inspect(base.c());
     check(pkg.ok() && pkg.dir == dir && pkg.version == "0.15.0", "selecting baseoq4 finds the package root and version");
 
+    OqInstall rechecked = oq_detect("",dir.c());
+    check(rechecked.ok() && rechecked.dir == dir,"Detect rechecks a repaired custom openQ4 folder first");
+
     bool voices = false;
     Q4Install game;
     game.ok = true;
@@ -875,9 +878,11 @@ static void engine_checks(const Str& root, const Q4Install& retail) {
         "\"r_ssao\" is:\"1\"\n\"r_ssaoMethod\" is:\"2\"\n\"r_postAA\" is:\"3\"\n\"r_bloom\" is:\"1\"\n";
     const Str finish = "\"r_motionBlur\" is:\"0\"^7 default:\"1\"\nQ4R_TEST_42_17 \r\n";
     OqTest report = draft;
+    Str queries = oq_test_queries(draft);
     Str diagnostics = oq_test_args(draft);
     check(diagnostics.find("+set r_hiddenWindow 1") >= 0 && diagnostics.find("+gfxInfo +path") >= 0 &&
-          diagnostics.find("+r_shadowMapCSM +r_ssao +r_ssaoMethod") >= 0 &&
+          queries.find("r_shadowMapCSM\r\nr_ssao\r\nr_ssaoMethod\r\n") >= 0 &&
+          diagnostics.find("+exec Q4R_TEST_42_17.cfg") >= 0 &&
           diagnostics.ends_with("+echo Q4R_TEST_42_17 +quit") && cmd.find("+quit") < 0,
           "only diagnostic launches request a hidden window, active options and automatic exit");
     oq_test_read(report,init+api+settings+finish,0);
@@ -888,7 +893,8 @@ static void engine_checks(const Str& root, const Q4Install& retail) {
     check(report.status == OQT_WARNING && report.renderer == "OpenGL","report the actual renderer on fallback");
     report = draft;
     oq_test_read(report,init+api+settings+"\"r_motionBlur\" is:\"1\"^7 default:\"0\"\nQ4R_TEST_42_17\n",0);
-    check(report.status == OQT_WARNING && report.matched == 4 && report.note.find("Motion blur") >= 0,
+    check(report.status == OQT_WARNING && report.matched == 4 && report.note.find("Motion blur") >= 0 &&
+          report.checks.back().actual == "1" && report.checks.back().expected == "0" && !report.checks.back().matches(),
           "check current settings independently of printed defaults");
     report = draft;
     oq_test_read(report,init+api+"+echo Q4R_TEST_42_17\nQ4R_TEST_42_170\n",0);
@@ -900,6 +906,59 @@ static void engine_checks(const Str& root, const Q4Install& retail) {
     report.token = draft.token;
     oq_test_read(report,init+api+finish,0);
     check(report.status == OQT_OK && !report.effects,"In game leaves visual settings out of verification");
+    OqSettings advanced = loaded;
+    advanced.values[OQ_CAP] = 3;
+    oq_set_detail(advanced,OQ_BALANCED);
+    check(oq_visual_name(advanced) == "Enhanced + Balanced" && advanced.values[OQ_API] == 2 &&
+          advanced.values[OQ_SCALE] == 2 && advanced.values[OQ_CAP] == 3 &&
+          oq_command(advanced,retail,data.c(),cmd,err) && cmd.find("+set r_screenFraction 85") >= 0 &&
+          cmd.find("+set r_rendererSSR 0") >= 0 && cmd.find("+set com_maxfps 144") >= 0,
+          "Balanced sets 85 percent scale without touching the renderer, main look or frame cap");
+    oq_set_detail(advanced,OQ_CINEMATIC);
+    oq_write(ini,advanced);
+    oq_read(ini,advanced);
+    check(oq_visual_name(advanced) == "Enhanced + Cinematic" && oq_command(advanced,retail,data.c(),cmd,err) &&
+          cmd.find("+set r_rendererSSR 1 +set r_rendererSSGI 1") >= 0 && cmd.find("+set r_temporalAA 1") >= 0 &&
+          cmd.find("+set r_screenFraction 100") >= 0 && cmd.find("+set r_rendererModernQuality 1") >= 0 &&
+          cmd.find("r_rendererModernQuality",cmd.find("r_rendererModernQuality")+1) < 0,
+          "Cinematic survives a settings round trip with one shared lighting switch");
+    advanced.values[OQ_SCALE] = 4;
+    OqTest full;
+    full.draft = advanced;
+    full.token = draft.token;
+    Str all = oq_test_queries(full);
+    check(oq_detail(advanced) == OQ_TUNED && full.checks.n == 28 && all.find("r_dynamicResolutionMinScale\r\n") >= 0 &&
+          all.find("com_maxfps\r\n") >= 0 && all.find("+") < 0 && all.find(" ") < 0 &&
+          oq_test_args(full) == diagnostics, "all advanced queries fit in a single test-only command");
+    Str values;
+    for (const OqCheck& item : full.checks)
+        values += Str::fmt("\"%s\" is:\"%s\"\n",item.key.c(),item.expected.c());
+    oq_test_read(full,init+api+values+finish,0);
+    check(full.status == OQT_OK && full.effects == 17 && full.matched == 17,
+          "one check per option including multi-variable effects and duplicate client output");
+    Str blockedLights;
+    for (const OqCheck& item : full.checks)
+        blockedLights += Str::fmt("\"%s\" is:\"%s\"\n",item.key.c(),item.lightingMaster() ? "0" : item.expected.c());
+    report = full;
+    oq_test_read(report,init+api+blockedLights+finish,0);
+    check(report.status == OQT_WARNING && report.effects == 17 && report.matched == 14 &&
+          report.note.find("Volumetrics, Reflections, Bounce light") >= 0,
+          "an inactive shared lighting switch invalidates all three enabled effects");
+    report = full;
+    oq_test_read(report,init+api+settings+finish,0);
+    check(report.status == OQT_WARNING && report.effects == 17 && report.matched == 5 &&
+          !report.checks.back().reported && !report.checks.back().matches(),
+          "the report distinguishes a missing advanced value from a confirmed setting");
+    oq_set_detail(advanced,OQ_INHERIT);
+    check(oq_detail(advanced) == OQ_INHERIT && advanced.values[OQ_CAP] == 0 &&
+          oq_visual_name(advanced) == "Enhanced" && advanced.values[OQ_API] == 2,
+          "advanced reset clears the cap and keeps main controls");
+    advanced.values[OQ_BOUNCE] = 2;
+    check(oq_option_args(advanced,OQ_BOUNCE) == " +set r_rendererModernQuality 1 +set r_rendererSSGI 1",
+          "bounce light independently enables the lighting master");
+    oq_set_look(advanced,OQ_DEFAULT);
+    check(oq_command(advanced,retail,data.c(),cmd,err) && cmd == expected,
+          "main Reset clears the renderer and both sets of overrides");
     oq_set_look(s,OQ_CLASSIC);
     check(oq_command(s,retail,data.c(),cmd,err) && cmd == expected +
           " +set r_renderApi vulkan +set r_shadows 1 +set r_useShadowMap 0 +set r_ssao 0"
@@ -908,6 +967,8 @@ static void engine_checks(const Str& root, const Q4Install& retail) {
     oq_write(ini,s);
     ini.set_int("openQ4","renderer",99);
     ini.set_int("openQ4","occlusion",-1);
+    ini.set_int("openQ4","renderScale",5);
+    ini.set_int("openQ4","reflections",-2);
     oq_read(ini,s);
     check(oq_command(s,retail,data.c(),cmd,err) && cmd == expected, "Reset and invalid values defer to openQ4");
     s.dir = dir + "\" +exec bad.cfg";
@@ -1928,14 +1989,14 @@ static void profile_tools_checks(const Str& root) {
     screen.alloc(1040, 640);
     app.canvas.bind(screen);
     ui.motion = false;
-    auto dialog = [](const char* text, UINT vk, bool ctrl = false, float x = -1, int press = 0, float y = 505) {
+    auto dialog = [](const char* text, UINT vk, bool ctrl = false, float x = -1, int press = 0, float y = 505, bool repeat = false) {
         ui.in = Input();
         ui.in.mx = x;
         ui.in.my = y;
         ui.in.pressed[0] = ui.in.down[0] = press > 0;
         ui.in.released[0] = press < 0;
         while (*text) ui.in.chars.push(utf8_decode(text));
-        if (vk) ui.in.keys.push({ vk, 0, true, ctrl, false });
+        if (vk) ui.in.keys.push({ vk, repeat ? (1 << 30) : 0, true, ctrl, false });
         ui.begin_frame(&app.canvas, 1.0f / 60);
         ui.layer = 1;
         if (app.modal == MODAL_FIND) draw_find(RectF(0, 0, 736, 536));
@@ -1997,9 +2058,42 @@ static void profile_tools_checks(const Str& root) {
     dialog("",VK_ESCAPE);
     check(!app.oq.active && app.modal == MODAL_ENGINE && !app.session.process,
           "test view keeps the engine draft private and returns without starting a game");
+    dialog("",VK_ESCAPE,false,-1,0,505,true);
+    check(app.modal == MODAL_ENGINE,"holding Escape after a test does not discard the draft");
+    // Deny replacement of the scratch INI to simulate a failed atomic save.
+    HANDLE lockedIni = CreateFileW(WBuf(q4r_paths().ini),GENERIC_READ,FILE_SHARE_READ,0,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,0);
+    check(lockedIni != INVALID_HANDLE_VALUE,"lock the scratch settings for a failed Apply");
+    if (lockedIni != INVALID_HANDLE_VALUE) {
+        app.headless = false;
+        engine_click(856,506);
+        app.headless = true;
+        CloseHandle(lockedIni);
+        check(app.modal == MODAL_ENGINE && !app.oq.active && !app.ini.get_bool("openQ4","active",false) &&
+              !app.oq.values[OQ_API] && !app.ini.get_int("openQ4","renderer"),
+              "failed Apply leaves the previous engine and settings intact for Play and autosave");
+    }
     engine_click(856,506);
     check(app.oq.active && app.ini.get_bool("openQ4","active",false) && app.oq.values[OQ_API] == 2 &&
           str_ieq(oq_look_name(app.oq),"Enhanced"), "Apply selects openQ4 with Vulkan and Enhanced");
+    open_tool(MODAL_ENGINE);
+    engine_click(300,32);  // Advanced
+    engine_click(708,114); // Cinematic
+    engine_click(480,32);
+    engine_click(856,506);
+    engine_click(480,32);  // View values
+    dialog("",VK_ESCAPE);  // Summary
+    dialog("",VK_ESCAPE);  // Advanced
+    check(app.modal == MODAL_ENGINE && oq_detail(app.oq) == OQ_INHERIT,
+          "the detailed test report returns to the unsaved advanced draft");
+    engine_click(856,506);
+    check(oq_detail(app.oq) == OQ_CINEMATIC && app.oq.values[OQ_API] == 2 &&
+          app.ini.get_int("openQ4","reflections") == 2, "apply advanced settings from the test view");
+    open_tool(MODAL_ENGINE);
+    dialog("",'A');
+    engine_click(561,114); // Balanced
+    dialog("",VK_ESCAPE);
+    dialog("",VK_ESCAPE);
+    check(oq_detail(app.oq) == OQ_CINEMATIC && app.modal == MODAL_NONE,"cancelling a second advanced look preserves the first");
     open_tool(MODAL_ENGINE);
     engine_click(690,32);
     engine_click(532,150);  // Atmosphere
@@ -2089,9 +2183,31 @@ static void profile_tools_checks(const Str& root) {
     dialog("", VK_RETURN);
     check(app.page == P_MODS && app.findRow == ui_id("rm_esrgan"), "a v1.2 Real-ESRGAN pin opens the upscaler row");
     app.ini.remove("pins", "rm_esrgan");
+    app.docs = true;
+    int origin = app.page;
     open_tool(MODAL_FIND);
     dialog("openQ4", VK_RETURN);
-    check(app.page == P_SETTINGS && app.findRow == ui_id("set_engine"), "find Engine setup by searching for openQ4");
+    check(app.modal == MODAL_ENGINE && app.page == origin && !app.oq.active, "openQ4 search opens settings without switching engines");
+    engine_click(480,32);   // Test setup is available only on the openQ4 draft.
+    dialog("",VK_ESCAPE);
+    check(app.modal == MODAL_ENGINE && !app.oq.active, "the direct shortcut selects the openQ4 draft");
+    dialog("",VK_ESCAPE);
+    check(app.modal == MODAL_NONE && !app.oq.active,"cancelling the openQ4 shortcut keeps retail selected");
+    open_tool(MODAL_FIND);
+    dialog("openQ4 TAA", VK_RETURN);
+    dialog("",VK_ESCAPE);
+    check(app.modal == MODAL_ENGINE && !app.oq.active, "search opens openQ4 advanced without applying a draft");
+    dialog("",VK_ESCAPE);
+    open_tool(MODAL_FIND);
+    dialog("openQ4 packs", VK_RETURN);
+    engine_click(532,150);
+    dialog("",VK_ESCAPE);
+    check(app.modal == MODAL_ENGINE && !app.oq.packs.ids.n, "pack search opens the draft order directly");
+    dialog("",VK_ESCAPE);
+    app.docs = false;
+    open_tool(MODAL_FIND);
+    dialog("game engine", VK_RETURN);
+    check(app.page == P_SETTINGS && app.findRow == ui_id("set_engine"), "the Game Engine result still leads to Launcher");
     open_tool(MODAL_FIND);
     dialog("atmosphere", VK_RETURN);
     check(app.page == P_GRAPHICS && app.findRow == ui_id("light_pack"), "find the lighting editor in Graphics");

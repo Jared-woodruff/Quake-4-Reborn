@@ -8,6 +8,8 @@ struct EngineDialog {
     OqInstall pkg;
     Str message, gameProblem;
     bool voices = true, packTab = false, testTab = false;
+    bool advanced = false, details = false;
+    float reportScroll = 0;
     OqTest test;
     PackLibrary lib;
     OqOverlap overlap;
@@ -90,18 +92,16 @@ void setup(float x, float y, float w) {
         if (app.docs) sample_install();
         else {
             ed.gameProblem = oq_game_data(app.inst,&ed.voices);
-            OqInstall found = oq_detect(app.inst.dir.c());
-            if (found.ok() || !ed.pkg.ok()) select_install(found);
-            if (!found.client) ed.message = "No client detected. Browse to the extracted folder or open Releases.";
+            select_install(oq_detect(app.inst.dir.c(),ed.edit.dir.c()));
         }
     }
     btn.cut_left(S(10));
-    if (ui_button(ui_id("oq_pick"),btn,"Browse...",BTN_SECONDARY,true,IC_FOLDER) && !app.docs) {
+    if (ui_button(ui_id("oq_pick"),btn,"Browse...",BTN_SECONDARY,true,IC_FOLDER) && !app.docs && app_writes_allowed()) {
         Str dir;
         if (sys_browse_folder(app.hwnd,"Select the folder containing " OQ_CLIENT,dir)) select_install(oq_inspect(dir.c()));
     }
     RectF links(x,y+S(260),w,S(34));
-    if (ui_button(ui_id("oq_releases"),links.cut_left(half),"Releases",BTN_GHOST,true,IC_ARROW_RIGHT) && app_writes_allowed() && !app.docs)
+    if (ui_button(ui_id("oq_releases"),links.cut_left(half),"Get openQ4",BTN_GHOST,true,IC_ARROW_RIGHT) && app_writes_allowed() && !app.docs)
         sys_shell_open(OQ_RELEASES);
     links.cut_left(S(10));
     if (ui_button(ui_id("oq_folder"),links,"Profile",BTN_GHOST,true,IC_FOLDER) && app_writes_allowed() && !app.docs) {
@@ -129,7 +129,7 @@ const char* visuals(float x, float y, float w) {
     bar.cut_left(S(8));
     quick(OQ_ENHANCED,bar.cut_left(S(122)),"Enhanced","Soft shadows, GTAO, Ultra SMAA and bloom. Keeps your renderer.");
     bar.cut_left(S(6));
-    quick(OQ_DEFAULT,bar,"Reset","Stop sending all six choices. Settings saved in openQ4 stay in place.");
+    quick(OQ_DEFAULT,bar,"Reset","Clear renderer, effects and Advanced overrides. Keeps visual packs.");
     static const char* const hints[] = {
         "Auto lets openQ4 pick the backend. Try OpenGL if Vulkan has trouble.",
         "Soft maps soften edges on moving shadows. Stencil keeps hard edges.",
@@ -138,8 +138,8 @@ const char* visuals(float x, float y, float w) {
         "Adds a glow around bright lights and luminous surfaces.",
         "Softens fast movement. Turn it off to keep the view crisp as you turn."
     };
-    static_assert(COUNTOF(hints) == OQ_COUNT);
-    for (int i = 0; i < OQ_COUNT; i++) {
+    static_assert(COUNTOF(hints) == OQ_ADVANCED);
+    for (int i = 0; i < OQ_ADVANCED; i++) {
         const OqOption& opt = OQ_OPTIONS[i];
         RectF b(x,y+S(32.0f+i*43),w,S(35));
         if (ui.hover(b)) hint = hints[i];
@@ -151,6 +151,79 @@ const char* visuals(float x, float y, float w) {
     }
     return hint;
 }
+
+const char* advanced_panel(float x, float y, float w) {
+    Canvas& c = app.canvas;
+    OqSettings& s = ed.edit;
+    OqDetail selected = oq_detail(s);
+    RectF hero(x,y,w,S(70));
+    c.fill_chamfer_grad_v(hero,S(9),rgba(39,51,33),rgba(16,23,19));
+    c.stroke_chamfer(hero,S(9),1,th::lineStrong);
+    ui_icon(IC_GRAPHICS,RectF(x+S(19),y+S(18),S(34),S(34)),th::accent);
+    RectF title(x+S(71),y+S(9),w-S(496),S(28));
+    draw_text_in(c,F(FACE_BOLD,22),title,"Advanced visuals",th::text);
+    draw_text_in(c,F(FACE_BODY,15),title.offset(0,S(24)),
+                 "Presets keep your main effects, renderer and FPS cap.",th::textDim);
+    const char* hint = 0;
+    RectF buttons(hero.r()-S(408),y+S(16),S(392),S(38));
+    auto preset = [&](OqDetail value, RectF box, const char* label, const char* help) {
+        if (ui.hover(box)) hint = help;
+        int style = value == OQ_INHERIT ? BTN_GHOST : selected == value ? BTN_PRIMARY : BTN_SECONDARY;
+        if (ui_button(ui_id("oq_detail",value),box,label,style,true,value == OQ_INHERIT ? IC_UNDO : IC_NONE)) {
+            oq_set_detail(s,value);
+            ed.message.clear();
+            ui.request_frames();
+        }
+    };
+    preset(OQ_BALANCED,buttons.cut_left(S(132)),"Balanced","85% scale with automatic TAA, half-resolution beams and light grids.");
+    buttons.cut_left(S(10));
+    preset(OQ_CINEMATIC,buttons.cut_left(S(142)),"Cinematic","Native scale, temporal AA, beams, reflections and bounced light.");
+    buttons.cut_left(S(6));
+    preset(OQ_INHERIT,buttons,"Reset","Leave all twelve Advanced choices to openQ4. Keeps main effects and packs.");
+
+    static const char* const hints[] = {
+        "Experimental light shafts. Half and Full set haze resolution. Use Soft maps for shadows.",
+        "Experimental screen-space reflections use surfaces visible in the current view.",
+        "Experimental indirect light from nearby surfaces visible on screen.",
+        "Uses baked indirect lighting in levels that include a light grid.",
+        "Balances detail in very bright and dark areas. This controls scene tone mapping.",
+        "Softens the seam where smoke and other particles meet solid surfaces.",
+        "On replaces SMAA with temporal AA. Auto usually enables it below native scale.",
+        "Sharpening only applies when temporal AA is active. Reduce it if edges shimmer.",
+        "Auto adjusts the 3D view from 70% to 100%. Menus and HUD stay at full size.",
+        "Smooths geometry edges. Check the actual sample count in openQ4's Display menu.",
+        "Keeps floors and walls sharp when seen at an angle. 16x is the highest setting.",
+        "Limits frames per second in openQ4. Your monitor refresh rate stays unchanged."
+    };
+    static_assert(COUNTOF(hints) == OQ_COUNT-OQ_ADVANCED);
+    const float half = (w-S(34))/2;
+    c.fill_rect(RectF(x+w/2,y+S(90),1,S(288)),th::lineStrong);
+    ui_section(x,y+S(97),half,"Lighting and surfaces");
+    ui_section(x+half+S(34),y+S(97),half,"Image quality and speed");
+    for (int i = OQ_ADVANCED; i < OQ_COUNT; ++i) {
+        bool right = i >= OQ_TEMPORAL;
+        int row = i - (right ? OQ_TEMPORAL : OQ_ADVANCED);
+        RectF b(x+(right ? half+S(34) : 0),y+S(120.0f+row*44),half,S(36));
+        const OqOption& opt = OQ_OPTIONS[i];
+        if (ui.hover(b)) hint = hints[i-OQ_ADVANCED];
+        draw_text_in(c,F(FACE_BOLD,16),b.cut_left(S(112)),opt.label,th::text);
+        if (ui_segmented(ui_id("oq_option",i),b,opt.choices,opt.count,&s.values[i])) {
+            ed.message.clear();
+            ui.request_frames();
+        }
+    }
+    if (hint) return hint;
+    if (s.values[OQ_VOLUME] >= 2 && s.values[OQ_SHADOWS] == 1)
+        return "Stencil shadows limit light shafts. Choose Soft maps in Engine setup.";
+    if (s.values[OQ_TEMPORAL] == 1 && s.values[OQ_SHARPNESS] >= 2)
+        return "TAA sharpening has no effect while temporal AA is off.";
+    if (s.values[OQ_TEMPORAL] == 3 && s.values[OQ_SMAA] > 1)
+        return "Temporal AA takes priority over SMAA. Turn it off to use your SMAA choice.";
+    if (s.values[OQ_TEMPORAL] == 2 && s.values[OQ_SCALE] == 2 && s.values[OQ_SMAA] > 1)
+        return "At 85% scale, Auto normally uses temporal AA in place of SMAA.";
+    return "Beams, reflections and bounce light are experimental. Hover a row for tips.";
+}
+
 void check_order() {
     OqPacks& packs = ed.edit.packs;
     ed.selectionError = oq_check_selection(packs,ed.lib);
@@ -341,13 +414,22 @@ void pack_list(float x, float y, float w) {
 void show_test() {
     ed.test = OqTest();
     ed.testTab = true;
+    ed.details = false;
     ed.message.clear();
     ui.request_frames();
 }
 
 void run_test() {
     OqTest& t = ed.test;
+    ed.details = false;
+    ed.reportScroll = ui.anim(ui_id("oq_check_list"),1) = 0;
     if (app.docs) {
+        t.draft = ed.edit;
+        oq_test_queries(t);
+        for (OqCheck& check : t.checks) {
+            check.actual = check.expected;
+            check.reported = true;
+        }
         t.status = OQT_OK;
         t.seconds = 5.2;
         t.renderer = ed.edit.values[OQ_API] == 3 ? "OpenGL" : "Vulkan";
@@ -363,12 +445,54 @@ void run_test() {
     ui.request_frames();
 }
 
+void test_details(float x, float y, float w) {
+    Canvas& c = app.canvas;
+    const OqTest& t = ed.test;
+    RectF heading(x,y,w,S(30));
+    draw_text_in(c,F(FACE_BOLD,23),heading,"Startup values",th::text);
+    draw_text_in(c,F(FACE_MONO,15),heading,Str::fmt("%d / %d SETTINGS CONFIRMED",t.matched,t.effects).c(),
+                 t.matched == t.effects ? th::good : th::warn,ALIGN_RIGHT);
+    draw_text_in(c,F(FACE_BODY,16),heading.offset(0,S(28)),
+                 "These are client settings at startup. Effects and sample counts can change when a level loads.",th::textDim);
+    RectF columns(x,y+S(64),w-S(14),S(28));
+    auto labels = [&](RectF row, const char* label, const char* key, const char* requested, const char* actual, u32 ink) {
+        RectF name = row.cut_left(S(188));
+        name.cut_left(S(30));
+        draw_text_in(c,F(FACE_BOLD,16),name,label,ink);
+        draw_text_in(c,F(FACE_MONO,15),row.cut_left(S(385)),key,th::textDim);
+        draw_text_in(c,F(FACE_MONO,15),row.cut_left(S(142)),requested,th::text,ALIGN_CENTER);
+        Font* mono = F(FACE_MONO,15);
+        draw_text_in(c,mono,row,text_ellipsize(mono,actual,row.w-S(8)).c(),ink,ALIGN_CENTER);
+    };
+    labels(columns,"SETTING","CONSOLE VARIABLE","REQUESTED","REPORTED",th::textDim);
+    RectF view(x,y+S(98),w,S(340));
+    float top = ui_scroll_begin(ui_id("oq_check_list"),view,&ed.reportScroll,S(34.0f*t.checks.n));
+    int n = 0;
+    // Keep unresolved checks visible at the top, preserving order within a group.
+    for (int pass = 0; pass < 2; ++pass) for (const OqCheck& check : t.checks) {
+        if (check.matches() != (pass == 1)) continue;
+        RectF row(x,top+S(34.0f*n++),view.w-S(14),S(31));
+        if (row.b() < view.y || row.y > view.b()) continue;
+        u32 ink = pass ? th::good : th::warn;
+        c.fill_chamfer(row,S(4),pass ? rgba(19,27,23) : rgba(45,34,18));
+        ui_icon(pass ? IC_CHECK : IC_WARN,RectF(x+S(6),row.cy()-S(9),S(18),S(18)),ink);
+        labels(row,check.lightingMaster() ? "Lighting master" : OQ_OPTIONS[check.option].label,check.key.c(),check.expected.c(),check.reported ? check.actual.c() : "Missing",ink);
+    }
+    ui_scroll_end();
+}
+
 void test_panel(float x, float y, float w, const Str& block) {
     Canvas& c = app.canvas;
     OqTest& t = ed.test;
     bool idle = t.status == OQT_IDLE, running = t.status == OQT_RUNNING;
     bool ok = t.status == OQT_OK, warn = t.status == OQT_WARNING;
     bool result = ok || warn;
+    if (result && t.checks.n) {
+        if (ui_button(ui_id("oq_details"),RectF(x+w-S(528),y-S(66),S(168),S(36)),
+                      ed.details ? "Summary" : "View values",BTN_SECONDARY,true,ed.details ? IC_UNDO : IC_SEARCH))
+            ed.details = !ed.details;
+        if (ed.details) { test_details(x,y,w); return; }
+    }
     bool failed = t.status == OQT_FAILED;
     u32 ink = ok ? th::good : warn || failed ? th::warn : running ? th::info : th::accent;
     int glyph = ok ? IC_CHECK : warn || failed ? IC_WARN : running ? IC_REFRESH : IC_SHIELD;
@@ -398,11 +522,11 @@ void test_panel(float x, float y, float w, const Str& block) {
     int api = ed.edit.values[OQ_API];
     const char* requested = OQ_OPTIONS[OQ_API].choices[api];
     Str renderer = result ? t.renderer : Str(requested);
-    Str effects = result && t.effects ? Str::fmt("%d / %d confirmed",t.matched,t.effects) : Str(oq_look_name(ed.edit));
+    Str effects = result && t.effects ? Str::fmt("%d / %d confirmed",t.matched,t.effects) : oq_visual_name(ed.edit);
     Str packs = !count ? Str("Off") : result ? Str::fmt("%d / %d mounted",t.seen,count) : Str::fmt("%d selected",count);
     Str hardware = !result ? "Identify the active graphics API and GPU." : t.device.empty() ? "No GPU name reported" : t.device;
     Str look;
-    for (int i = OQ_SHADOWS; i < OQ_COUNT; ++i) {
+    for (int i = OQ_SHADOWS; i < OQ_ADVANCED; ++i) {
         int v = ed.edit.values[i];
         if (!v) continue;
         if (!look.empty()) look += "   /   ";
@@ -412,6 +536,9 @@ void test_panel(float x, float y, float w, const Str& block) {
         }
         look += OQ_OPTIONS[i].choices[v];
     }
+    int extra = 0;
+    for (int i = OQ_ADVANCED; i < OQ_COUNT; ++i) if (ed.edit.values[i]) ++extra;
+    if (extra) look += Str::fmt("%s%d advanced setting%s",look.empty() ? "" : "   /   ",extra,extra == 1 ? "" : "s");
     if (look.empty()) look = "No visual overrides to check.";
     const char* order = !count ? "The test runs without linked packs." :
         !result ? "Check that the engine finds each archive in your chosen order." :
@@ -464,6 +591,17 @@ void engine_end() {
     if (ed.test.process) oq_test_poll(ed.test,true);
 }
 
+// Shortcuts labelled openQ4 always show the modern controls, even
+// when retail is active. Only Apply commits the draft to app.oq.
+void open_oq_settings(OqPage page) {
+    open_tool(MODAL_ENGINE);
+    ed.edit.active = true;
+    if (page == OQ_PACK_PAGE && !ed.packTab) show_packs();
+    ed.packTab = page == OQ_PACK_PAGE;
+    ed.advanced = page == OQ_ADVANCED_PAGE;
+    ui.request_frames();
+}
+
 void engine_show_packs() { show_packs(); }
 
 void engine_begin() {
@@ -485,42 +623,57 @@ void engine_begin() {
 void draw_engine(const RectF& r) {
     for (int i = 0; i < ui.in.keys.n; i++) {
         const KeyEvent& k = ui.in.keys[i];
-        if (!k.down) continue;
+        if (!k.down || (k.lp & (1 << 30))) continue;
         if (k.vk == VK_ESCAPE) {
             if (ed.test.process) engine_end();
+            else if (ed.details) ed.details = false;
             else if (ed.testTab) ed.testTab = false;
             else if (ed.packTab) ed.packTab = false;
+            else if (ed.advanced) ed.advanced = false;
             else close_tool();
             return;
         }
         if (ed.testTab) continue;
+        if (!ed.packTab && ed.edit.active && k.vk == 'A' && !k.ctrl) {
+            ed.advanced = !ed.advanced;
+            ed.message.clear();
+            continue;
+        }
         if (ed.edit.active && !ed.packTab && k.vk == 'T' && !k.ctrl) { show_test(); continue; }
         if (k.vk == 'P' && !k.ctrl) {
             if (ed.packTab) ed.packTab = false;
             else show_packs();
         }
-        if (!ed.packTab && (k.vk == VK_LEFT || k.vk == VK_RIGHT)) {
+        if (!ed.packTab && !ed.advanced && (k.vk == VK_LEFT || k.vk == VK_RIGHT)) {
             ed.edit.active = k.vk == VK_RIGHT;
             ed.message.clear();
         }
     }
     Canvas& c = app.canvas;
     float x = r.x+S(28), y = r.y+S(80), w = r.w-S(56);
+    if (ed.edit.active && !ed.testTab && !ed.packTab && !ed.advanced &&
+        ui_button(ui_id("oq_advanced_tab"),RectF(r.r()-S(716),r.y+S(14),S(148),S(36)),
+                  "Advanced",BTN_SECONDARY,true,IC_GRAPHICS)) {
+        ed.advanced = true;
+        ed.message.clear();
+    }
     if (ed.edit.active && !ed.testTab && !ed.packTab &&
-        ui_button(ui_id("oq_test_tab"),RectF(r.r()-S(564),r.y+S(14),S(176),S(36)),
+        ui_button(ui_id("oq_test_tab"),RectF(r.r()-S(556),r.y+S(14),S(168),S(36)),
                   "Test setup",BTN_SECONDARY,true,IC_SHIELD)) show_test();
-    bool back = ed.packTab || ed.testTab;
-    Str tab = back ? Str("Back to engine") : ed.edit.packs.active() ?
+    bool back = ed.packTab || ed.testTab || ed.advanced;
+    Str tab = back ? Str(ed.advanced && (ed.packTab || ed.testTab) ? "Back to advanced" : "Back to engine") : ed.edit.packs.active() ?
               Str::fmt("Visual packs  /  %d",ed.edit.packs.ids.n) : Str("Visual packs");
     if (ui_button(ui_id("oq_pack_tab"),RectF(r.r()-S(376),r.y+S(14),S(218),S(36)),tab.c(),
                   ed.testTab && ed.test.status == OQT_OK ? BTN_PRIMARY : BTN_SECONDARY,
                   !ed.test.process,back ? IC_UNDO : IC_MODS)) {
-        if (ed.testTab) ed.testTab = false;
+        if (ed.testTab) ed.testTab = ed.details = false;
         else if (ed.packTab) ed.packTab = false;
+        else if (ed.advanced) ed.advanced = false;
         else show_packs();
     }
     const char* hint = 0;
     if (ed.packTab) pack_list(x,y,w);
+    else if (ed.advanced && !ed.testTab) hint = advanced_panel(x,y,w);
     else if (!ed.testTab) {
         RectF cards(x,y,w,S(74));
         card(cards.cut_left((w-S(14))/2),false);
@@ -532,12 +685,16 @@ void draw_engine(const RectF& r) {
         hint = visuals(x+S(330),y,w-S(330));
     }
     RectF foot(x,r.b()-S(68),w,S(40));
-    c.fill_rect(RectF(x,foot.y-S(13),w,1),th::lineStrong);
+    if (!ed.testTab) c.fill_rect(RectF(x,foot.y-S(13),w,1),th::lineStrong);
     bool modern = ed.edit.active;
     Str block;
     if (app.session.process || app.externalPlay) block = "Close the game before switching engines.";
     else if (modern && app.copy.thread) block = "Wait for the current pack to finish copying.";
     else if (modern && !app.docs && oq_unsupported()) block = oq_unsupported();
+    else if (modern && !ed.pkg.client && (ed.advanced || ed.packTab || ed.testTab))
+        block = "Return to Engine setup and browse to the folder containing " OQ_CLIENT ".";
+    else if (modern && ed.edit.dir.empty())
+        block = "Choose Get openQ4 for the full Windows x64 package. Extract it, then browse to the folder containing " OQ_CLIENT ".";
     else if (modern && !ed.pkg.ok()) block = ed.pkg.problem;
     else if (modern && !ed.gameProblem.empty()) block = ed.gameProblem;
     else if (modern) {
@@ -553,14 +710,18 @@ void draw_engine(const RectF& r) {
     foot.cut_right(S(12));
     if (ui_button(ui_id("oq_cancel"),foot.cut_right(S(100)),"Cancel",BTN_GHOST)) { close_tool(); return; }
     if (ui_button(ui_id("oq_apply"),apply,"Apply",BTN_PRIMARY,block.empty(),IC_CHECK)) {
-        if (!modern && !ed.pkg.ok()) ed.edit.dir = app.oq.dir;
-        app.oq = ed.edit;
-        app.oqNeedsSetup = false;
+        OqSettings next = ed.edit;
+        if (!modern && !ed.pkg.ok()) next.dir = app.oq.dir;
+        if (!app_apply_engine(next)) {
+            ed.message = "Could not save launcher.ini. Check the launcher data folder, then try Apply again. Your draft is still here.";
+            ui.request_frames();
+            return;
+        }
         close_tool();
-        if (app_save_options()) app_toast(modern ? "Play now starts openQ4." : "Play now starts retail Quake 4.",th::good);
+        app_toast(modern ? "Play now starts openQ4." : "Play now starts retail Quake 4.",th::good);
         return;
     }
-    Str msg = ed.message.empty() ? block : ed.message;
+    Str msg = block.empty() ? ed.message : block;
     if (msg.empty() && modern && !ed.voices)
         msg = "No main language archive found. Verify Quake 4's files if voices are silent. Numbered language patches need the original archive.";
     if (!msg.empty()) {
@@ -573,12 +734,15 @@ void draw_engine(const RectF& r) {
         draw_text_in(c,F(FACE_BOLD,17),foot.offset(0,-S(10)),modern ?
             "Visual packs for openQ4   /   Experimental" : "Retail selected   /   These choices only affect openQ4",th::text);
         draw_text_in(c,F(FACE_BODY,15),foot.offset(0,S(12)),
+            modern && !app.oq.active ? "Apply switches Play to openQ4 and saves this pack order." :
             "Turn packs off to compare without losing your order. Apply saves both screens.",th::textDim);
     } else {
-        Str title = modern ? Str::fmt("openQ4   /   %s   /   Separate settings and saves",oq_look_name(ed.edit)) :
+        Str title = modern ? Str::fmt("openQ4   /   %s   /   %s",oq_visual_name(ed.edit).c(),
+                             ed.advanced && !app.oq.active ? "Apply switches Play to openQ4" : "Separate settings and saves") :
                              Str("Play will start retail Quake 4.");
         draw_text_in(c,F(FACE_BOLD,17),foot.offset(0,-S(10)),title.c(),th::text);
         draw_text_in(c,F(FACE_BODY,15),foot.offset(0,S(12)),hint ? hint :
+            modern && !app.oq.active ? "Test setup checks your choices. Apply switches Play to openQ4." :
             modern ? "Choose In game to let openQ4 decide. Other choices apply at every launch." :
                      "Select the openQ4 card to switch engines and use these visuals.",th::textDim);
     }

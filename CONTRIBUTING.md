@@ -151,7 +151,7 @@ the still and recording with `python tools/docs/shots.py atmosphere lighting`.
 Engine tests use a synthetic openQ4 package to check layout, command
 arguments, startup files and switching back to retail. The tests never
 start openQ4. Use `--docs --modal engine` for a sample installation and
-`python tools/docs/shots.py home engine openq4 launcher switch-engine`
+`python tools/docs/shots.py home engine advanced openq4 diagnostics startup-values launcher switch-engine`
 for the stills and walkthrough. Use `--docs --modal visualpacks` for
 the pack list and `python tools/docs/shots.py visual-packs pack-order`
 to regenerate the priority example. On supported Windows systems, run

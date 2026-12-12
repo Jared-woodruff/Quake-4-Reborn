@@ -177,20 +177,32 @@ void draw_tool_links(float top, float width, float height) {
     Canvas& c = app.canvas;
     bool compact = width < S(200);
     float x = compact ? S(19) : S(25);
-    for (int i = 0; i < 2; i++) {
+    static const int icons[] = {IC_CHIP,IC_SEARCH,IC_PRESETS};
+    static const char* const labels[] = {"openQ4","Find","Presets"};
+    static const char* const keys[] = {"Ctrl E","Ctrl F","Ctrl P"};
+    for (int i = 0; i < COUNTOF(icons); i++) {
         RectF b(S(10), top + i * height, width - S(24), height - S(3));
         bool hov = ui.hover(b) && !ui.capturing && !ui.popupId;
         float a = ui.approach(ui_id("tools", i), 0, hov ? 1.0f : 0.0f, 16);
+        bool engine = i == 0;
+        u32 accent = app.oqNeedsSetup ? th::warn : th::accent;
+        if (engine) {
+            c.fill_chamfer_grad_v(b,S(6),col_alpha(accent,0.10f),col_alpha(accent,0.035f));
+            c.stroke_chamfer(b,S(6),1,col_alpha(accent,0.38f + 0.45f*a));
+        }
         if (a > 0) c.fill_chamfer(b, S(6), col_alpha(th::accent, 0.10f * a));
-        u32 col = col_lerp(th::textDim, th::accentHi, a);
-        ui_icon(i ? IC_PRESETS : IC_SEARCH, RectF(x, b.cy() - S(9), S(18), S(18)), col);
+        u32 col = col_lerp(engine ? th::text : th::textDim, th::accentHi, a);
+        ui_icon(icons[i], RectF(x, b.cy() - S(9), S(18), S(18)), engine ? accent : col);
         draw_text_in(c, F(FACE_BOLD, compact ? 15.0f : 16.0f), RectF(compact ? S(47) : S(60), b.y, S(74), b.h),
-                     i ? "Presets" : "Find", col, ALIGN_LEFT, S(0.4f));
+                     labels[i], col, ALIGN_LEFT, S(0.4f));
         draw_text_in(c, F(FACE_MONO, compact ? 12.0f : 13.0f), b.inset(S(8), 0),
-                     i ? "Ctrl P" : "Ctrl F", hov ? col : th::textFaint, ALIGN_RIGHT);
+                     keys[i], hov ? col : engine ? th::textDim : th::textFaint, ALIGN_RIGHT);
         if (hov) {
             ui.cursor = 1;
-            if (ui.in.pressed[0]) open_tool(i ? MODAL_PRESETS : MODAL_FIND);
+            if (ui.in.pressed[0]) {
+                if (engine) open_oq_settings();
+                else open_tool(i == 1 ? MODAL_FIND : MODAL_PRESETS);
+            }
         }
     }
 }
@@ -201,6 +213,7 @@ void draw_shortcuts(const RectF& r) {
         if (!k.down || (k.lp & (1 << 30))) continue;
         if (k.vk == VK_ESCAPE || k.vk == VK_F1) { close_tool(); return; }
         if (k.ctrl && (k.vk == 'F' || k.vk == 'K')) { open_tool(MODAL_FIND); return; }
+        if (k.ctrl && k.vk == 'E') { open_oq_settings(); return; }
         if (k.ctrl && k.vk == 'P') { open_tool(MODAL_PRESETS); return; }
     }
     Canvas& c = app.canvas;
@@ -235,6 +248,8 @@ void draw_shortcuts(const RectF& r) {
     footer = footer.cut_bottom(S(74));
     c.fill_rect(RectF(footer.x, footer.y, footer.w, 1), th::lineStrong);
     draw_text_in(c, F(FACE_BODY, 15), footer, "Esc   Close help", th::textDim);
+    if (ui_button(ui_id("help_oq"), RectF(footer.r() - S(492), footer.cy() - S(19), S(176), S(38)),
+                  "openQ4   Ctrl E", BTN_SECONDARY, true, IC_CHIP)) { open_oq_settings(); return; }
     if (ui_button(ui_id("help_preset"), RectF(footer.r() - S(304), footer.cy() - S(19), S(140), S(38)),
                   "Presets", BTN_SECONDARY, true, IC_PRESETS)) open_tool(MODAL_PRESETS);
     if (ui_button(ui_id("help_find"), RectF(footer.r() - S(152), footer.cy() - S(19), S(152), S(38)),

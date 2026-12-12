@@ -2,7 +2,7 @@
 
 # Play with openQ4
 
-**Quake 4 Reborn 1.3.0 · Windows x64 · Optional**
+**Quake 4 Reborn 1.4.0 · Windows x64 · Optional**
 
 Use your installed Quake 4 data with the [openQ4 engine](https://github.com/themuffinator/openQ4). You can switch back to the original game at any time. Reborn remembers your engine choice and keeps a separate openQ4 profile.
 
@@ -10,13 +10,15 @@ Use your installed Quake 4 data with the [openQ4 engine](https://github.com/them
 
 [Watch the switch from retail to openQ4](media/screens/switch-engine.gif)
 
+Choose **openQ4** below **Mods** or press **Ctrl+E**. Your current engine stays active until you choose **Apply**.
+
 ## Get to the menu
 
 1. Set up your copy of Quake 4 in Reborn. Leave the original game folder selected under **Launcher → Game Folder**.
 2. Install or extract the **full Windows x64** package from the [openQ4 0.15.0 release](https://github.com/themuffinator/openQ4/releases/tag/v0.15.0) in its own folder. The smaller update archive needs an existing installation. The client requires 64-bit Windows 7 or later.
-3. Open **Home → Game Engine** and select **openQ4**. If **Detect** misses it, use **Browse** to choose the folder containing `openQ4-client_x64.exe`. Choosing its `baseoq4` subfolder works too.
+3. Open **openQ4** in the sidebar. **Detect** checks your current folder first, then looks in common locations. If it misses your client, use **Browse** to choose the folder containing `openQ4-client_x64.exe`. Choosing its `baseoq4` subfolder works too.
 4. Leave everything on **In game** for the first launch. Choose **Apply**, then **Play openQ4**. Let openQ4 detect your hardware and choose your resolution in its Display menu.
-5. After quitting, open **Engine setup** on Home to try a different look. To go back, select **Quake 4 → Apply**. **Esc** discards any edits still in the dialog.
+5. After quitting, open **Engine setup** on Home to try a different look. To go back, select **Quake 4 → Apply**. **Esc** returns from a subpage. **Cancel** or **Esc** on the main screen discards the draft.
 
 The [openQ4 setup guide](https://github.com/themuffinator/openQ4/blob/v0.15.0/docs/user/getting-started.md) covers the engine's own installation and first run. Reborn doesn't download the engine or supply game files.
 
@@ -34,7 +36,9 @@ Select **openQ4**, choose a renderer, look or pack order, then open **Test setup
 
 The first OpenGL run can take a couple of minutes while shaders compile. **Stop test** or **Esc** stops the check. It times out after three minutes. **Show log** selects the latest `reborn-test.log` in the test profile. Review the file for personal paths before sharing it.
 
-**Back to engine** preserves your draft. Only **Apply** saves it. The check uses a small window with sound disabled and a separate profile under `checks\openQ4` in Reborn's data folder. It checks startup only. Use **Play openQ4** to judge image quality, sound and frame rate in a level.
+Choose **[View values](media/screens/startup-values.jpg)** after a test to compare requested and reported console variables. Missing or different values appear first. A setting with several variables, such as soft shadows, counts as confirmed only when every variable matches. **Summary** returns to the report.
+
+**Back to engine** or **Back to advanced** preserves your draft. Only **Apply** saves it. The check uses a small window with sound disabled and a separate profile under `checks\openQ4` in Reborn's data folder. It checks startup only. Use **Play openQ4** to judge image quality, sound and frame rate in a level.
 
 ## Choose a look
 
@@ -50,9 +54,30 @@ The two looks are Reborn shortcuts. They keep your selected renderer, resolution
 
 Try **Classic** for the crisp shadow outlines of the original game. **Enhanced** softens shadow edges and shades the corners where surfaces meet. If the view feels too bright, switch **Bloom** off. Try **OpenGL** if you have trouble starting with **Vulkan**.
 
-**In game** leaves an individual choice to openQ4. **Reset** clears all six launch overrides, including the renderer. Changes take effect after **Apply** on your next launch. The engine can remember values in its own config, so Reset won't restore an earlier config. See [openQ4's display settings](https://github.com/themuffinator/openQ4/blob/v0.15.0/docs/user/display-settings.md) for more ways to tune the result.
+**In game** leaves an individual choice to openQ4. **Reset** in Engine setup clears every visual override, including the renderer and any Advanced choices. Your pack selection stays in place. Changes take effect after **Apply** on your next launch. The engine can remember values in its own config, so Reset won't restore an earlier config. See [openQ4's display settings](https://github.com/themuffinator/openQ4/blob/v0.15.0/docs/user/display-settings.md) for more ways to tune the result.
 
 [![Home with Play openQ4, the selected renderer and the Enhanced look](media/screens/openq4.jpg)](media/screens/openq4.jpg)
+
+## Advanced visuals
+
+Open **openQ4 → Advanced** or press **Ctrl+E**, then **A**. Try **Enhanced** on the main screen first if you want shadowed light shafts. Choose a preset here, then use **Test setup → Run test** to check your choices before applying them.
+
+[![Advanced visuals with Cinematic selected](media/screens/advanced.jpg)](media/screens/advanced.jpg)
+
+| Choice | Balanced | Cinematic |
+| --- | --- | --- |
+| 3D render scale | 85% | 100% |
+| Temporal AA | Auto | On |
+| Reflections and bounce light | Off | On |
+| Volumetric lighting | Half resolution | Half resolution |
+
+Both presets use 50% temporal sharpening, 16x anisotropic filtering, light grids where available, tone mapping and soft particles. Both turn MSAA off and keep your main effects, renderer and FPS cap. **Reset** on this panel clears only the twelve Advanced choices, including the cap.
+
+- **Lighting** · The first three effects are experimental. Enabling any of them also enables openQ4's modern lighting switch. Choose **Soft maps** on the main screen so shadows can block light beams. Reflections and bounced light use what's visible on screen. [How the lighting works](https://github.com/themuffinator/openQ4/blob/v0.15.0/docs/user/advanced-screen-space-lighting.md)
+- **Sharpness** · Temporal AA takes priority over SMAA when active. **Auto** normally engages below native scale. Choose **On** for temporal smoothing at 100% or **Off** to use your SMAA choice. TAA sharpening only works while temporal AA is active.
+- **Performance** · Try **Render scale → Auto** to vary the 3D resolution between 70% and 100% while keeping menus sharp. **FPS cap** limits the game's frame rate independently of your monitor's refresh rate. [Temporal AA and scaling](https://github.com/themuffinator/openQ4/blob/v0.15.0/docs/user/temporal-presentation.md)
+
+The report checks startup values. Load a level to judge smoothness, lighting and the actual MSAA sample count. You can switch individual options back to **In game** at any time.
 
 ## Visual packs
 
@@ -65,10 +90,10 @@ Try a lighting pack or remastered textures with openQ4. The retail and openQ4 li
 [Watch the priority change](media/screens/pack-order.gif)
 
 1. Build a pack in [Atmosphere](player-guide.md#atmosphere) or [Remaster Textures](player-guide.md#remaster-textures), or add a texture pack to the Mods library.
-2. Open **Engine setup**, select **openQ4**, then choose **Visual packs**. The **P** key switches between the two screens. When openQ4 is selected you can also get there from **Mods**.
+2. Open **Engine setup**, select **openQ4**, then choose **Visual packs**. The **P** key switches between the two screens. You can also go straight there from **Mods → openQ4 packs**.
 3. Choose **Add** for each pack or part you want. Eligible archives contain only DDS or TGA images, plus an optional Reborn manifest. Packs with maps, scripts, material definitions or other file types stay out of this list of choices.
 4. Use the arrows to move a pack up or down. When two selected archives contain the same path, **the higher pack wins**. Hover over a row marked **overridden** to see a sample path and the winning pack. The check ignores case and slash direction. It compares the selected archives only. A **Partial check** means the index reached its memory limit or an archive couldn't be read.
-5. **Apply** saves both screens. Play openQ4 and load a map. For a comparison, turn off **Use visual packs** and launch again. **Remove** drops one selection. **Clear** drops all selections. Both keep your library files.
+5. **Apply** saves your settings and pack order. Play openQ4 and load a map. For a comparison, turn off **Use visual packs** and launch again. **Remove** drops one selection. **Clear** drops all selections. Both keep your library files.
 
 **What gets linked.** Reborn checks the archive list again at launch. It creates temporary hard links in `openQ4\visuals\baseoq4` under your Reborn data folder and points openQ4's `fs_cachepath` at `openQ4\visuals`. This avoids duplicating the original PK4s. The game may still generate cache files there. The size shown in the panel is the sum of the selected archives. Keep your library and cache on the same NTFS volume. Don't edit linked files during play, since each pair of names points to the same file.
 
@@ -98,9 +123,13 @@ We tested the full [openQ4 0.15.0 Windows x64 client](https://github.com/themuff
 | Live check | Vulkan | OpenGL |
 | --- | --- | --- |
 | Startup with Enhanced | Passed | Passed |
+| All 17 visual settings and two packs | Passed | Passed |
+| Balanced and Cinematic in `game/airdefense1` | Passed | Passed |
 | Effects HD and Atmosphere archives listed in order | Passed | Passed |
 | Load `game/airdefense1` and create an autosave | Passed | Passed |
 | Save and reload `game/airdefense2` with both packs enabled | Passed | Passed |
+
+In a 1280 × 720 window, the renderer reported an active volumetric pass for both presets. Balanced drew a 1088 × 612 scene, and Cinematic drew a 1280 × 720 scene with reflections and bounce light enabled.
 
 The opening cinematic prevents manual saves, so the manual save check uses the second map. The client exited cleanly after reloading on both renderers. The retail config and save files checked before and after these runs were unchanged.
 

@@ -41,8 +41,7 @@ static void load_options() {
     oq_read(i,app.oq);
 }
 
-bool app_save_options() {
-    Ini& i = app.ini;
+static bool store_options(Ini& i, const OqSettings& engine) {
     i.set_int("launcher", "policy", app.policy);
     i.set_int("launcher", "afterLaunch", app.afterLaunch);
     i.set_bool("launcher", "guardHook", app.guardHook);
@@ -52,7 +51,7 @@ bool app_save_options() {
     i.set_bool("launcher", "showAdvanced", app.showAdvanced);
     i.set_bool("display", "borderless", app.borderless);
     i.set("launcher", "extraArgs", app.extraArgs.c());
-    oq_write(i,app.oq);
+    oq_write(i,engine);
     i.set("remaster", "preset", rm_preset(app.rmPreset).key);
     i.set_int("remaster", "scale", app.rmScale);
     i.set_int("remaster", "style", app.rmStyle);
@@ -62,7 +61,21 @@ bool app_save_options() {
         i.set("game", "dir", app.inst.dir.c());
         i.set("game", "source", app.inst.source.c());
     }
-    bool failed = app_writes_allowed() && !i.save(q4r_paths().ini.c());
+    return !app_writes_allowed() || i.save(q4r_paths().ini.c());
+}
+
+// A failed Apply must keep the draft out of both Play and later autosaves.
+bool app_apply_engine(const OqSettings& draft) {
+    Ini pending = app.ini;
+    if (!store_options(pending,draft)) return false;
+    app.ini = mv(pending);
+    app.oq = draft;
+    app.optionsSaveFailed = app.oqNeedsSetup = false;
+    return true;
+}
+
+bool app_save_options() {
+    bool failed = !store_options(app.ini,app.oq);
     if (failed && !app.optionsSaveFailed && app.modal != MODAL_FIND)
         app_toast("Could not save launcher.ini. Check the launcher data folder.", th::bad);
     app.optionsSaveFailed = failed;
@@ -1200,6 +1213,7 @@ static void navigation_keys() {
         if (key.vk == VK_F1) { ui.in.keys[i].down = false; open_tool(MODAL_SHORTCUTS); return; }
         if (key.ctrl && key.vk == 'S') { save_shortcut(); return; }
         if (key.ctrl && (key.vk == 'F' || key.vk == 'K')) { open_tool(MODAL_FIND); return; }
+        if (key.ctrl && key.vk == 'E') { open_oq_settings(); return; }
         if (key.ctrl && key.vk == 'P') { open_tool(MODAL_PRESETS); return; }
         if (key.ctrl && (key.vk == 'Z' || key.vk == 'Y')) history_step(key.shift || key.vk == 'Y' ? 1 : -1);
         if (key.ctrl && key.vk == VK_TAB) app_go_to((app.page + (key.shift ? P_COUNT - 1 : 1)) % P_COUNT);
@@ -1333,7 +1347,11 @@ static void draw_nav() {
     nav_housing(r);
     bool compact = r.w < S(200);
     float y = r.y + S(22);
-    float ih = rt_min(S(51), (r.h - S(224)) / (float)P_COUNT);
+    // The openQ4 shortcut shares the tool area with Find and Presets.
+    // Leave the nine page numbers and Ctrl+Tab order unchanged.
+    float available = r.h - S(143);
+    float toolH = rt_min(S(44), available / (P_COUNT + 3));
+    float ih = rt_min(S(51), (available - 3*toolH) / P_COUNT);
     Font* f = F(FACE_BOLD, compact ? 16.0f : 17.0f);
     for (int i = 0; i < P_COUNT; i++) {
         if (i == P_DISPLAY || i == P_MODS) {
@@ -1347,8 +1365,7 @@ static void draw_nav() {
         }
         if (i == P_SETTINGS) {
             y = r.b() - ih - S(16);
-            float toolH = rt_min(ih, S(44));
-            draw_tool_links(y - S(25) - 2 * toolH, r.w, toolH);
+            draw_tool_links(y - S(25) - 3 * toolH, r.w, toolH);
             ui_stripes(RectF(S(24), y - S(16), r.w - S(52), S(7)), th::line);
         }
         RectF ir(S(10), y + S(3), r.w - S(24), ih - S(6));

@@ -32,6 +32,8 @@ void find_begin();
 void presets_begin();
 bool tool_modal();
 void engine_begin();
+enum OqPage { OQ_MAIN_PAGE, OQ_ADVANCED_PAGE, OQ_PACK_PAGE };
+void open_oq_settings(OqPage page = OQ_MAIN_PAGE);
 void engine_tick();
 void engine_end();
 void engine_show_packs();

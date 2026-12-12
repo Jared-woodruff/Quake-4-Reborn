@@ -219,6 +219,7 @@ bool app_import_from_game();
 void app_open_confirm(const char* title, const char* text, const char* ok, int action);
 bool app_title_hit(int x, int y);          // WM_NCHITTEST: inside the draggable title bar
 bool app_save_options();
+bool app_apply_engine(const OqSettings& draft);
 void app_report_apply(int mode);           // 0 = per-row choices, 1 = restore all, 2 = keep all
 void app_start_art_sync();                 // headless: decode the art on this thread
 void app_demo_report();                    // --demo-report: sample session report

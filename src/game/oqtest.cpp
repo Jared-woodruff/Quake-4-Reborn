@@ -5,17 +5,13 @@
 #include "core/sys.h"
 
 namespace {
-struct ExpectedCvar {
-    Str key, value;
-    int option;
-};
-
-void expected(const OqSettings& s, Vec<ExpectedCvar>& settings) {
+void expected(const OqSettings& s, Vec<OqCheck>& settings) {
+    settings.clear();
     // Derive comparisons from the same +set arguments used for Play.
     for (int i = OQ_SHADOWS; i < OQ_COUNT; ++i) {
         int v = s.values[i];
         if (v <= 0 || v >= OQ_OPTIONS[i].count) continue;
-        Str args = OQ_OPTIONS[i].args[v];
+        Str args = oq_option_args(s,i);
         int pos = 0;
         while ((pos = args.find(" +set ",pos)) >= 0) {
             pos += 6;
@@ -23,7 +19,7 @@ void expected(const OqSettings& s, Vec<ExpectedCvar>& settings) {
             if (space < 0) break;
             int end = args.find_char(' ',space+1);
             if (end < 0) end = args.len();
-            settings.push({args.sub(pos,space-pos),args.sub(space+1,end-space-1),i});
+            settings.push({i,args.sub(pos,space-pos),args.sub(space+1,end-space-1)});
             pos = end;
         }
     }
@@ -44,23 +40,34 @@ void archive(OqTest& t, const Str& line, Vec<u8>& found) {
 }
 } // namespace
 
+// openQ4 0.15.0 discards commands after the first 64. Batch only the
+// readbacks so a full draft still reaches the completion marker and quit.
+// All keys come from OQ_OPTIONS, never from user text or the client log.
+Str oq_test_queries(OqTest& t) {
+    expected(t.draft,t.checks);
+    Str script;
+    for (const OqCheck& item : t.checks) script += item.key + "\r\n";
+    return script;
+}
+
 Str oq_test_args(const OqTest& t) {
     Str args = " +set r_hiddenWindow 1 +set r_fullscreen 0 +set r_borderless 0"
                " +set r_windowWidth 960 +set r_windowHeight 540 +set win_viewlog 0 +set s_noSound 1"
                " +set logFile 2 +set logFileName reborn-test.log +gfxInfo +path";
-    Vec<ExpectedCvar> settings;
-    expected(t.draft,settings);
-    for (const ExpectedCvar& item : settings) args += " +" + item.key;
+    if (t.checks.n) args += " +exec " + t.token + ".cfg";
     return args + " +echo " + t.token + " +quit";
 }
 
 void oq_test_read(OqTest& t, const Str& log, DWORD code) {
-    Vec<ExpectedCvar> settings;
-    expected(t.draft,settings);
+    expected(t.draft,t.checks);
+    t.seen = t.effects = t.matched = 0;
+    t.initialized = t.completed = false;
+    t.ordered = true;
+    t.renderer.clear();
+    t.device.clear();
     Vec<u8> found;
     found.resize(t.paths.n);
     int need[OQ_COUNT] = {}, got[OQ_COUNT] = {};
-    for (const ExpectedCvar& s : settings) ++need[s.option];
     bool search = false;
     for (int pos = 0; pos < log.len();) {
         int end = log.find_char('\n',pos);
@@ -91,11 +98,25 @@ void oq_test_read(OqTest& t, const Str& log, DWORD code) {
         int close = line.find_char('"',split+6);
         if (close < 0) continue;
         Str value = line.sub(split+6,close-split-6);
-        for (ExpectedCvar& s : settings) {
-            if (!s.key.ieq(key.c())) continue;
-            if (s.value == value) ++got[s.option];
-            s.key.clear();
+        for (OqCheck& s : t.checks) {
+            if (s.reported || !s.key.ieq(key.c())) continue;
+            s.actual = value;
+            s.reported = true;
             break;
+        }
+    }
+    // Each enabled lighting effect depends on the same master, even though
+    // the launch command only needs to set and query it once.
+    for (const OqCheck& check : t.checks) {
+        if (check.lightingMaster()) {
+            for (int i = OQ_VOLUME; i <= OQ_BOUNCE; ++i) {
+                if (t.draft.values[i] < 2 || t.draft.values[i] >= OQ_OPTIONS[i].count) continue;
+                ++need[i];
+                if (check.matches()) ++got[i];
+            }
+        } else {
+            ++need[check.option];
+            if (check.matches()) ++got[check.option];
         }
     }
     Str missed;
@@ -151,6 +172,7 @@ void oq_test_poll(OqTest& t, bool stop) {
         t.note = "Could not confirm that the test closed. Close the client before trying again.";
         return;
     }
+    if (!t.queryPath.empty()) DeleteFileW(WBuf(t.queryPath));
     if (cancel) {
         if (stop) t.status = OQT_STOPPED;
         t.note = stop ? "Test stopped. Your choices are still here." :
