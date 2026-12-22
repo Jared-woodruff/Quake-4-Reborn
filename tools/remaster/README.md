@@ -32,10 +32,11 @@ copy of Quake 4. Don't commit them or attach them to issues.
 
 Textures the game halves with `downsize(...)` (every first-person weapon and
 many monsters) are rebuilt from the full-size art, so they come out at four
-times the size the game shows them. `gfx/lights/` images (the game keeps
-them uncompressed, and builds the first ones from the `.tga` whatever a pack
-holds) and `fonts/` (glyph pages that pair with metrics files) are left
-alone.
+times the size the game shows them. Three kinds of images are left alone:
+`gfx/lights/` (the game keeps them uncompressed, and builds the first ones
+from the `.tga` whatever a pack holds), `fonts/` (glyph pages that pair with
+metrics files), and four pictures that the menus size by their pixels: both
+scroll bars, their thumb and the slider's.
 
 ## What you need
 

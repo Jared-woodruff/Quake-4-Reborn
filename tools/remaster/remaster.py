@@ -36,7 +36,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # gfx/lights/: the game keeps light images uncompressed and builds the first ones from the
 # .tga whatever a pack holds (see quake4-notes.md); soft light shapes gain little.
 # fonts/: glyph pages pair with metrics files; leave them alone.
-DEFAULT_EXCLUDE = ["gfx/lights/*", "fonts/*"]
+# The menus draw scroll bars and slider thumbs as big as their images: enlarged ones would
+# be 2x or 4x too big. The launcher leaves out the same (q4remaster.cpp).
+DEFAULT_EXCLUDE = ["gfx/lights/*", "fonts/*", "gfx/guis/scrollbarv", "gfx/guis/scrollbarh",
+                   "gfx/guis/scrollbar_thumb", "gfx/guis/mainmenu/slider_bar"]
 BYTES_PER_PIXEL = {"DXT1": 0.5, "DXT5": 1.0, "RXGB": 1.0, "RGBA": 4.0}
 PACK_LIMIT = 1900 << 20    # the launcher refuses packs of 2 GB or more
 
@@ -336,7 +339,7 @@ def cmd_build(a):
         raise SystemExit("%d sources are not upscaled yet (e.g. %s): run upscale first." % (len(missing), missing[0]))
     jobs = sorted(doc["jobs"], key=lambda j: -j["size"][0] * j["size"][1])
     os.environ["MAGICK_THREAD_LIMIT"] = "1"
-    workers = a.jobs or max(1, (os.cpu_count() or 2) - 1)
+    workers = min(61, a.jobs or max(1, (os.cpu_count() or 2) - 1))     # Windows waits for 61 at most
     start, done, total, errors = time.time(), 0, 0, []
     with ProcessPoolExecutor(workers) as pool:
         futs = {pool.submit(build_one, j, a.work, a.fast): j["target"] for j in jobs}

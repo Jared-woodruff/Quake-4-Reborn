@@ -27,7 +27,7 @@ body:
     attributes:
       label: Launcher version
       description: It's in the title bar, next to the name.
-      placeholder: "1.0.0"
+      placeholder: "1.6.0"
     validations:
       required: true
   - type: dropdown
@@ -63,12 +63,22 @@ body:
         - Disc, patched to 1.4.2 or later
         - Disc, older patch
         - Something else
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Which engine did you play with?
+      description: The engine setup (Ctrl+E) shows it.
+      options:
+        - The original Quake 4
+        - openQ4
+        - Both
+        - It happens in the launcher, before the game starts
   - type: textarea
     id: log
     attributes:
       label: launcher.log
       description: |
-        Paste it from `%APPDATA%\Quake 4 Reborn`, or from the `Q4R-Data` folder next to the exe in portable mode. Paths in it can show your Windows user name; edit them out if you like.
+        Open it with **Launcher > Launcher Data > Open log** and paste it here. It is in `%APPDATA%\Quake 4 Reborn`, or in the `Q4R-Data` folder next to the exe in portable mode. Paths in it can show your Windows user name; edit them out if you like.
       render: text
   - type: checkboxes
     id: checks
