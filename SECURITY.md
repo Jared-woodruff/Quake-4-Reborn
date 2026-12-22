@@ -19,14 +19,17 @@ report is read.
 
 ## What's in scope
 
-The launcher reads files from the game folder (configs, `.pk4` archives and
-the images inside them), writes the game's config files, and starts
-`Quake4.exe` with command-line arguments. Things worth reporting include:
+| The launcher | Worth reporting |
+| :--- | :--- |
+| **Reads** configs, `.pk4` archives, images, saves and screenshots from the game folder | A file that crashes the launcher, or makes it read or write somewhere it shouldn't |
+| **Writes** the game's config and startup files | A setting, key binding or player name that sneaks extra commands into them, or onto the game's command line |
+| **Unpacks** mod ZIPs into the Quake 4 folder and packs into its own library | An archive that writes outside its own folder, gets a program past the checks or replaces protected settings |
+| **Imports** `.q4r` play profiles made by other people | A profile that runs a command, changes a file path or takes more than the settings it lists |
+| **Downloads** openQ4 builds and Real-ESRGAN, and asks GitHub about new versions | A download that is unpacked without matching its published SHA-256, or that comes from anywhere but its GitHub release |
+| **Starts** `Quake4.exe`, the openQ4 client and Real-ESRGAN | A way to make it start another program |
 
-- a config file, `.pk4` archive or image that crashes the launcher or makes
-  it read or write somewhere it shouldn't;
-- a setting value or key binding that sneaks extra commands into the game's
-  command line or config;
-- anything that makes the launcher read the game's CD key file.
+Anything that makes the launcher read the game's CD key file is worth
+reporting too. It never should.
 
-Bugs in Quake 4 itself are out of scope.
+Bugs in Quake 4, openQ4 and Real-ESRGAN themselves are out of scope. Please
+report those to their own projects.
