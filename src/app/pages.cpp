@@ -3,6 +3,7 @@
 // page lays itself out and draws every frame.
 #include "app/tools.h"
 #include "app/hub.h"
+#include "app/preview.h"
 #include "core/fs.h"
 #include "core/log.h"
 #include "core/pk4.h"
@@ -12,13 +13,14 @@
 static float S(float v) { return v * app.s; }
 static Font* F(int face, float sz, int weight = 0) { return font_get(face, f_iround(sz * app.s), weight); }
 
-static const float ROW_H = 52;
-static const float INTEL_W = 292;
+static const float ROW_H = 46;
+static const float ROW_H2 = 54;       // with a second line under the label
 
 // ============================================================ titles
 const char* page_title(int p) {
     switch (p) {
     case P_HOME: return "Home";
+    case P_HUB: return "Play Hub";
     case P_OPTIMIZE: return "Optimize";
     case P_DISPLAY: return "Display";
     case P_GRAPHICS: return "Graphics";
@@ -33,6 +35,7 @@ const char* page_title(int p) {
 
 const char* page_subtitle(int p) {
     switch (p) {
+    case P_HUB: return "Missions, saves, mods and everything around the game.";
     case P_OPTIMIZE: return "Review fixes and recommendations for your hardware.";
     case P_DISPLAY: return "Resolution, window mode, anti-aliasing and field of view.";
     case P_GRAPHICS: return "Texture quality, lighting, shadows and visual effects.";
@@ -45,30 +48,51 @@ const char* page_subtitle(int p) {
     return "";
 }
 
-static float page_header(const RectF& r, int p) {
-    Canvas& c = app.canvas;
-    Font* tf = F(FACE_DISPLAY, 25, FW_BOLD);
-    Str t = Str(page_title(p)).upper();
-    float w = draw_text(c, tf, r.x, r.y, t.c(), th::text, S(4));
-    float lineX = r.x + w + S(20);
-    bool visuals = p == P_DISPLAY || p == P_GRAPHICS;
-    bool packs = p == P_MODS;
-    float end = r.r();
-    if (visuals || packs) {
-        RectF button(r.r()-S(212),r.y-S(4),S(212),S(38));
-        if (ui_button(ui_id("oq_page",p),button,packs ? "openQ4 packs" : "openQ4 settings",
-                      BTN_SECONDARY,true,packs ? IC_MODS : IC_CHIP)) open_oq_settings(packs ? OQ_PACK_PAGE : OQ_MAIN_PAGE);
-        end = button.x-S(16);
+// The sections of the list on screen, as last frame laid them out: the tabs
+// under the page's title jump to them, and the lit one follows the scrolling.
+struct Mark { Str title; float y; };
+static Vec<Mark> g_marks, g_nextMarks;
+static int g_marksPage = -1;
+static float g_viewH = 0, g_contentH[P_COUNT];
+
+static void section_tabs(const RectF& r) {
+    float scroll = app.scroll[app.page], end = rt_max(0.0f, g_contentH[app.page] - g_viewH);
+    int on = 0;
+    const char* labels[16];
+    int n = rt_min(g_marks.n, (int)COUNTOF(labels));
+    for (int i = 0; i < n; i++) {
+        if (g_marks[i].y <= scroll + S(60)) on = i;
+        labels[i] = g_marks[i].title.c();
     }
-    c.fill_grad_h(RectF(lineX, r.y + S(15), end - lineX, 1), th::lineStrong, th::line);
-    if (!visuals && !packs)
-        ui_stripes(RectF(r.r() - S(72), r.y + S(10), S(72), S(10)), col_alpha(th::olive, 0.65f));
-    Font* sf = F(FACE_BODY, 17);
-    const char* subtitle = page_subtitle(p);
-    if (app.oq.active && p == P_DISPLAY) subtitle = "Retail display settings. Set openQ4 resolution and window mode in the game.";
-    if (app.oq.active && p == P_GRAPHICS) subtitle = "Retail graphics settings. Use openQ4 settings for the renderer, shadows and effects.";
-    draw_text(c, sf, r.x + S(1), r.y + S(34), text_ellipsize(sf, subtitle, r.w).c(), th::textDim);
-    return S(74);
+    // the last sections of a list can't reach the top: the bottom belongs to the one that was asked for
+    static int asked = -1, askedPage = -1;
+    if (askedPage != app.page) { asked = -1; askedPage = app.page; }
+    if (end > 0 && scroll >= end - 1) on = asked >= on && asked < n ? asked : n - 1;
+    int go = ui_tabs(ui_id("sections", app.page), r, labels, n, on);
+    if (go < 0) return;
+    ui.anim(ui_id("page_scroll", app.page), 1) = rt_clamp(g_marks[go].y - S(6), 0.0f, end);
+    asked = go;
+    ui.request_frames();
+}
+
+float page_heading(const RectF& r, int p, float keep) {
+    Font* tf = F(FACE_DISPLAY, 26, FW_BOLD);
+    Font* sf = F(FACE_BODY, 16);
+    float w = draw_text(app.canvas, tf, r.x, r.y - S(2), Str(page_title(p)).upper().c(), th::text, S(4));
+    float x = r.x + w + S(16), room = r.r() - keep - x;
+    if (room > S(120))
+        draw_text(app.canvas, sf, x, r.y - S(2) + tf->ascent - sf->ascent, text_ellipsize(sf, page_subtitle(p), room).c(), th::textFaint);
+    return S(37);
+}
+
+static float page_header(const RectF& r, int p) {
+    bool own = p == P_DISPLAY || p == P_GRAPHICS || p == P_MODS, packs = p == P_MODS;   // openQ4 has these too
+    page_heading(r, p, own ? S(200) : 0);
+    if (g_marksPage != p) { g_marks.clear(); g_marksPage = p; }
+    section_tabs(RectF(r.x, r.y + S(35), r.w, S(32)));
+    if (own && ui_button(ui_id("oq_page", p), RectF(r.r() - S(186), r.y - S(4), S(186), S(36)), packs ? "openQ4 packs" : "openQ4 settings",
+                         BTN_GHOST, true, packs ? IC_MODS : IC_CHIP)) open_oq_settings(packs ? OQ_PACK_PAGE : OQ_MAIN_PAGE);
+    return S(76);
 }
 
 // ============================================================ value labels
@@ -121,7 +145,7 @@ Str setting_value_label(const Setting& s, const char* v) {
         int i = color_index(v);
         return i >= 0 ? Str(XCOLORS[i].name) : Str(*v ? v : "-");
     }
-    default: return Str(*v ? v : "(empty)");
+    default: return *v ? str_from_acp(v) : Str("(empty)");   // a name is in the system code page, as the game reads it
     }
 }
 
@@ -135,14 +159,15 @@ static bool setting_differs(const Setting& st) {
     return !q4_value_eq(app.profile.value(st.id).c(), st.rec);
 }
 
-static void apply_recommended(const Setting& st) {
+static void set_recommended(const Setting& st) {
     if (!st.rec || !*st.rec) return;
-    if (st.kind == SK_BUNDLE) {
-        for (int i = 0; st.bundle[i].label; i++)
-            if (str_ieq(st.bundle[i].label, st.rec)) q4_bundle_apply(app.profile, st.bundle[i]);
-    } else {
-        app.profile.set(st.id, st.rec);
-    }
+    if (st.kind != SK_BUNDLE) { app.profile.set(st.id, st.rec); return; }
+    for (int i = 0; st.bundle[i].label; i++)
+        if (str_ieq(st.bundle[i].label, st.rec)) q4_bundle_apply(app.profile, st.bundle[i]);
+}
+
+static void apply_recommended(const Setting& st) {
+    set_recommended(st);
     app_mark_dirty(st.label);
 }
 
@@ -155,18 +180,40 @@ struct Flow {
 };
 
 static bool flow_visible(const Flow& f, float y, float h) { return y + h >= f.view.y - 2 && y <= f.view.b() + 2; }
-static float ctrl_width(const Flow& f) { return rt_clamp(f.w * 0.52f, S(250), S(380)); }
+static float ctrl_width(const Flow& f) { return rt_clamp(f.w * 0.46f, S(236), S(400)); }
 
-static void flow_section(Flow& f, const char* title) {
-    f.y += f.first ? S(12) : S(28);
+static void flow_section(Flow& f, const char* title, bool tab = true) {
+    f.y += f.first ? S(12) : S(26);
     f.first = false;
+    if (tab) { Mark m; m.title = Str(title).upper(); m.y = f.y - f.y0; g_nextMarks.push(m); }
     if (flow_visible(f, f.y, S(20))) ui_section(f.x + S(18), f.y, f.w - S(36), title);
     f.y += S(26);
 }
 
-static void set_intel_setting(const Setting* st) { app.intel = st; app.intelTitle.clear(); app.intelText.clear(); app.intelPack = -1; }
-static void set_intel_text(const char* title, const char* text) { app.intel = 0; app.intelTitle = title; app.intelText = text; app.intelPack = -1; }
-static void set_intel_pack(int i) { app.intel = 0; app.intelTitle.clear(); app.intelText.clear(); app.intelPack = i; }
+static void set_intel_setting(const Setting* st) { app.intel = st; app.intelTitle.clear(); app.intelText.clear(); app.intelView.clear(); app.intelPack = -1; }
+static void set_intel_text(const char* title, const char* text, const char* view = "") {
+    app.intel = 0;
+    app.intelTitle = title;
+    app.intelText = text;
+    app.intelView = view;
+    app.intelPack = -1;
+}
+// While the pointer heads for the panel it crosses other rows: they wait.
+static bool intel_locked() {
+    static float px = 0, py = 0, until = 0, at = -1;
+    if (at != ui.time) {
+        at = ui.time;
+        float dx = ui.in.mx - px, dy = f_abs(ui.in.my - py);
+        if (dx > S(1.0f) && dx > dy * 0.7f) until = ui.time + 0.20f;
+        else if (dy > S(1.0f)) until = 0;
+        px = ui.in.mx;
+        py = ui.in.my;
+    }
+    bool locked = !app.headless && ui.time < until && (app.intel || !app.intelTitle.empty() || app.intelPack >= 0);
+    if (locked) ui.request_frames();
+    return locked;
+}
+static void set_intel_pack(int i) { app.intel = 0; app.intelTitle.clear(); app.intelText.clear(); app.intelView.clear(); app.intelPack = i; }
 
 // Locate the row before off-screen culling, even on an unmeasured page.
 // The next frame clamps the position against the freshly measured list.
@@ -186,55 +233,58 @@ static RectF row_frame(Flow& f, float h, u32 id, const char* label, const char* 
     f.y += h;
     Canvas& c = app.canvas;
     bool found = app.findRow == id;
-    bool hov = app.findRow ? found : ui.hover(row);
+    bool hov = app.findRow ? found : ui.hover(row) || ui.has_key(row);
     if (found) {
         c.fill_chamfer(row.inset(S(2)), S(5), col_alpha(th::accent, 0.08f));
         c.stroke_chamfer(row.inset(S(2)), S(5), 1, col_alpha(th::accent, 0.48f));
     }
-    if (hovered) *hovered = hov;
+    float band = rt_min(h, S(hint ? ROW_H2 : ROW_H));
+    if (hovered) *hovered = hov && !intel_locked();
     float ht = ui.approach(id, 7, hov ? 1.0f : 0.0f, 12);
     if (ht > 0.01f) {
-        c.fill_grad_h(row, col_alpha(th::accent, 0.095f * ht), col_alpha(th::accent, 0.025f * ht));
-        c.fill_rect(RectF(row.x, row.y + S(12), S(2), rt_min(h, S(ROW_H)) - S(24)), col_alpha(th::accent, 0.9f * ht));
+        c.fill_grad_h(row, col_alpha(th::accent, 0.105f * ht), col_alpha(th::accent, 0.02f * ht));
+        float bar = (band - S(18)) * ht;
+        c.fill_rect(RectF(row.x, row.y + (band - bar) * 0.5f, S(2.5f), bar), col_alpha(th::accent, 0.95f * ht));
     }
-    float band = rt_min(h, S(ROW_H));
     Font* lf = F(FACE_BOLD, 17);
-    float lx = row.x + S(20);
+    float lx = row.x + S(20) + S(3) * ht;
     float ly = hint ? row.y + band * 0.5f - S(19) : row.y + band * 0.5f - (lf->ascent - lf->capHeight * 0.5f);
     float maxw = row.w - ctrlW - S(46);
     Str lab = text_ellipsize(lf, label, badge ? maxw - ui_badge_width(badge) - S(8) : maxw);
-    float tw = draw_text(c, lf, lx, ly, lab.c(), th::text);
+    float tw = draw_text(c, lf, lx, ly, lab.c(), col_lerp(rgba(224, 230, 216), th::text, ht));
     if (dot) c.fill_circle(row.x + S(10), ly + lf->ascent - lf->capHeight * 0.5f, S(2.6f), th::warn);
     if (badge) ui_badge(lx + tw + S(10), ly + lf->ascent - lf->capHeight * 0.5f - S(9), badge, badgeCol);
     if (hint) {
         Font* hf = F(FACE_BODY, 14);
-        draw_text(c, hf, lx, ly + S(23), text_ellipsize(hf, hint, maxw).c(), th::textFaint);
+        draw_text(c, hf, lx, ly + S(22), text_ellipsize(hf, hint, maxw).c(), th::textFaint);
     }
-    c.fill_rect(RectF(row.x + S(12), f_floor(row.b()) - 1, row.w - S(24), 1), rgba(255, 255, 255, 9));
-    if (ctrlH <= 0) ctrlH = S(34);
-    float cy = h > S(ROW_H) ? row.y + S(9) : row.y + (h - ctrlH) * 0.5f;
+    c.fill_rect(RectF(row.x + S(20), f_floor(row.b()) - 1, row.w - S(34), 1), rgba(255, 255, 255, 9));
+    if (ctrlH <= 0) ctrlH = S(32);
+    float cy = h > band + 1 ? row.y + S(9) : row.y + (h - ctrlH) * 0.5f;
     return RectF(row.r() - S(14) - ctrlW, cy, ctrlW, ctrlH);
 }
 
 static RectF option_row(Flow& f, const char* key, const char* label, const char* hint, const char* intel, float cw, float h = 0) {
-    if (h <= 0) h = S(ROW_H);
+    if (h <= 0) h = S(hint ? ROW_H2 : ROW_H);
     reveal_row(f, h, ui_id(key));
     if (!flow_visible(f, f.y, h)) { f.y += h; return RectF(); }
     bool hov;
     RectF ctrl = row_frame(f, h, ui_id(key), label, hint, false, 0, 0, cw, 0, &hov);
-    if (hov) set_intel_text(label, intel);
+    if (hov) set_intel_text(label, intel, key);
     return ctrl;
 }
 
+// Switches sit at the row's right edge, their state to the left of them.
+static RectF toggle_rect(const RectF& ctrl) { return RectF(ctrl.r() - S(46), ctrl.cy() - S(12), S(46), S(24)); }
 static void toggle_label(const RectF& t, bool on) {
-    draw_text_in(app.canvas, F(FACE_BOLD, 13), RectF(t.r() + S(12), t.y - S(6), S(60), t.h + S(12)), on ? "ON" : "OFF",
-                 on ? th::accentHi : th::textFaint, ALIGN_LEFT, S(1.2f));
+    draw_text_in(app.canvas, F(FACE_BOLD, 13), RectF(t.x - S(72), t.y - S(6), S(60), t.h + S(12)), on ? "ON" : "OFF",
+                 on ? th::accentHi : th::textFaint, ALIGN_RIGHT, S(1.2f));
 }
 
 static bool option_toggle(Flow& f, const char* key, const char* label, const char* hint, const char* intel, bool* v) {
-    RectF ctrl = option_row(f, key, label, hint, intel, ctrl_width(f));
+    RectF ctrl = option_row(f, key, label, hint, intel, S(130));
     if (ctrl.w <= 0) return false;
-    RectF t(ctrl.x, ctrl.cy() - S(12), S(46), S(24));
+    RectF t = toggle_rect(ctrl);
     bool ch = ui_toggle(ui_id(key, 1), t, v);
     toggle_label(t, *v);
     return ch;
@@ -257,7 +307,7 @@ static void setting_control(const Setting& st, const RectF& ctrl) {
     switch (st.kind) {
     case SK_TOGGLE: {
         bool on = q4_toggle_on(st, p);
-        RectF t(ctrl.x, ctrl.cy() - S(12), S(46), S(24));
+        RectF t = toggle_rect(ctrl);
         if (ui_toggle(id, t, &on)) { q4_toggle_set(st, p, on); app_mark_dirty(st.label); }
         toggle_label(t, on);
         break;
@@ -292,9 +342,9 @@ static void setting_control(const Setting& st, const RectF& ctrl) {
         break;
     }
     case SK_TEXT: {
-        Str v = p.value(st.id);
+        Str v = str_from_acp(p.value(st.id).c());   // the game reads its config in the system code page
         bool colors = str_eq(st.id, "ui_name");
-        if (ui_textbox(id, ctrl, &v, 40, colors, "")) { p.set(st.id, v.c()); app_mark_dirty(st.label, id); }
+        if (ui_textbox(id, ctrl, &v, 40, colors, "")) { p.set(st.id, str_to_acp(v.c()).c()); app_mark_dirty(st.label, id); }
         break;
     }
     case SK_BUNDLE: {
@@ -308,20 +358,19 @@ static void setting_control(const Setting& st, const RectF& ctrl) {
     case SK_COLOR: {
         int sel = color_index(p.value(st.id).c());
         float sz = S(24), gap = S(10);
-        float x = ctrl.x + S(4);
+        float x = ctrl.r() - S(4) - (sz + gap) * COUNTOF(XCOLORS) + gap;
         for (int i = 0; i < COUNTOF(XCOLORS); i++) {
             RectF sw(x, ctrl.cy() - sz * 0.5f, sz, sz);
             u32 sid = ui_id2(id, i);
-            bool hv = ui.hover(sw.inset(-S(4)));
-            if (hv) { ui.hotNext = sid; ui.cursor = 1; }
-            if (hv && ui.in.pressed[0] && sel != i) {
+            bool hv;
+            if (ui_hit(sid, sw.inset(-S(4)), &hv, true, 5) && sel != i) {
                 p.set(st.id, Str::fmt("%s 1", XCOLORS[i].value).c());
                 app_mark_dirty(st.label);
                 sel = i;
             }
             float ht = ui.approach(sid, 0, hv ? 1.0f : 0.0f, 14);
             if (sel == i) {
-                c.glow_rect(sw, S(9), col_alpha(XCOLORS[i].col, 0.5f));
+                c.glow_rect(sw.inset(S(2)), S(11), col_alpha(XCOLORS[i].col, 0.5f));
                 c.stroke_chamfer(sw.inset(-S(4)), S(6), S(1.5f), th::text, 0x5);
             } else if (ht > 0) {
                 c.stroke_chamfer(sw.inset(-S(4)), S(6), 1, col_alpha(th::lineStrong, ht), 0x5);
@@ -335,6 +384,25 @@ static void setting_control(const Setting& st, const RectF& ctrl) {
     }
 }
 
+// The recommended value, one click away while the pointer is on the row.
+static void best_chip(const Setting& st, const RectF& ctrl, float minX, bool over) {
+    float t = ui.approach(ui_id(st.id, 9), 0, over ? 1.0f : 0.0f, 14);
+    if (t < 0.02f) return;
+    Canvas& c = app.canvas;
+    Font* f = F(FACE_BOLD, 12);
+    Str text = Str("USE ") + (st.kind == SK_BUNDLE ? Str(st.rec) : setting_value_label(st, st.rec)).upper();
+    float w = text_width(f, text.c(), S(1)) + S(18), h = S(22);
+    RectF r(ctrl.x - w - S(12) + S(6) * (1 - t), ctrl.cy() - h * 0.5f, w, h);
+    if (r.x < minX) return;
+    u32 id = ui_id(st.id, 10);
+    bool hov, use = ui_hit(id, r, &hov, over, 5);
+    float ht = ui.approach(id, 0, hov ? 1.0f : 0.0f, 16);
+    c.fill_chamfer(r, S(5), col_alpha(th::warn, (0.13f + 0.75f * ht) * t), 0x5);
+    c.stroke_chamfer(r, S(5), 1, col_alpha(th::warn, 0.75f * t), 0x5);
+    draw_text_in(c, f, r, text.c(), col_alpha(col_lerp(th::warn, rgba(24, 16, 6), ht), t), ALIGN_CENTER, S(1));
+    if (use) apply_recommended(st);
+}
+
 static void setting_row(Flow& f, const Setting& st) {
     float h = S(ROW_H);
     reveal_row(f, h, ui_id(st.id));
@@ -342,9 +410,11 @@ static void setting_row(Flow& f, const Setting& st) {
     bool custom = st.kind == SK_BUNDLE && q4_bundle_match(app.profile, st.bundle) < 0;
     const char* badge = custom ? "Custom" : ((st.flags & SF_MP) ? "MP" : 0);
     u32 bc = custom ? th::warn : th::info;
-    bool hov;
-    RectF ctrl = row_frame(f, h, ui_id(st.id), st.label, 0, setting_differs(st), badge, bc, ctrl_width(f), 0, &hov);
+    RectF row(f.x + S(4), f.y, f.w - S(8), h);
+    bool hov, differs = setting_differs(st), over = ui.hover(row) || ui.has_key(row);
+    RectF ctrl = row_frame(f, h, ui_id(st.id), st.label, 0, differs, badge, bc, st.kind == SK_TOGGLE ? S(130) : ctrl_width(f), 0, &hov);
     if (hov) set_intel_setting(&st);
+    if (differs) best_chip(st, ctrl, f.x + S(24) + text_width(F(FACE_BOLD, 17), st.label) + (badge ? ui_badge_width(badge) + S(18) : S(12)), over);
     setting_control(st, ctrl);
 }
 
@@ -366,6 +436,14 @@ static void setting_groups(Flow& f, int pg, GroupHook after) {
     if (group && after) after(f, group);
 }
 
+// With openQ4 selected, this page still sets up the retail game.
+static bool note_box(float x, float& y, float w, int icon, u32 col, const char* text, u32 closeId = 0);
+static void retail_note(Flow& f, const char* where) {
+    if (!app.oq.active) return;
+    f.y += S(12);
+    note_box(f.x + S(18), f.y, f.w - S(36), IC_INFO, th::info, (Str("These settings are for retail Quake 4. openQ4 is selected: ") + where).c());
+}
+
 static void advanced_link(Flow& f, int pg) {
     int n = 0;
     for (int i = 0; i < Q4_SETTING_COUNT; i++)
@@ -384,15 +462,15 @@ static void advanced_link(Flow& f, int pg) {
 
 // ============================================================ page frame
 struct PageLayout { RectF list, side; bool hasSide = false; };
-static float g_contentH[P_COUNT];
 
 static PageLayout page_layout(const RectF& r, int page) {
     PageLayout L;
     RectF b = r;
     b.cut_top(page_header(r, page));
-    L.hasSide = b.w >= S(792);
+    L.hasSide = b.w >= S(760);
     if (L.hasSide) {
-        L.side = b.cut_right(rt_clamp(b.w - S(544), S(262), S(INTEL_W)));
+        // the picture grows with the window; the list keeps the width its rows need
+        L.side = b.cut_right(rt_clamp(b.w * 0.37f, S(270), S(660)));
         b.cut_right(S(14));
     }
     L.list = b;
@@ -408,6 +486,8 @@ static Flow list_begin(const PageLayout& L) {
     f.x = view.x + S(6);
     f.w = view.w - S(20);
     f.y = f.y0 = y0;
+    g_viewH = view.h;
+    g_nextMarks.clear();
     return f;
 }
 
@@ -415,6 +495,8 @@ static void list_end(Flow& f) {
     f.y += S(16);
     g_contentH[app.page] = f.y - f.y0;
     ui_scroll_end();
+    if (g_marks.n != g_nextMarks.n) ui.request_frames();
+    g_marks = mv(g_nextMarks);
 }
 
 // ============================================================ intel panel
@@ -429,7 +511,7 @@ static float wrap_draw(float x, float y, float w, const char* text, Font* f, u32
 }
 
 // With closeId, the box has a close button; returns true when it is clicked.
-static bool note_box(float x, float& y, float w, int icon, u32 col, const char* text, u32 closeId = 0) {
+static bool note_box(float x, float& y, float w, int icon, u32 col, const char* text, u32 closeId) {
     Canvas& c = app.canvas;
     Font* f = F(FACE_BODY, 15);
     Vec<Str> lines;
@@ -500,65 +582,162 @@ static void side_panel(const RectF& r, const char* title, int icon) {
     ui_stripes(RectF(head.r() - S(55), head.cy() - S(4), S(33), S(8)), th::lineStrong);
 }
 
+// What the panel shows while no row is pointed at.
+static const char* resting_view(int page) {
+    switch (page) {
+    case P_DISPLAY: return "all_screen";
+    case P_GRAPHICS: return "all";
+    case P_AUDIO: return "all_audio";
+    case P_CONTROLS: return "all_keys";
+    case P_GAMEPLAY: return "all_game";
+    case P_MODS: return "all_packs";
+    case P_SETTINGS: return "all_guard";
+    }
+    return "";
+}
+
+// Default, best and yours next to each other.
+static float value_cells(const Setting& st, float x, float y, float w) {
+    Canvas& c = app.canvas;
+    bool hasRec = st.rec && *st.rec;
+    Str def, rec = hasRec ? Str() : Str("Up to you"), yours;
+    if (st.kind == SK_BUNDLE) {
+        int m = q4_bundle_match(app.profile, st.bundle);
+        if (hasRec) rec = st.rec;
+        yours = m >= 0 ? Str(st.bundle[m].label) : Str("Custom");
+    } else {
+        def = setting_value_label(st, st.def);
+        if (hasRec) rec = setting_value_label(st, st.rec);
+        yours = setting_value_label(st, app.profile.value(st.id).c());
+    }
+    bool differs = setting_differs(st);
+    struct { const char* name; const Str* value; u32 col; } cell[3] = {
+        { "DEFAULT", &def, th::textDim }, { "BEST", &rec, hasRec ? th::good : th::textFaint }, { "YOURS", &yours, differs ? th::warn : th::text } };
+    int first = st.kind == SK_BUNDLE;          // several values: the game has no name for its own
+    float gap = S(6), cw = (w - gap * (2 - first)) / (3 - first), h = S(50);
+    Font* lab = F(FACE_BOLD, 12);
+    for (int i = first; i < 3; i++) {
+        RectF b(x + (i - first) * (cw + gap), y, cw, h);
+        c.fill_chamfer(b, S(6), i == 2 ? col_alpha(cell[i].col, 0.10f) : rgba(255, 255, 255, 9), 0x5);
+        c.stroke_chamfer(b, S(6), 1, i == 2 ? col_alpha(cell[i].col, 0.5f) : th::line, 0x5);
+        draw_text(c, lab, b.x + S(10), b.y + S(7), cell[i].name, th::textFaint, S(1.2f));
+        Font* vf = F(FACE_BOLD, 16);
+        if (text_width(vf, cell[i].value->c()) > cw - S(18)) vf = F(FACE_BOLD, 13);
+        draw_text(c, vf, b.x + S(10), b.b() - S(9) - vf->ascent, text_ellipsize(vf, cell[i].value->c(), cw - S(16)).c(), cell[i].col);
+    }
+    return y + h + S(12);
+}
+
+static float cost_meter(int perf, float x, float y, float w) {
+    static const char* const PERF[] = { "None", "Low", "Medium", "High" };
+    Canvas& c = app.canvas;
+    perf = rt_clamp(perf, 0, 3);
+    u32 col = perf <= 1 ? th::good : (perf == 2 ? th::warn : th::bad);
+    draw_text(c, F(FACE_BOLD, 12), x, y + S(2), "PERFORMANCE COST", th::textFaint, S(1.2f));
+    float bx = x + w - S(3 * 18 + 2 * 3);
+    for (int i = 0; i < 3; i++) c.fill_chamfer(RectF(bx + i * S(21), y + S(5), S(18), S(7)), S(2), i < perf ? col : rgba(255, 255, 255, 22), 0x5);
+    draw_text_in(c, F(FACE_BODY, 14), RectF(bx - S(90), y - S(3), S(80), S(24)), PERF[perf], th::textDim, ALIGN_RIGHT);
+    return y + S(28);
+}
+
+// A settings page at rest: what could be better on it, and one button for all of it.
+// Two lines on how things stand, for the pages that aren't settings.
+static float facts(float x, float y, float w) {
+    Canvas& c = app.canvas;
+    Font* f = F(FACE_BODY, 15);
+    auto line = [&](int icon, const Str& text, u32 col) {
+        ui_icon(icon, RectF(x, y + S(1), S(17), S(17)), col);
+        y = wrap_draw(x + S(28), y - S(1), w - S(28), text.c(), f, th::text, S(20), 2) + S(9);
+    };
+    c.fill_rect(RectF(x, y, w, 1), th::line);
+    y += S(14);
+    if (app.page == P_MODS) {
+        int on = 0;
+        u64 size = 0;
+        for (int i = 0; i < app.packs.packs.n; i++) if (app.packs.packs[i].enabled) { on++; size += app.packs.packs[i].size; }
+        if (app.packs.packs.n) line(IC_MODS, Str::fmt("%d of %d pack%s on, %s", on, app.packs.packs.n, app.packs.packs.n == 1 ? "" : "s", pack_size_text(size).c()), on ? th::good : th::textDim);
+        else line(IC_MODS, "No packs yet", th::textDim);
+        line(IC_SHIELD, "Your game folder isn't changed", th::good);
+        return y + S(4);
+    }
+    int cv = 0;
+    for (int i = 0; i < app.profile.cfg.e.n; i++) if (app.profile.cfg.e[i].kind == CfgEntry::CVAR) cv++;
+    Vec<KeyBind> b;
+    app.profile.binds(b);
+    line(IC_SHIELD, Str::fmt("%d settings and %d key bindings kept", cv, b.n), app.inst.ok ? th::good : th::textDim);
+    if (app.backupsLoaded && app.backups.n) line(IC_REFRESH, Str::fmt("%d config backup%s to go back to", app.backups.n, app.backups.n == 1 ? "" : "s"), th::good);
+    return y + S(4);
+}
+
+static float resting_body(float x, float y, float w) {
+    Canvas& c = app.canvas;
+    Font* body = F(FACE_BODY, 16);
+    static const char* const TITLE[P_COUNT] = { "", "", "", "Your picture", "Your picture", "Your sound", "Your keys", "Your view", "Your load order", "The settings guard" };
+    static const char* const TEXT[P_COUNT] = { "", "", "",
+        "This freight bay is drawn with the settings you have now. Point at a row to see the difference it makes.",
+        "This freight bay is drawn with the settings you have now. Point at a row to see the difference it makes.",
+        "Point at a row to see what it changes.",
+        "The keys and buttons that do something in Quake 4. Point at an action to find its key.",
+        "Point at a row to see what it changes on screen.",
+        "Where two change the same file, the one further up is used. Move packs with their arrows.",
+        "Quake 4 can lose or reset your settings. Reborn sends them along at every start and checks them when you quit." };
+    y = wrap_draw(x, y, w, TITLE[app.page], F(FACE_BOLD, 21), th::text, S(26), 2) + S(4);
+    y = wrap_draw(x, y, w, TEXT[app.page], body, th::textDim, S(21)) + S(16);
+    if (app.page == P_MODS || app.page == P_SETTINGS) return facts(x, y, w);
+    int pg = app.page - P_DISPLAY, n = 0;
+    Vec<const Setting*> list;
+    for (int i = 0; i < Q4_SETTING_COUNT; i++) {
+        const Setting& st = Q4_SETTINGS[i];
+        if (st.page == pg && !(st.flags & SF_HIDDEN) && setting_differs(st)) { n++; if (list.n < 4) list.push(&st); }
+    }
+    c.fill_rect(RectF(x, y, w, 1), th::line);
+    y += S(14);
+    if (!n) {
+        ui_icon(IC_CHECK, RectF(x, y, S(18), S(18)), th::good);
+        return wrap_draw(x + S(28), y - S(2), w - S(28), "Everything on this page is as recommended.", body, th::text, S(21)) + S(10);
+    }
+    draw_text(c, F(FACE_BOLD, 13), x, y, n == 1 ? "1 COULD BE BETTER" : Str::fmt("%d COULD BE BETTER", n).c(), th::warn, S(1.3f));
+    y += S(24);
+    for (int i = 0; i < list.n; i++) {
+        c.fill_circle(x + S(4), y + S(10), S(2.6f), th::warn);
+        Font* vf = F(FACE_BODY, 15);
+        Str rec = list[i]->kind == SK_BUNDLE ? Str(list[i]->rec) : setting_value_label(*list[i], list[i]->rec);
+        float rw = text_width(vf, rec.c());
+        draw_text(c, vf, x + S(14), y, text_ellipsize(vf, list[i]->label, w - rw - S(26)).c(), th::text);
+        draw_text_in(c, vf, RectF(x, y - S(2), w, S(24)), rec.c(), th::good, ALIGN_RIGHT);
+        y += S(23);
+    }
+    if (n > list.n) { draw_text(c, F(FACE_BODY, 14), x + S(14), y, Str::fmt("and %d more", n - list.n).c(), th::textFaint); y += S(22); }
+    y += S(8);
+    if (ui_button(ui_id("intel_rec_page"), RectF(x, y, w, S(40)), "Use all recommended", BTN_SECONDARY, true, IC_CHECK)) {
+        for (int i = 0; i < Q4_SETTING_COUNT; i++) {
+            const Setting& st = Q4_SETTINGS[i];
+            if (st.page == pg && !(st.flags & SF_HIDDEN) && setting_differs(st)) set_recommended(st);
+        }
+        app_mark_dirty(Str::fmt("%s: recommended settings", page_title(app.page)).c());
+    }
+    return y + S(52);
+}
+
 static float intel_body(float x, float y, float w) {
     Canvas& c = app.canvas;
-    if (app.page == P_MODS && !app.intel && app.intelTitle.empty() && app.intelPack >= 0 && app.intelPack < app.packs.packs.n) {
+    if (app.page == P_MODS && !app.intel && app.intelTitle.empty() && app.intelPack >= 0 && app.intelPack < app.packs.packs.n)
         return draw_pack_intel(x, y, w, app.intelPack);
-    }
     const Setting* st = app.intel;
-    Font* tf = F(FACE_BOLD, 22);
     Font* body = F(FACE_BODY, 16);
     if (!st && app.intelTitle.empty()) {
-        RectF target(x, y, w, S(122));
-        ui_grid(target, S(18), th::line);
-        ui_brackets(target, S(12), th::lineStrong);
-        c.stroke_circle(target.cx(), target.cy(), S(40), 1, th::lineStrong);
-        c.stroke_circle(target.cx(), target.cy(), S(33), 1, th::line);
-        ui_icon(IC_GAMEPLAY, RectF(target.cx() - S(23), target.cy() - S(23), S(46), S(46)), th::accent);
-        return wrap_draw(x, target.b() + S(22), w, app.page == P_MODS ? "Hover over a pack or mod to see its contents."
-                         : "Hover over a setting for details, recommendations and performance costs.", body, th::textDim, S(22));
+        return resting_body(x, y, w);
     }
-    const char* title = st ? st->label : app.intelTitle.c();
-    const char* desc = st ? st->desc : app.intelText.c();
-    y = wrap_draw(x, y, w, title, tf, th::text, S(26), 2);
-    y += S(6);
-    c.fill_rect(RectF(x, y, S(36), S(2)), th::accent);
-    y += S(14);
-    y = wrap_draw(x, y, w, desc, body, th::textDim, S(21));
-    if (!st) return y;
-    y += S(14);
-    Font* lab = F(FACE_BOLD, 12);
-    Font* val = F(FACE_MONO, 15);
-    auto kv = [&](const char* k, const Str& v, u32 col) {
-        draw_text(c, lab, x, y + S(2), k, th::textFaint, S(1.5f));
-        draw_text_in(c, val, RectF(x + S(120), y - S(4), w - S(120), S(24)), text_ellipsize(val, v.c(), w - S(124)).c(), col, ALIGN_RIGHT);
-        y += S(26);
-    };
-    Str def, rec, yours;
-    bool hasRec = st->rec && *st->rec;
-    if (st->kind == SK_BUNDLE) {
-        int m = q4_bundle_match(app.profile, st->bundle);
-        def = "-";
-        rec = hasRec ? Str(st->rec) : Str("Your choice");
-        yours = m >= 0 ? Str(st->bundle[m].label) : Str("Custom");
-    } else {
-        def = setting_value_label(*st, st->def);
-        rec = hasRec ? setting_value_label(*st, st->rec) : Str("Your choice");
-        yours = setting_value_label(*st, app.profile.value(st->id).c());
+    y = wrap_draw(x, y, w, st ? st->label : app.intelTitle.c(), F(FACE_BOLD, 21), th::text, S(25), 2) + S(4);
+    y = wrap_draw(x, y, w, st ? st->desc : app.intelText.c(), body, th::textDim, S(21));
+    if (!st) return y + S(8);
+    y = value_cells(*st, x, y + S(14), w);
+    if (st->perf) y = cost_meter(st->perf, x, y, w);
+    y += S(4);
+    if (setting_differs(*st)) {
+        if (ui_button(ui_id("intel_rec"), RectF(x, y, w, S(38)), "Use recommended", BTN_SECONDARY, true, IC_CHECK)) apply_recommended(*st);
+        y += S(50);
     }
-    bool differs = setting_differs(*st);
-    kv("QUAKE 4 DEFAULT", def, th::textDim);
-    kv("RECOMMENDED", rec, hasRec ? th::good : th::textDim);
-    kv("YOURS", yours, differs ? th::accentHi : th::text);
-    y += S(6);
-    draw_text(c, lab, x, y + S(2), w < S(248) ? "COST" : "PERFORMANCE COST", th::textFaint, S(1.2f));
-    static const char* const PERF[] = { "None", "Low", "Medium", "High" };
-    int perf = rt_clamp(st->perf, 0, 3);
-    u32 pc = perf <= 1 ? th::good : (perf == 2 ? th::warn : th::bad);
-    float bx = x + w - S(3 * 16 + 2 * 4);
-    for (int i = 0; i < 3; i++) c.fill_chamfer(RectF(bx + i * S(20), y + S(4), S(16), S(8)), S(2), i < perf ? pc : rgba(255, 255, 255, 22), 0x5);
-    draw_text_in(c, F(FACE_BODY, 14), RectF(x + S(100), y - S(4), bx - x - S(110), S(24)), PERF[perf], th::textDim, ALIGN_RIGHT);
-    y += S(34);
     if (st->flags & SF_NOARCHIVE)
         note_box(x, y, w, IC_INFO, th::info, "Quake 4 forgets this setting at every restart. The launcher passes it on the command line, so it sticks.");
     if (st->flags & SF_MP) note_box(x, y, w, IC_INFO, th::info, "Multiplayer only.");
@@ -568,10 +747,6 @@ static float intel_body(float x, float y, float w) {
             note_box(x, y, w, IC_INFO, th::info, "With this DDS pack, Quake 4 loads compressed textures and normal maps as on Medium.");
         else if (pack_any_dds(app.packs))
             note_box(x, y, w, IC_INFO, th::info, "This DDS pack uses precompressed textures, as on High.");
-    }
-    if (differs) {
-        if (ui_button(ui_id("intel_rec"), RectF(x, y, w, S(40)), "Use recommended", BTN_SECONDARY)) apply_recommended(*st);
-        y += S(50);
     }
     Font* mono = F(FACE_MONO, 13);
     Str cv;
@@ -583,7 +758,7 @@ static float intel_body(float x, float y, float w) {
         cv = Str::fmt("seta %s \"%s\"", st->id, app.profile.value(st->id).c());
     }
     c.fill_rect(RectF(x, y, w, 1), th::line);
-    draw_text(c, mono, x, y + S(10), text_ellipsize(mono, cv.c(), w).c(), th::textFaint);
+    draw_text(c, mono, x, y + S(9), text_ellipsize(mono, cv.c(), w).c(), th::textFaint);
     return y + S(32);
 }
 
@@ -592,13 +767,14 @@ static float intel_body(float x, float y, float w) {
 struct SideScroll {
     u32 last = 0;
     float pos = 0, height = 0;
-    float begin(const RectF& r, u32 id, u32 item) {
+    float begin(const RectF& r, u32 id, u32 item, float head) {
         if (last != item) {
             last = item;
             pos = height = ui.anim(id, 1) = 0;
         }
-        RectF view = r.inset(S(2), S(6));
-        view.cut_top(S(38));
+        RectF view = r.inset(S(2), 0);
+        view.cut_top(head);
+        view.cut_bottom(S(6));
         return ui_scroll_begin(id, view, &pos, height);
     }
     void end(float content) {
@@ -608,12 +784,24 @@ struct SideScroll {
 };
 
 void draw_intel_panel(const RectF& r) {
-    side_panel(r, "INTEL", IC_INFO);
+    Canvas& c = app.canvas;
+    bool rest = !app.intel && app.intelTitle.empty() && (app.page != P_MODS || app.intelPack < 0);
+    const char* view = app.intel ? app.intel->id : rest ? resting_view(app.page) : app.intelView.c();
     static SideScroll scroll;
+    float head = S(44);
+    if (preview_has(view)) {
+        // the picture runs to the panel's edges; the text scrolls below it
+        head = f_floor(rt_min((r.w - 2) * 9 / 16, r.h * 0.45f));
+        c.fill_chamfer(r, S(12), th::panel2, 0x4);
+        preview_draw(view, RectF(f_floor(r.x) + 1, f_floor(r.y) + 1, f_floor(r.w) - 2, head));
+        c.fill_rect(RectF(r.x + 1, r.y + 1 + head, r.w - 2, 1), th::lineStrong);
+        c.stroke_chamfer(r, S(12), 1, th::line, 0x4);
+        head += S(3);
+    } else side_panel(r, "INTEL", IC_INFO);
     u32 item = ui_id(app.intel ? app.intel->id : app.intelTitle.c(), app.intelPack + 1);
-    float start = scroll.begin(r, ui_id("intel_scroll"), item);
-    float pad = r.w < S(INTEL_W) ? S(16) : S(22);
-    float end = intel_body(r.x + pad, start + S(16), r.w - pad * 2);
+    float start = scroll.begin(r, ui_id("intel_scroll"), item, head);
+    float pad = r.w < S(300) ? S(15) : S(20);
+    float end = intel_body(r.x + pad, start + S(12), r.w - pad * 2);
     scroll.end(end - start);
 }
 
@@ -706,7 +894,7 @@ static void display_rows(Flow& f) {
     }
     // refresh rate
     ctrl = option_row(f, "disp_hz", "Refresh Rate", 0,
-        "Fullscreen only. Quake 4's game logic runs at 60 Hz, so 60, 120 or 240 Hz give the smoothest motion. "
+        "Fullscreen only. Quake 4's game logic runs at 60 Hz, so 60, 120 or 180 Hz give the smoothest motion. "
         "\"Desktop\" keeps whatever Windows uses.", cw);
     if (ctrl.w > 0) {
         if (d.mode != DM_FULLSCREEN) {
@@ -738,6 +926,7 @@ static void display_rows(Flow& f) {
 void page_display(const RectF& r) {
     PageLayout L = page_layout(r, P_DISPLAY);
     Flow f = list_begin(L);
+    retail_note(f, "set its resolution and window mode in the game.");
     display_rows(f);
     setting_groups(f, PG_DISPLAY, 0);
     advanced_link(f, PG_DISPLAY);
@@ -748,6 +937,7 @@ void page_display(const RectF& r) {
 // ============================================================ graphics / audio / gameplay
 struct XhairTile { Str name; Image img; Vec<u8> mask; int msz = 0; };
 static Vec<XhairTile> g_xh;
+static Str g_xhFrom;                 // the install they were read from
 static bool g_xhLoaded = false;
 
 static const char* const XH_NAMES[] = {
@@ -758,7 +948,11 @@ static const char* const XH_NAMES[] = {
 };
 
 static void load_crosshairs() {
+    Str from = app.inst.dir + "|" + app.gameLang;
+    if (g_xhLoaded && g_xhFrom == from) return;
     g_xhLoaded = true;
+    g_xhFrom = from;
+    g_xh.clear();
     if (!app.inst.ok || app.docs) return;   // --docs pictures show no game files
     Vec<Str> paks;
     q4_paks(app.inst, app.gameLang.c(), paks);   // newest first: later paks override
@@ -799,8 +993,24 @@ static void xhair_mask(XhairTile& t, int sz) {
     t.msz = sz;
 }
 
+bool draw_player_crosshair(const Profile& p, float cx, float cy, float size) {
+    load_crosshairs();
+    Str cur = p.ivalue("g_crosshairCustom") ? path_file(p.value("g_crosshairCustomFile").c()) : Str("crosshair_machinegun.tga");
+    int dot = cur.rfind_char('.'), sz = f_iround(size), at = -1;
+    if (dot > 0) cur.truncate(dot);
+    for (int i = 0; i < g_xh.n; i++) if (g_xh[i].name.ieq(cur.c())) at = i;
+    if (at < 0 || sz < 4) return false;
+    static XhairTile shown;            // the picker's tiles keep their own size
+    static Str from;
+    if (!shown.name.eq(g_xh[at].name.c()) || from != g_xhFrom) { shown = g_xh[at]; shown.msz = 0; from = g_xhFrom; }
+    xhair_mask(shown, sz);
+    int ci = color_index(p.value("g_crosshairColor").c());
+    app.canvas.mask(shown.mask.d, sz, sz, sz, f_iround(cx - sz * 0.5f), f_iround(cy - sz * 0.5f), ci >= 0 ? XCOLORS[ci].col : 0xFFFFFFFFu);
+    return true;
+}
+
 static void crosshair_picker(Flow& f) {
-    if (!g_xhLoaded) load_crosshairs();
+    load_crosshairs();
     if (!g_xh.n) return;
     float tile = S(46), gap = S(8);
     float areaW = f.w - S(8) - S(230) - S(14);
@@ -811,7 +1021,7 @@ static void crosshair_picker(Flow& f) {
     if (!flow_visible(f, f.y, h)) { f.y += h; return; }
     bool hov;
     RectF grid = row_frame(f, h, ui_id("xhair_pick"), "Crosshair Style", "Used when Custom Crosshair is on", false, 0, 0, gridW, gridH, &hov);
-    if (hov) set_intel_text("Crosshair Style", "The single crosshair used for every weapon when Custom Crosshair is on. Picking one here turns it on. The preview uses your crosshair colour.");
+    if (hov) set_intel_text("Crosshair Style", "The single crosshair used for every weapon when Custom Crosshair is on. Picking one here turns it on. The preview uses your crosshair colour.", "xhair_pick");
     Canvas& c = app.canvas;
     Profile& p = app.profile;
     bool customOn = p.ivalue("g_crosshairCustom") != 0;
@@ -825,10 +1035,8 @@ static void crosshair_picker(Flow& f) {
         XhairTile& t = g_xh[i];
         RectF tr(grid.x + (i % per) * (tile + gap), grid.y + (i / per) * (tile + gap), tile, tile);
         u32 id = ui_id("xhair", i);
-        bool hv = ui.hover(tr);
-        if (hv) { ui.hotNext = id; ui.cursor = 1; }
-        bool sel = customOn && cur.ieq(t.name.c());
-        if (hv && ui.in.pressed[0]) {
+        bool hv, sel = customOn && cur.ieq(t.name.c());
+        if (ui_hit(id, tr, &hv, true, 5)) {
             p.set("g_crosshairCustomFile", Str::fmt("gfx/guis/crosshairs/%s.tga", t.name.c()).c());
             p.set("g_crosshairCustom", "1");
             app_mark_dirty("Crosshair Style");
@@ -868,7 +1076,7 @@ static void atmosphere_row(Flow& f) {
     if (ctrl.w <= 0) return;
     if (known) {
         bool on = app.packs.packs[idx].enabled;
-        RectF t(ctrl.x,ctrl.cy()-S(12),S(46),S(24));
+        RectF t = toggle_rect(ctrl);
         if (ui_toggle(ui_id("light_on"),t,&on)) {
             Str err;
             LightMix saved;
@@ -881,7 +1089,7 @@ static void atmosphere_row(Flow& f) {
             else app_toast(on ? "Atmosphere enabled for retail Quake 4." : "Atmosphere disabled for retail Quake 4.",th::good);
         }
         toggle_label(t,app.packs.packs[idx].enabled);
-        ctrl.cut_left(S(94));
+        ctrl.cut_right(S(94));
     }
     if (ui_button(ui_id("light_editor"), ctrl, "Edit lighting", BTN_SECONDARY, app.inst.ok || app.docs, IC_GRAPHICS))
         open_tool(MODAL_ATMOSPHERE);
@@ -895,6 +1103,7 @@ void page_settings_generic(const RectF& r, int page) {
     PageLayout L = page_layout(r, page);
     Flow f = list_begin(L);
     int pg = page == P_GRAPHICS ? PG_GRAPHICS : (page == P_AUDIO ? PG_AUDIO : PG_GAMEPLAY);
+    if (page == P_GRAPHICS) retail_note(f, "its renderer, shadows and effects are under openQ4 settings.");
     setting_groups(f, pg, page == P_GAMEPLAY ? gameplay_hook : page == P_GRAPHICS ? graphics_hook : 0);
     advanced_link(f, pg);
     list_end(f);
@@ -915,17 +1124,17 @@ static void rebind(const char* cmd, const char* oldKey, const Str& captured) {
     Str oldK = oldKey ? Str(oldKey) : Str();
     if (captured.empty()) {
         if (oldK.empty()) return;
-        for (int i = b.n - 1; i >= 0; i--) if (b[i].key.ieq(oldK.c()) && b[i].cmd.ieq(cmd)) b.remove(i);
+        for (int i = b.n - 1; i >= 0; i--) if (q4_key_eq(b[i].key.c(), oldK.c()) && b[i].cmd.ieq(cmd)) b.remove(i);
     } else {
         const char* canon = q4_key_canonical(captured.c());
         Str key = canon ? Str(canon) : captured;
-        if (!oldK.empty() && key.ieq(oldK.c())) return;
+        if (!oldK.empty() && q4_key_eq(key.c(), oldK.c())) return;
         Str prevCmd;
         for (int i = b.n - 1; i >= 0; i--)
-            if (b[i].key.ieq(key.c())) { if (!b[i].cmd.ieq(cmd)) prevCmd = b[i].cmd; b.remove(i); }
+            if (q4_key_eq(b[i].key.c(), key.c())) { if (!b[i].cmd.ieq(cmd)) prevCmd = b[i].cmd; b.remove(i); }
         int at = -1;
         if (!oldK.empty())
-            for (int i = 0; i < b.n; i++) if (b[i].key.ieq(oldK.c()) && b[i].cmd.ieq(cmd)) { at = i; break; }
+            for (int i = 0; i < b.n; i++) if (q4_key_eq(b[i].key.c(), oldK.c()) && b[i].cmd.ieq(cmd)) { at = i; break; }
         if (at >= 0) b[at].key = key;
         else {
             int last = -1;
@@ -945,11 +1154,11 @@ static void rebind(const char* cmd, const char* oldKey, const Str& captured) {
 
 static void invert_row(Flow& f) {
     RectF ctrl = option_row(f, "m_invert", "Invert Mouse", 0,
-        "Pushing the mouse forward looks down, like a flight stick. Quake 4 stores this as a negative m_pitch.", ctrl_width(f));
+        "Pushing the mouse forward looks down, like a flight stick. Quake 4 stores this as a negative m_pitch.", S(130));
     if (ctrl.w <= 0) return;
     float pitch = app.profile.fvalue("m_pitch");
     bool on = pitch < 0;
-    RectF t(ctrl.x, ctrl.cy() - S(12), S(46), S(24));
+    RectF t = toggle_rect(ctrl);
     if (ui_toggle(ui_id("m_invert_t"), t, &on)) {
         float a = f_abs(pitch);
         if (a < 1e-4f) a = 0.022f;
@@ -972,8 +1181,10 @@ static void binds_rows(Flow& f) {
     if (flow_visible(f, f.y, h)) {
         RectF row(f.x + S(4), f.y, f.w - S(8), h);
         Font* hf = F(FACE_BODY, 15);
-        draw_text_in(app.canvas, hf, RectF(row.x + S(20), row.y, row.w - S(260), h),
-                     "Click a slot, then press a key or mouse button. Right-click clears it.", th::textDim);
+        Vec<Str> help;
+        text_wrap(hf, "Click a slot, press a key or button. Right-click clears it.", row.w - S(280), help);
+        for (int i = 0; i < help.n && i < 2; i++)
+            draw_text_in(app.canvas, hf, RectF(row.x + S(20), row.y + S(19) * (i - (rt_min(help.n, 2) - 1) * 0.5f), row.w - S(280), h), help[i].c(), th::textDim);
         RectF br(row.r() - S(14) - S(220), row.y + (h - S(34)) * 0.5f, S(220), S(34));
         if (ui_button(ui_id("binds_reset"), br, "Reset to defaults", BTN_SECONDARY, app.defaultBinds.n > 0))
             app_open_confirm("Reset key bindings", "Replace all your key bindings with the Quake 4 defaults? Your other settings are not touched.", "Reset bindings", CONFIRM_RESET_BINDS);
@@ -981,26 +1192,26 @@ static void binds_rows(Flow& f) {
     f.y += h;
     float slotW = rt_min(S(150), (f.w - S(300)) * 0.5f), gap = S(10);
     for (int g = 0; g < AG_COUNT; g++) {
-        flow_section(f, Q4_ACTION_GROUPS[g]);
+        flow_section(f, Q4_ACTION_GROUPS[g], false);
         for (int i = 0; i < Q4_ACTION_COUNT; i++) {
             const Q4Action& a = Q4_ACTIONS[i];
             if (a.group != g) continue;
-            float rh = S(46);
+            float rh = S(42);
             reveal_row(f, rh, ui_id(a.cmd, 50));
             if (!flow_visible(f, f.y, rh)) { f.y += rh; continue; }
-            const char* keys[2] = { 0, 0 };
+            Str keys[2];                 // copies: a new key replaces the list
             int nk = 0;
-            for (int k = 0; k < binds.n && nk < 2; k++) if (binds[k].cmd.ieq(a.cmd)) keys[nk++] = binds[k].key.c();
+            for (int k = 0; k < binds.n && nk < 2; k++) if (binds[k].cmd.ieq(a.cmd)) keys[nk++] = binds[k].key;
             u32 id = ui_id(a.cmd, 50);
             bool hov;
-            RectF ctrl = row_frame(f, rh, id, a.label, 0, false, 0, 0, slotW * 2 + gap, S(32), &hov);
-            if (hov) set_intel_text(a.label, Str::fmt("Console command: %s", a.cmd).c());
+            RectF ctrl = row_frame(f, rh, id, a.label, 0, false, 0, 0, slotW * 2 + gap, S(30), &hov);
+            if (hov) set_intel_text(a.label, Str::fmt("Console command: %s", a.cmd).c(), Str::fmt("bind:%s", a.cmd).c());
             for (int s = 0; s < 2; s++) {
                 RectF kr(ctrl.x + s * (slotW + gap), ctrl.y, slotW, ctrl.h);
-                Str disp = keys[s] ? q4_key_display(keys[s]) : Str();
+                Str disp = keys[s].empty() ? Str() : q4_key_display(keys[s].c());
                 Str out;
                 if (ui_keyslot(ui_id2(id, 100 + s), kr, disp.c(), out)) {
-                    rebind(a.cmd, keys[s], out);
+                    rebind(a.cmd, keys[s].c(), out);
                     app.profile.binds(binds);
                 }
             }
@@ -1036,7 +1247,7 @@ void page_controls(const RectF& r) {
 
 // ============================================================ optimize
 // What max out sets: "1920 x 1080 . 120 Hz . 8x AA . Ultra textures".
-static Str max_line(const MaxPlan& m) {
+Str max_summary(const MaxPlan& m) {
     const char* dot = "  \xC2\xB7  ";
     Str s = Str::fmt("%d \xC3\x97 %d", m.display.w, m.display.h);
     if (m.hz > 0) s += Str::fmt("%s%d Hz", dot, m.hz);
@@ -1046,292 +1257,180 @@ static Str max_line(const MaxPlan& m) {
 }
 
 static u32 sev_col(int s) { return s >= 2 ? th::bad : (s == 1 ? th::warn : th::info); }
-static const char* sev_name(int s) { return s >= 2 ? "Problem" : (s == 1 ? "Recommended" : "Tip"); }
 
 static void fix_issue(const Issue& is) {
     q4_apply_fix(app.profile, is);
     app_mark_dirty(is.title.c());
-    app_toast(Str::fmt("Fixed: %s", is.title.c()).c(), th::good);
+    app_toast(Str::fmt("Fixed: %s", is.title.c()).c(), th::good, true);
 }
 
 static void system_card(const RectF& r) {
     Canvas& c = app.canvas;
     side_panel(r, "THIS PC", IC_CHIP);
-    float x = r.x + S(24), w = r.w - S(48);
+    float x = r.x + S(20), w = r.w - S(40);
     static SideScroll scroll;
-    float start = scroll.begin(r, ui_id("system_scroll"), 0);
-    float y = start + S(12);
+    float start = scroll.begin(r, ui_id("system_scroll"), 0, S(44));
+    float y = start + S(10);
     Font* lab = F(FACE_BOLD, 12);
     Font* val = F(FACE_BODY, 16);
-    auto row = [&](const char* k, const Str& v, u32 col) {
-        draw_text(c, lab, x, y, k, th::textFaint, S(1.5f));
-        y += S(16);
-        y = wrap_draw(x, y, w, v.c(), val, col, S(20), 2);
-        y += S(8);
+    auto row = [&](int icon, const char* k, const Str& v, u32 col = th::text, const Str& more = Str()) {
+        float y0 = y;
+        c.fill_chamfer(RectF(x, y + S(3), S(30), S(30)), S(6), rgba(255, 255, 255, 10), 0x5);
+        ui_icon(icon, RectF(x + S(7), y + S(10), S(16), S(16)), col == th::text ? th::accent : col);
+        draw_text(c, lab, x + S(42), y, k, th::textFaint, S(1.4f));
+        y = wrap_draw(x + S(42), y + S(15), w - S(42), v.c(), val, col, S(19), 2);
+        if (!more.empty()) y = wrap_draw(x + S(42), y, w - S(42), more.c(), F(FACE_BODY, 14.5f), th::textDim, S(18), 2);
+        y = rt_max(y, y0 + S(36)) + S(11);
     };
-    const OsInfo& os = app_os();
-    row("WINDOWS", os.name, th::text);
-    const CpuRamInfo& cr = app_cpu_ram();
-    row("PROCESSOR", Str::fmt("%s (%d threads)", cr.cpu.c(), cr.cores), th::text);
-    row("MEMORY", Str::fmt("%d GB", (cr.ramMB + 512) / 1024), th::text);
     const GpuInfo& g = app.sys.gpu;
-    if (app.gpuProbing) row("GRAPHICS", Str("Detecting..."), th::textDim);
+    if (app.gpuProbing) row(IC_GRAPHICS, "GRAPHICS", Str("Detecting..."), th::textDim);
     else if (app.sys.gpuKnown) {
-        row("GRAPHICS", g.renderer.empty() ? g.adapter : g.renderer, th::text);
         Vec<Str> vt;
         q4_tokenize(g.version.c(), vt);
-        Str vram = g.vramMB >= 1024 ? Str::fmt("%d GB", (g.vramMB + 512) / 1024) : (g.vramMB > 0 ? Str::fmt("%d MB", g.vramMB) : Str("unknown"));
-        row("VIDEO MEMORY  /  OPENGL", Str::fmt("%s  /  %s", vram.c(), vt.n ? vt[0].c() : "?"), th::text);
+        Str vram = g.vramMB >= 1024 ? Str::fmt("%d GB", (g.vramMB + 512) / 1024) : (g.vramMB > 0 ? Str::fmt("%d MB", g.vramMB) : Str("Unknown memory"));
         int msaa = q4_max_msaa(app.sys);
-        row("HARDWARE LIMITS", Str::fmt("%dx MSAA, %dx anisotropic", msaa > 0 ? msaa : 0, g.maxAniso), th::text);
-    } else row("GRAPHICS", g.adapter.empty() ? Str("Unknown") : g.adapter, th::text);
+        Str name = g.renderer.empty() ? g.adapter : g.renderer;
+        int cut = name.find("/PCIe");               // the driver's bus and CPU notes say nothing here
+        if (cut > 0) name.truncate(cut);
+        row(IC_GRAPHICS, "GRAPHICS", name, th::text,
+            Str::fmt("%s  \xC2\xB7  OpenGL %s  \xC2\xB7  up to %dx MSAA, %dx AF", vram.c(), vt.n ? vt[0].c() : "?", msaa > 0 ? msaa : 0, g.maxAniso));
+    } else row(IC_GRAPHICS, "GRAPHICS", g.adapter.empty() ? Str("Unknown") : g.adapter);
+    const CpuRamInfo& cr = app_cpu_ram();
+    row(IC_CHIP, "PROCESSOR", cr.cpu, th::text, Str::fmt("%d threads  \xC2\xB7  %d GB memory", cr.cores, (cr.ramMB + 512) / 1024));
     const DisplayMode& d = app.sys.desktop;
-    row("DESKTOP", Str::fmt("%d \xC3\x97 %d at %d Hz", d.w, d.h, d.hz), th::text);
-    if (app.inst.ok) {
-        row("QUAKE 4", Str::fmt("%s %s", app.inst.version.empty() ? "version unknown" : app.inst.version.c(), app.inst.source.c()), th::text);
-        row("OPENAL", Str(app.sys.openal ? "Installed" : "Not found"), app.sys.openal ? th::text : th::warn);
-    }
+    row(IC_MONITOR, "SCREEN", Str::fmt("%d \xC3\x97 %d at %d Hz", d.w, d.h, d.hz));
+    row(IC_DISPLAY, "WINDOWS", app_os().name);
+    if (app.inst.ok)
+        row(IC_PLAY, "QUAKE 4", (app.inst.source.ieq("Manual") ? Str("Version") : app.inst.source) + " " + (app.inst.version.empty() ? Str("unknown") : app.inst.version),
+            app.sys.openal ? th::text : th::warn, app.sys.openal ? Str("OpenAL installed") : Str("OpenAL not found"));
     scroll.end(y - start);
+}
+
+// One arc for each thing found since the page was opened, worst first. A fixed
+// one turns green; when all are, the ring closes around a check mark.
+static void draw_ring(float x, float y, float rad, const int counts[3], int solved) {
+    Canvas& c = app.canvas;
+    int left = counts[1] + counts[2], total = left + solved;
+    float th_ = S(8), a0 = -PI_F / 2;
+    c.fill_circle(x, y, rad + S(5), rgba(6, 9, 8, 150));
+    static float shown[32];
+    int segs = rt_clamp(total, 1, COUNTOF(shown));
+    float gap = segs > 1 ? 0.085f : 0, each = 2 * PI_F / segs;
+    for (int i = 0; i < segs; i++) {
+        // fixed ones first, then recommended, then problems
+        bool done = i < solved || !total;
+        u32 col = i < solved + counts[1] ? th::warn : th::bad;
+        shown[i] = app.animations && !app.headless ? f_approach(shown[i], done ? 1.0f : 0.0f, 5.0f / (1 + i * 0.5f), ui.dt) : done ? 1.0f : 0.0f;
+        if (f_abs(shown[i] - (done ? 1.0f : 0.0f)) > 0.01f) ui.request_frames();
+        float s0 = a0 + each * i + gap * 0.5f, s1 = a0 + each * (i + 1) - gap * 0.5f;
+        c.arc(x, y, rad, th_, s0, s1, col_alpha(col, 0.95f * (1 - shown[i])));
+        if (shown[i] > 0.01f) c.arc(x, y, rad, th_, s0, s0 + (s1 - s0) * shown[i], th::accent);
+    }
+    if (!left) {
+        ui_icon(IC_CHECK, RectF(x - S(17), y - S(17), S(34), S(34)), th::accentHi);
+        return;
+    }
+    Font* n = F(FACE_DISPLAY, 27, FW_BOLD);
+    draw_text_in(c, n, RectF(x - rad, y - S(24), rad * 2, S(34)), str_from_int(left).c(), th::text, ALIGN_CENTER);
+    draw_text_in(c, F(FACE_BOLD, 12), RectF(x - rad, y + S(7), rad * 2, S(16)), "TO FIX", th::textDim, ALIGN_CENTER, S(1.2f));
+}
+
+static Str tally(const int counts[3]) {   // "1 problem, 3 recommended, 2 tips"
+    static const char* const ONE[] = { "tip", "recommended", "problem" };
+    static const char* const MANY[] = { "tips", "recommended", "problems" };
+    Str s;
+    for (int i = 2; i >= 0; i--) {
+        if (!counts[i]) continue;
+        if (!s.empty()) s += ", ";
+        s += Str::fmt("%d %s", counts[i], counts[i] == 1 ? ONE[i] : MANY[i]);
+    }
+    return s;
 }
 
 void page_optimize(const RectF& r) {
     Canvas& c = app.canvas;
-    PageLayout L = page_layout(r, P_OPTIMIZE);
     int counts[3] = { 0, 0, 0 }, fixable = 0;
     for (int i = 0; i < app.issues.n; i++) {
         counts[rt_clamp(app.issues[i].severity, 0, 2)]++;
         if (app.issues[i].severity >= 1 && app.issues[i].fixes.n) fixable++;
     }
+    int left = counts[1] + counts[2];
+    static int most = 0;                  // since the page was opened
+    if (app.pageT < 0.1f) most = left;
+    most = rt_max(most, left);
+
+    PageLayout L = page_layout(r, P_OPTIMIZE);
     ui_panel(L.list, 12);
-    // summary bar
-    RectF bar = L.list.inset(S(20), 0);
-    bar.y += S(16);
-    bar.h = S(46);
-    bool compact = bar.w < S(584);
-    Font* sf = F(FACE_BOLD, compact ? 14.0f : 15.0f);
-    float sx = bar.x;
-    for (int s = 2; s >= 0; s--) {
-        Str t = Str::fmt("%d %s%s", counts[s], s == 2 ? "problem" : (s == 1 ? "recommended" : "tip"), (counts[s] != 1 && s != 1) ? "s" : "");
-        c.fill_circle(sx + S(5), bar.cy(), S(4), counts[s] ? sev_col(s) : th::textFaint);
-        sx += S(16);
-        sx += draw_text(c, sf, sx, bar.cy() - sf->ascent + sf->capHeight * 0.5f, t.upper().c(), counts[s] ? th::text : th::textFaint, S(1.2f));
-        sx += compact ? S(14) : S(26);
+    RectF bar(L.list.x + S(22), L.list.y + S(16), L.list.w - S(44), S(96));
+    bool wide = bar.w >= S(560), checking = app.gpuProbing, playing = q4_session_active(app.session);
+    float rad = S(38);
+    draw_ring(bar.x + rad + S(4), bar.cy(), rad, counts, most - left);
+    float tx = bar.x + rad * 2 + S(28), tw = bar.r() - tx;
+    bool canMax = app.maxPlan.fixes.n && !checking;
+    float bw = wide ? S(164) : S(136);
+    if (fixable || canMax) tw -= bw + S(16);
+    const char* title = checking ? "Checking this PC" : left ? "Ready to improve" : "All systems go";
+    Str text = checking ? Str("Asking the graphics card what it can do.")
+             : left ? tally(counts)
+             : canMax ? Str("Nothing needs fixing. There is still room at the top.") : Str("Maxed out for this PC, and nothing needs fixing.");
+    float ty = wrap_draw(tx, bar.y + S(10), tw, title, F(FACE_BOLD, 22), left ? th::text : th::good, S(27), 1) + S(1);
+    ty = wrap_draw(tx, ty, tw, text.c(), F(FACE_BODY, 15.5f), th::textDim, S(20), 2);
+    if (canMax && ty < bar.b() - S(16)) {
+        Font* mf = F(FACE_BODY, 14.5f);
+        ui_icon(IC_MAX, RectF(tx, ty + S(5), S(12), S(12)), th::accent);
+        Str sum = max_summary(app.maxPlan);
+        if (text_width(mf, sum.c()) > tw - S(18)) sum.truncate(sum.len() - str_len(" textures"));   // "Ultra" says enough
+        draw_text(c, mf, tx + S(18), ty + S(1), text_ellipsize(mf, sum.c(), tw - S(18)).c(), th::accent);
     }
-    if (fixable) {
-        float bw = rt_min(S(190), bar.r() - sx);
-        RectF fb(bar.r() - bw, bar.y, bw, S(42));
-        if (ui_button(ui_id("fix_all"), fb, Str::fmt("Fix all (%d)", fixable).c(), BTN_PRIMARY)) {
-            int n = 0;
-            for (int i = 0; i < app.issues.n; i++)
-                if (app.issues[i].severity >= 1 && app.issues[i].fixes.n) { q4_apply_fix(app.profile, app.issues[i]); n++; }
-            app_mark_dirty("Fix all");
-            app_toast(Str::fmt("Applied %d fix%s", n, n == 1 ? "" : "es").c(), th::good);
-        }
+    RectF b1(bar.r() - bw, bar.y + S(6), bw, S(40)), b2 = b1.offset(0, S(46));
+    if (!fixable) b2.y = b1.y = bar.cy() - S(20);
+    else if (!canMax) b1.y = bar.cy() - S(20);
+    if (fixable && ui_button(ui_id("fix_all"), b1, Str::fmt("Fix all (%d)", fixable).c(), BTN_PRIMARY)) {
+        fix_all_issues();
     }
-    RectF view(L.list.x + S(2), bar.b() + S(10), L.list.w - S(4), L.list.b() - bar.b() - S(18));
+    if (canMax && ui_button(ui_id("opt_max"), b2, "Max out", fixable ? BTN_SECONDARY : BTN_PRIMARY, !playing, IC_MAX)) app_max_out(MAX_ALL);
+
+    RectF view(L.list.x + S(2), bar.b() + S(14), L.list.w - S(4), L.list.b() - bar.b() - S(22));
+    c.fill_rect(RectF(L.list.x + 1, view.y - S(3), L.list.w - 2, 1), th::line);
     float y0 = ui_scroll_begin(ui_id("page_scroll", P_OPTIMIZE), view, &app.scroll[P_OPTIMIZE], g_contentH[P_OPTIMIZE]);
-    float y = y0;
-    float x = view.x + S(16), w = view.w - S(36);
-    if (counts[1] + counts[2] == 0) {
-        RectF ok(x, y, w, S(92));
-        c.fill_chamfer(ok, S(8), col_alpha(th::good, 0.08f), 0x5);
-        c.stroke_chamfer(ok, S(8), 1, col_alpha(th::good, 0.4f), 0x5);
-        ui_icon(IC_CHECK, RectF(ok.x + S(24), ok.cy() - S(14), S(28), S(28)), th::good);
-        draw_text(c, F(FACE_DISPLAY, 16, FW_BOLD), ok.x + S(72), ok.y + S(22), "ALL SYSTEMS GO", th::good, S(2));
-        draw_text(c, F(FACE_BODY, 16), ok.x + S(72), ok.y + S(50), app.maxPlan.fixes.n || app.gpuProbing
-                  ? "Your settings are right for this PC. Nothing needs fixing."
-                  : "Maxed out for this PC, and nothing needs fixing.", th::textDim);
-        y += ok.h + S(14);
-    }
-    Font* tf = F(FACE_BOLD, 18);
+    float y = y0 + S(10), x = view.x + S(16), w = view.w - S(36);
+    g_viewH = view.h;
+    Font* tf = F(FACE_BOLD, 17);
     Font* df = F(FACE_BODY, 15);
-    // max out: everything at once, above the single fixes
-    if (app.maxPlan.fixes.n && !app.gpuProbing) {
-        RectF mc(x, y, w, S(86));
-        y += mc.h + S(10);
-        if (!(mc.b() < view.y || mc.y > view.b())) {
-            c.fill_chamfer(mc, S(8), col_alpha(th::accent, 0.08f), 0x5);
-            c.stroke_chamfer(mc, S(8), 1, col_alpha(th::accent, 0.5f), 0x5);
-            c.fill_rect(RectF(mc.x, mc.y + S(10), S(3), mc.h - S(20)), th::accent);
-            ui_icon(IC_MAX, RectF(mc.x + S(22), mc.y + S(20), S(22), S(22)), th::accent);
-            float bw = compact ? S(118) : S(150);
-            float tw = mc.w - S(64) - S(20) - bw - S(16);
-            draw_text(c, tf, mc.x + S(64), mc.y + S(14), "Max out for this PC", th::text);
-            wrap_draw(mc.x + S(64), mc.y + S(41), tw, max_line(app.maxPlan).c(), df, th::textDim, S(19), 2);
-            RectF mb(mc.r() - S(20) - bw, mc.cy() - S(19), bw, S(38));
-            if (ui_button(ui_id("opt_max"), mb, "Max out", BTN_SECONDARY, !q4_session_active(app.session), IC_MAX))
-                app_max_out(MAX_ALL);
-        }
-    }
     for (int i = 0; i < app.issues.n; i++) {
         const Issue& is = app.issues[i];
         bool hasFix = is.fixes.n > 0;
-        float textW = w - S(64) - S(156);
+        float textW = w - S(54) - (hasFix ? S(126) : S(20));
         Vec<Str> tl, lines;
         text_wrap(tf, is.title.c(), textW, tl);
         if (tl.n > 2) tl.resize(2);
         text_wrap(df, is.detail.c(), textW, lines);
-        float h = rt_max(S(100), S(16) + tl.n * S(24) + S(8) + lines.n * S(20) + S(16));
+        float h = rt_max(S(74), S(13) + tl.n * S(22) + S(4) + lines.n * S(19) + S(13));
         RectF card(x, y, w, h);
-        y += h + S(10);
+        y += h + S(8);
         if (card.b() < view.y || card.y > view.b()) continue;
         u32 col = sev_col(is.severity);
-        bool hov = ui.hover(card);
+        bool hov = ui.hover(card) || ui.has_key(card);
         float ht = ui.approach(ui_id("issue", i), 0, hov ? 1.0f : 0.0f, 12);
         c.fill_chamfer(card, S(8), rgba(255, 255, 255, 8 + (int)(6 * ht)), 0x5);
-        c.stroke_chamfer(card, S(8), 1, col_alpha(col, 0.22f + 0.25f * ht), 0x5);
+        c.stroke_chamfer(card, S(8), 1, col_alpha(col, 0.20f + 0.30f * ht), 0x5);
         c.fill_rect(RectF(card.x, card.y + S(10), S(3), card.h - S(20)), col);
         int icon = is.severity >= 2 ? IC_ERROR : (is.severity == 1 ? IC_WARN : IC_INFO);
-        ui_icon(icon, RectF(card.x + S(22), card.y + S(20), S(22), S(22)), col);
-        float tx = card.x + S(64);
-        for (int l = 0; l < tl.n; l++) draw_text(c, tf, tx, card.y + S(14) + l * S(24), tl[l].c(), th::text);
-        float dy = card.y + S(14) + tl.n * S(24) + S(8);
-        for (int l = 0; l < lines.n; l++) draw_text(c, df, tx, dy + l * S(20), lines[l].c(), th::textDim);
-        ui_badge(card.r() - S(20) - ui_badge_width(sev_name(is.severity)), card.y + S(16), sev_name(is.severity), col);
-        if (hasFix) {
-            RectF fb(card.r() - S(20) - S(120), card.b() - S(16) - S(38), S(120), S(38));
-            if (ui_button(ui_id("fix", i), fb, "Fix", is.severity >= 2 ? BTN_PRIMARY : BTN_SECONDARY)) fix_issue(is);
-        }
+        ui_icon(icon, RectF(card.x + S(18), card.y + S(15), S(20), S(20)), col);
+        float cx = card.x + S(54), dy = card.y + S(12) + tl.n * S(22) + S(3);
+        for (int l = 0; l < tl.n; l++) draw_text(c, tf, cx, card.y + S(12) + l * S(22), tl[l].c(), th::text);
+        for (int l = 0; l < lines.n; l++) draw_text(c, df, cx, dy + l * S(19), lines[l].c(), th::textDim);
+        if (hasFix && ui_button(ui_id("fix", i), RectF(card.r() - S(16) - S(96), card.cy() - S(18), S(96), S(36)), "Fix",
+                                is.severity >= 2 ? BTN_PRIMARY : BTN_SECONDARY)) fix_issue(is);
+    }
+    if (!app.issues.n && !checking) {
+        ui_icon(IC_SHIELD, RectF(x + w * 0.5f - S(18), y + S(34), S(36), S(36)), col_alpha(th::good, 0.8f));
+        draw_text_in(c, F(FACE_BODY, 16), RectF(x, y + S(82), w, S(24)), "No problems, no tips. Go and play.", th::textDim, ALIGN_CENTER);
+        y += S(120);
     }
     g_contentH[P_OPTIMIZE] = y - y0 + S(6);
     ui_scroll_end();
     if (L.hasSide) system_card(L.side);
-}
-
-// ============================================================ home
-static void status_link(const RectF& r, int icon, const char* title, const Str& value, const Str& sub, u32 col, int page) {
-    Canvas& c = app.canvas;
-    u32 id = ui_id(title);
-    bool hov = ui.hover(r);
-    if (hov) {
-        ui.hotNext = id;
-        ui.cursor = 1;
-        if (ui.in.pressed[0]) {
-            if (page == P_COUNT) open_tool(MODAL_ENGINE);
-            else app_go_to(page);
-        }
-    }
-    float ht = ui.approach(id, 0, hov ? 1.0f : 0.0f, 14);
-    c.fill_grad_v(r, col_alpha(col, 0.14f * ht), col_alpha(col, 0));
-    bool compact = r.w < S(229);
-    float pad = compact ? S(13) : S(20);
-    float x = r.x + pad, w = r.w - pad * 2;
-    c.fill_rect(RectF(x, r.y, S(32) + ht * (w - S(32)), S(2)), col);
-    ui_icon(icon, RectF(x, r.y + S(21), S(18), S(18)), col);
-    draw_text_in(c, F(FACE_BOLD, compact ? 13.0f : 14.0f), RectF(x + S(26), r.y + S(15), w, S(30)), title, th::textDim, ALIGN_LEFT, S(1.4f));
-    if (!compact)
-        ui_icon(IC_ARROW_RIGHT, RectF(r.r() - pad - S(14) + ht * S(4), r.y + S(22), S(15), S(15)), col_lerp(th::textFaint, col, ht));
-    Font* vf = F(FACE_BOLD, compact ? 19.0f : 22.0f);
-    draw_text(c, vf, x, r.y + S(46), text_ellipsize(vf, value.c(), w).c(), th::text);
-    Font* sf = F(FACE_BODY, compact ? 14.0f : 15.0f);
-    draw_text(c, sf, x, r.y + S(77), text_ellipsize(sf, sub.c(), w).c(), th::textDim);
-}
-
-void page_home(const RectF& r) {
-    Canvas& c = app.canvas;
-    DisplaySel d;
-    q4_display_get(app.profile, app.borderless, d);
-    static const char* const MODE[] = { "Fullscreen", "Borderless", "Windowed" };
-    bool running = q4_session_active(app.session);
-    bool probing = app.gpuProbing;
-    bool maxed = !probing && !app.maxPlan.fixes.n;
-
-    // Keep the mark, both actions and their live settings together to the
-    // left of the helmet. Let the artwork take the extra space on big screens.
-    float pad = rt_clamp(r.w * 0.033f, S(20), S(56));
-    RectF strip(r.x + pad, r.b() - S(143), r.w - 2 * pad, S(115));
-    float heroH = strip.y - r.y;
-    float scale = rt_clamp(rt_min(r.w / S(1020), heroH / S(565)), 0.76f, 1.35f);
-    float cx = r.x + rt_min(r.w * 0.268f, S(530));
-    float top = r.y + (heroH - S(392) * scale) * 0.52f;
-    RectF wm = draw_wordmark(c, cx, top, scale);
-    float bw = S(330) * rt_max(0.92f, scale);
-    RectF play(wm.cx() - bw * 0.5f, wm.b() + S(32) * scale, bw, S(66) * rt_max(0.9f, scale));
-    if (!app.inst.ok) {
-        if (ui_button(ui_id("locate"), play, "Find Quake 4", BTN_PRIMARY, true, IC_FOLDER)) app_select_folder();
-    } else if (running) {
-        ui_button(ui_id("home_play"), play, "Running", BTN_SECONDARY, false);
-        ui_spinner(play.x + S(40), play.cy(), S(11), th::info);
-    } else if (ui_button(ui_id("home_play"), play, app.oq.active ? "Play openQ4" : hub_mod().empty() ? "Play Quake 4" : "Play mod", BTN_PRIMARY, true, IC_PLAY)) {
-        app_launch(hub_mod().c());
-    }
-    if (app.inst.ok) {
-        int ms = app.profile.ivalue("r_multiSamples");
-        Str aa = ms > 1 ? Str::fmt("%dx MSAA", ms) : Str("MSAA off");
-        Str options = Str::fmt("%d \xC3\x97 %d   /   %s   /   %d\xC2\xB0 FOV", d.w, d.h, aa.c(), app.profile.ivalue("g_fov"));
-        if (app.oq.active) {
-            const char* api = app.oq.values[OQ_API] ? OQ_OPTIONS[OQ_API].choices[app.oq.values[OQ_API]] : "In-game renderer";
-            Str look = oq_visual_name(app.oq);
-            if (look == "In game")
-                options = app.oq.values[OQ_API] ? Str::fmt("%s   /   In-game visuals",api) : Str("Renderer and effects set in openQ4");
-            else options = Str::fmt("%s   /   %s",api,look.c());
-        }
-        Font* sf = F(FACE_BODY, 16);
-        RectF summary(play.x - S(20), play.b() + S(5), play.w + S(40), S(30));
-        draw_text_in(c, sf, summary, options.c(), th::text, ALIGN_CENTER);
-        RectF mx(play.x, summary.b() + S(16) * scale, play.w, S(46));
-        if (app.oq.active) {
-            if (ui_button(ui_id("home_engine"),mx,"Engine setup",BTN_SECONDARY,!running,IC_SETTINGS)) open_tool(MODAL_ENGINE);
-        } else if (maxed) {
-            ui_icon(IC_CHECK, RectF(mx.cx() - S(75), mx.cy() - S(11), S(22), S(22)), th::good);
-            draw_text_in(c, F(FACE_BOLD, 17), mx.offset(S(12), 0), "MAXED OUT", th::good, ALIGN_CENTER, S(2));
-        } else if (ui_button(ui_id("home_max"), mx, probing ? "Checking..." : "Max out", BTN_SECONDARY, !probing && !running, IC_MAX)) {
-            app_max_out(MAX_ALL);
-        }
-        Str what = probing ? Str("Checking your graphics card...") : max_line(app.maxPlan);
-        if (app.oq.active) {
-            int n = app.oq.packs.active() ? app.oq.packs.ids.n : 0;
-            what = app.oqNeedsSetup ? Str("Check your openQ4 installation") :
-                   n ? Str::fmt("%d visual pack%s   /   Separate saves",n,n == 1 ? "" : "s") :
-                   Str("Separate settings and saves");
-        }
-        summary.y = mx.b() + S(4);
-        draw_text_in(c, sf, summary, text_ellipsize(sf, what.c(), summary.w).c(), th::textDim, ALIGN_CENTER);
-    }
-
-    hub_home(RectF(r.x + pad, r.y + S(20), r.w - pad * 2, heroH - S(30)));
-    ui_panel(strip, 12, rgba(12, 17, 16, 228), th::lineStrong);
-    float cw = strip.w / 4;
-    for (int i = 1; i < 4; i++)
-        c.fill_rect(RectF(f_floor(strip.x + cw * i), strip.y + S(20), 1, strip.h - S(40)), th::line);
-    RectF cell(strip.x, strip.y, cw, strip.h);
-    if (app.inst.ok)
-        status_link(cell, app.oqNeedsSetup ? IC_ERROR : IC_CHIP, "GAME ENGINE", app.oq.active ? Str("openQ4") : Str::fmt("%s  %s", app.inst.source.c(), app.inst.version.c()),
-                    app.oqNeedsSetup ? "Check installation" : app.oq.active ? "Choose engine" : "Try openQ4",
-                    app.oqNeedsSetup ? th::warn : th::good, P_COUNT);
-    else
-        status_link(cell, IC_ERROR, "GAME", "Not found", "Choose your game folder", th::bad, P_SETTINGS);
-
-    if (app.inst.ok && app.oq.active) {
-        int api = app.oq.values[OQ_API];
-        status_link(cell.offset(cw,0), IC_MONITOR, "RENDERER", api ? OQ_OPTIONS[OQ_API].choices[api] : "In game",
-                    "Change renderer", th::olive, P_COUNT);
-        Str detail = oq_detail(app.oq) == OQ_INHERIT ? Str("Tune openQ4") :
-                     Str::fmt("Advanced   /   %s",oq_detail_name(app.oq));
-        status_link(cell.offset(2*cw,0), IC_GRAPHICS, "VISUALS",oq_look_name(app.oq),detail,th::olive,P_COUNT);
-        status_link(cell.offset(3*cw,0), IC_FOLDER, "GAME DATA",app.inst.source,app.inst.dir,th::olive,P_SETTINGS);
-        return;
-    }
-    Str ds = MODE[rt_clamp(d.mode, 0, 2)];
-    if (d.mode == DM_FULLSCREEN) ds += d.hz ? Str::fmt("  /  %d Hz", d.hz) : Str("  /  Desktop Hz");
-    status_link(cell.offset(cw, 0), IC_MONITOR, "DISPLAY", Str::fmt("%d \xC3\x97 %d", d.w, d.h), ds, th::olive, P_DISPLAY);
-    int cv = 0;
-    for (int i = 0; i < app.profile.cfg.e.n; i++) if (app.profile.cfg.e[i].kind == CfgEntry::CVAR) cv++;
-    Vec<KeyBind> b;
-    app.profile.binds(b);
-    const char* guard = !app.inst.ok ? "Inactive" : app.guardHook ? "Active everywhere" : "Launcher only";
-    status_link(cell.offset(2 * cw, 0), IC_SHIELD, "SETTINGS GUARD", guard,
-                Str::fmt("%d settings, %d bindings", cv, b.n), app.inst.ok ? th::good : th::textFaint, P_SETTINGS);
-    int probs = 0, recs = 0;
-    for (int i = 0; i < app.issues.n; i++) {
-        if (app.issues[i].severity >= 2) probs++;
-        else if (app.issues[i].severity == 1) recs++;
-    }
-    if (probs + recs)
-        status_link(cell.offset(3 * cw, 0), IC_OPTIMIZE, "OPTIMIZER", Str::fmt("%d to fix", probs + recs),
-                    Str::fmt("%d problem%s, %d recommended", probs, probs == 1 ? "" : "s", recs), probs ? th::bad : th::warn, P_OPTIMIZE);
-    else
-        status_link(cell.offset(3 * cw, 0), IC_CHECK, "OPTIMIZER", "All good", "Tuned for this PC", th::good, P_OPTIMIZE);
 }
 
 // ============================================================ mods
@@ -1346,7 +1445,7 @@ static void pack_row(Flow& f, int i) {
     u32 id = ui_id(p.id.c(), 0x51a7);   // follows the pack when the list is reordered
     RectF row(f.x + S(4), f.y, f.w - S(8), h);
     f.y += h;
-    bool hov = ui.hover(row);
+    bool hov = ui.hover(row) || ui.has_key(row);
     if (hov) set_intel_pack(i);
     float ht = ui.approach(id, 7, hov ? 1.0f : 0.0f, 12);
     if (ht > 0.01f) {
@@ -1360,8 +1459,8 @@ static void pack_row(Flow& f, int i) {
     // controls, right to left: remove, on/off, down, up
     float cy = row.cy();
     RectF del(row.r() - S(12) - S(34), cy - S(17), S(34), S(34));
-    RectF tg(del.x - S(18) - S(40) - S(46), cy - S(12), S(46), S(24));
-    RectF dn(tg.x - S(20) - S(30), cy - S(15), S(30), S(30));
+    RectF tg(del.x - S(22) - S(46), cy - S(12), S(46), S(24));
+    RectF dn(tg.x - S(56) - S(30), cy - S(15), S(30), S(30));      // room for OFF in between
     RectF up(dn.x - S(4) - S(30), cy - S(15), S(30), S(30));
     if (ui_icon_button(ui_id("pack_del", (int)id), del, IC_TRASH)) app_pack_remove(i);
     bool on = p.enabled;
@@ -1466,6 +1565,38 @@ static Str time_left_text(float s) {
     if (mm == 60) { h++; mm = 0; }
     if (!mm) return Str::fmt("%d h left", h);
     return Str::fmt("%d h %d min left", h, mm);
+}
+
+void fix_all_issues() {
+    int n = 0;
+    for (int i = 0; i < app.issues.n; i++)
+        if (app.issues[i].severity >= 1 && app.issues[i].fixes.n) { q4_apply_fix(app.profile, app.issues[i]); n++; }
+    if (!n) return;
+    app_mark_dirty("Fix all");
+    app_toast(Str::fmt("Applied %d fix%s", n, n == 1 ? "" : "es").c(), th::good, true);
+}
+
+// The run in progress, in words and as a share of the whole.
+void remaster_progress(const RemasterStatus& st, Str& title, Str& detail, float& part) {
+    title = Str::fmt("Remastering %s", rm_preset(app.docs ? app.rmPreset : app.rmRunPreset).label);
+    part = 0;
+    if (st.phase == RM_SCANNING) {
+        detail = "Reading the game's textures";
+        if (!st.scanTotal) return;
+        detail += Str::fmt("  \xC2\xB7  %s of %s", count_text(st.scanned).c(), count_text(st.scanTotal).c());
+        part = 0.02f * st.scanned / st.scanTotal;
+    } else if (st.phase == RM_WORKING) {
+        detail = Str::fmt("%s of %s", count_text(st.texturesDone).c(), count_text(st.textures).c());
+        if (st.eta >= 0) detail += "  \xC2\xB7  " + time_left_text(st.eta);
+        // aiMp counts this run's images only: the textures kept from before come on top
+        float kept = st.textures ? (float)st.texturesKept / st.textures : 0;
+        int todo = st.textures - st.texturesKept;
+        float jobs = todo > 0 ? (float)(st.texturesDone + st.texturesFailed - st.texturesKept) / todo : 1;
+        part = 0.02f + 0.96f * (kept + (1 - kept) * (st.aiMp > 0.01f ? 0.85f * (st.aiMpDone / st.aiMp) + 0.15f * jobs : jobs));
+    } else if (st.phase == RM_PACKING) {
+        detail = "Writing the pack";
+        part = 0.99f;
+    } else detail = "Starting";
 }
 
 static void progress_bar(const RectF& bar, float frac) {
@@ -1588,26 +1719,9 @@ static void remaster_section(Flow& f, float cw, float nx, float nw) {
     }
     // the run
     if (running) {
-        const RmPreset& pr = rm_preset(app.docs ? app.rmPreset : app.rmRunPreset);
-        Str label = Str::fmt("Remastering %s", pr.label);
-        Str hint;
+        Str label, hint;
         float frac = 0;
-        if (st.phase == RM_SCANNING) {
-            hint = st.scanTotal ? Str::fmt("Reading the game's textures  \xC2\xB7  %s of %s", count_text(st.scanned).c(), count_text(st.scanTotal).c())
-                                : Str("Reading the game's textures");
-            frac = st.scanTotal ? 0.02f * st.scanned / st.scanTotal : 0;
-        } else if (st.phase == RM_WORKING) {
-            hint = Str::fmt("%s of %s", count_text(st.texturesDone).c(), count_text(st.textures).c());
-            if (st.eta >= 0) hint += "  \xC2\xB7  " + time_left_text(st.eta);
-            float jobs = st.textures ? (float)st.texturesDone / st.textures : 0;
-            frac = st.aiMp > 0.01f ? 0.85f * (st.aiMpDone / st.aiMp) + 0.15f * jobs : jobs;
-            frac = 0.02f + 0.96f * frac;
-        } else if (st.phase == RM_PACKING) {
-            hint = "Writing the pack";
-            frac = 0.99f;
-        } else {
-            hint = "Starting";
-        }
+        remaster_progress(st, label, hint, frac);
         RectF ctrl = option_row(f, "rm_run", label.c(), hint.c(), RM_INTEL_RUN, cw);
         if (ctrl.w > 0) {
             progress_bar(RectF(ctrl.x, ctrl.cy() - S(3), ctrl.w - S(110), S(6)), frac);
@@ -1632,6 +1746,7 @@ static void remaster_section(Flow& f, float cw, float nx, float nw) {
         Str hint = Str::fmt("%s at %dx  \xC2\xB7  %s of %s textures done", rm_preset(sv.preset).label, sv.scale,
                             count_text(sv.texturesDone).c(), count_text(sv.textures).c());
         if (sv.ai && (app.esrganWhyNot || app.esrganExe.empty())) hint = "Needs Real-ESRGAN to continue";
+        if (app.inst.ok && !path_ieq(sv.game.c(), app.inst.dir.c())) hint = "Made from another Quake 4 folder";
         RectF ctrl = option_row(f, "rm_saved", "Unfinished Remaster", hint.c(),
             "A remaster that was stopped, or that the launcher closed in the middle of. Carry on picks it up where it "
             "was, with its own choices; Discard deletes what it has made so far.", cw);
@@ -1809,7 +1924,7 @@ void page_launcher(const RectF& r) {
             }
         }
         if (app.inst.ok) {
-            Str v = Str::fmt("Version %s  \xC2\xB7  %s%s", app.inst.version.empty() ? "unknown" : app.inst.version.c(), app.inst.source.c(),
+            Str v = Str::fmt("Version %s  \xC2\xB7  %s%s", app.inst.version.empty() ? "unknown" : app.inst.version.c(), app.inst.source.ieq("Manual") ? "your folder" : app.inst.source.c(),
                              app.inst.hasMP ? "  \xC2\xB7  multiplayer installed" : "");
             ctrl = option_row(f, "set_ver", "Installation", v.c(),
                 "Quake 4 1.4.2 or later is recommended; the GOG version is 1.4.3. The game folder and its config can be opened from here.", cw);

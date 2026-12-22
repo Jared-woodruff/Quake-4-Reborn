@@ -48,7 +48,7 @@ Str gpu_adapter_name() {
     memset(&dd, 0, sizeof(dd));
     dd.cb = sizeof(dd);
     for (DWORD i = 0; EnumDisplayDevicesW(0, i, &dd, 0); i++) {
-        if (dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) return str_from_wide(dd.DeviceString);
+        if (dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) return str_from_wide(dd.DeviceString).trim();   // as Ini gives it back
         dd.cb = sizeof(dd);
     }
     return Str();
@@ -140,6 +140,7 @@ int gpu_probe_child_main(const char* outPath) {
             vram = (int)(kb / 1024);
         }
         glGetError();
+        if (vram <= 0) vram = registry_vram_mb();   // Radeon, Intel: later starts read only this file
         r.set_int("gpu", "aniso", aniso);
         r.set_int("gpu", "samples", samples);
         r.set_int("gpu", "msaa", window_msaa(dc));

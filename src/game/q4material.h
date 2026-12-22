@@ -32,6 +32,7 @@ struct MtrScan {
     int expanded = 0;       // guide and inlineGuide uses expanded
     int unparsed = 0;       // image programs that didn't parse
     int missing = 0;        // uses of templates that weren't found
+    int work = 0;           // bytes read and made for templates
 
     void add_guides(const char* text, int len);      // every guide file first
     void add_materials(const char* text, int len);

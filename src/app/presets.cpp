@@ -163,7 +163,7 @@ static bool write_slot(const SavedPreset& p) {
     return data.len() <= FILE_LIMIT && fs_write_text(location(p.slot).c(), data);
 }
 
-void presets_begin() {
+static void read_library() {
     static bool demoLoaded = false;
     lib.includeKeys = true;
     if (!app.headless || !demoLoaded) {
@@ -194,6 +194,10 @@ void presets_begin() {
         select_preset(0);
         if (failed) message("Some preset files could not be read.");
     } else select_preset(lib.selected);
+}
+
+void presets_begin() {
+    read_library();
     lib.name.clear();
     ui.focus = ui_id("preset_name");
     ui.caret = 0;
@@ -272,11 +276,8 @@ static void draw_library(const RectF& view) {
         const SavedPreset& p = lib.entries[i];
         RectF row(view.x, y + S(1), view.w - S(11), h - S(4));
         bool sel = i == lib.selected;
-        bool hov = ui.hover(row) && lib.action == BROWSE;
-        if (hov) {
-            ui.cursor = 1;
-            if (ui.in.pressed[0]) pick = i;
-        }
+        bool hov;
+        if (ui_hit(ui_id("preset_row", i), row, &hov, lib.action == BROWSE, 7)) pick = i;
         c.fill_chamfer(row, S(7), sel ? rgba(42, 56, 30) : hov ? th::panelHi : th::panel);
         c.stroke_chamfer(row, S(7), 1, sel ? col_alpha(th::accent, 0.55f) : th::line);
         if (sel) c.fill_rect(RectF(row.x, row.y + S(8), S(3), row.h - S(16)), th::accent);
@@ -335,7 +336,19 @@ static void load_preset() {
     if (!lib.entries.n || !lib.changes.n) return;
     close_tool();
     use_setup(lib.target, ("Load preset  /  " + lib.entries[lib.selected].name).c());
-    app_toast(("Loaded " + lib.entries[lib.selected].name).c(), th::good);
+    app_toast(("Loaded " + lib.entries[lib.selected].name).c(), th::good, true);
+}
+
+void presets_names(Vec<Str>& out) {
+    read_library();
+    for (const auto& p : lib.entries) out.push(p.name);
+}
+
+void preset_apply(int i) {
+    if (i < 0 || i >= lib.entries.n) return;
+    select_preset(i);
+    if (lib.changes.n) load_preset();
+    else app_toast(("Already using " + lib.entries[i].name).c());
 }
 
 void draw_presets(const RectF& r) {
@@ -355,8 +368,10 @@ void draw_presets(const RectF& r) {
         if (confirm) continue;
         if (k.ctrl && k.vk == VK_RETURN) { load_preset(); return; }
         if (k.vk == VK_RETURN && naming) enter = true;
-        if ((k.vk == VK_UP || k.vk == VK_DOWN) && lib.entries.n)
+        if ((k.vk == VK_UP || k.vk == VK_DOWN) && lib.entries.n && (naming || !ui.keyNav || !ui.key)) {
             select_preset(rt_clamp(lib.selected + (k.vk == VK_DOWN ? 1 : -1), 0, lib.entries.n - 1));
+            ui.in.keys[i].down = false;
+        }
     }
     RectF bar(x, r.y + S(83), w, S(41));
     RectF save = bar.cut_right(S(177));

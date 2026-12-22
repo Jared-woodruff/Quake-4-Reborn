@@ -21,7 +21,9 @@ bool fs_read(const char* path, Vec<u8>& out) {
 
 bool fs_read_text(const char* path, Str& out) {
     Vec<u8> b;
-    if (!fs_read(path, b)) { out.clear(); return false; }
+    u64 size = 0;
+    // no text the launcher reads is near this big; a 1 GB one would end in "Out of memory."
+    if (!fs_file_size(path, &size) || size > (16u << 20) || !fs_read(path, b)) { out.clear(); return false; }
     int skip = (b.n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) ? 3 : 0;   // UTF-8 BOM
     out = b.n ? Str((const char*)b.d + skip, b.n - skip) : Str();
     return true;
@@ -45,6 +47,18 @@ static Str temporary_name(const char* path) {
     return Str::fmt("%s.%u-%u.tmp", path, GetCurrentProcessId(), (unsigned)InterlockedIncrement(&serial));
 }
 
+// A virus scanner or the search index often has a file open for a moment right after it was
+// written. Moving over it fails then, and works a little later: 0.3 s are tried at most.
+static bool move_file(const wchar_t* from, const wchar_t* to, DWORD flags) {
+    for (DWORD wait = 10;; wait *= 2) {
+        if (MoveFileExW(from, to, flags)) return true;
+        DWORD error = GetLastError();
+        bool busy = error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION || error == ERROR_ACCESS_DENIED;
+        if (!busy || wait > 160) { SetLastError(error); return false; }
+        Sleep(wait);
+    }
+}
+
 bool fs_write(const char* path, const void* data, int n) {
     Str tmp = temporary_name(path);
     WBuf wtmp(tmp), wpath(path);
@@ -58,7 +72,7 @@ bool fs_write(const char* path, const void* data, int n) {
         bool locked = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY);
         if (locked) fs_clear_readonly(path);
         // Never fall back to copying over the only good version in place.
-        ok = MoveFileExW(wtmp, wpath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        ok = move_file(wtmp, wpath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
         if (!ok) error = GetLastError();
         if (locked) SetFileAttributesW(wpath, ok ? FILE_ATTRIBUTE_READONLY : attrs);
     }
@@ -144,7 +158,7 @@ bool fs_dir_writable(const char* dir) {
 }
 
 bool fs_move(const char* src, const char* dst) {
-    return MoveFileExW(WBuf(src), WBuf(dst), MOVEFILE_WRITE_THROUGH) != 0;
+    return move_file(WBuf(src), WBuf(dst), MOVEFILE_WRITE_THROUGH);
 }
 
 bool fs_file_size(const char* path, u64* size) {
@@ -231,6 +245,19 @@ Str path_for_ansi(const char* p) {
     DWORD m = GetShortPathNameW(w, buf, COUNTOF(buf));
     if (m == 0 || m >= (DWORD)COUNTOF(buf)) return Str(p);   // no 8.3 names on this volume: the best we have
     return str_from_wide(buf, (int)m);
+}
+
+bool path_is_ascii(const char* p) {
+    for (; *p; ++p) if ((u8)*p >= 0x80) return false;
+    return true;
+}
+
+Str path_for_ascii(const char* p) {
+    if (path_is_ascii(p)) return Str(p);
+    WBuf w(p);
+    wchar_t buf[MAX_PATH * 2];
+    DWORD m = GetShortPathNameW(w, buf, COUNTOF(buf));
+    return m && m < (DWORD)COUNTOF(buf) ? str_from_wide(buf, (int)m) : Str(p);
 }
 
 Str path_normalize(const char* p) {

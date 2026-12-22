@@ -26,7 +26,8 @@ int  q4_aspect_for_size(int w, int h);     // r_aspectRatio: 0 = 4:3, 1 = 16:9, 
 const char* q4_aspect_label(int a);
 
 // ---------------------------------------------------------------- keys
-const char* q4_key_from_vk(UINT vk, LPARAM lparam);   // keyboard message -> key name (or 0)
+const char* q4_key_from_vk(UINT vk, LPARAM lparam);   // keyboard message -> key name (or 0); copy it before the next call
+const char* q4_key_from_scan(int scan);               // the same for a key's place on the board, in the player's layout
 const char* q4_key_from_mouse(int button);            // 0..4 -> MOUSE1..MOUSE5
 const char* q4_key_canonical(const char* key);        // canonical spelling, 0 if unknown
 Str q4_key_display(const char* key);                   // "L Ctrl", "Mouse 1", "W" ...

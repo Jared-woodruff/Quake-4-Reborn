@@ -78,7 +78,7 @@ static DWORD WINAPI download_thread(LPVOID) {
     Str err;
     bool ok = fs_mkdirs(tools.c());
     if (!ok) err = "The launcher's tools folder couldn't be made: " + sys_error_text(GetLastError()) + ".";
-    if (ok) ok = net_download(ESRGAN_URL, zip.c(), &d.permille, &d.cancel, sha, &bytes, err);
+    if (ok) ok = net_download(ESRGAN_URL, zip.c(), &d.permille, &d.cancel, sha, &bytes, err, ESRGAN_ZIP_SIZE);
     Str hex = ok ? sha256_hex(sha) : Str();
     if (ok && bytes != ESRGAN_ZIP_SIZE) { ok = false; err = "The file that came isn't the expected one (its size is wrong)."; }
     if (ok && *ESRGAN_ZIP_SHA256 && !(hex == ESRGAN_ZIP_SHA256)) { ok = false; err = "The file that came isn't the expected one (its checksum is wrong)."; }
@@ -160,6 +160,7 @@ const char* app_remaster_blocked(bool carryOn) {
     if (studio_stopping()) return "Closing the last preview";
     if (ai && app.esrganWhyNot) return app.esrganWhyNot;
     if (!app.inst.ok) return "Quake 4 wasn't found";
+    if (carryOn && app.rmHasSaved && !path_ieq(app.rmSaved.game.c(), app.inst.dir.c())) return "Made from another Quake 4 folder";
     if (app.esrganDl.thread) return "Once Real-ESRGAN has downloaded";
     if (ai && app.esrganExe.empty()) return "Download Real-ESRGAN first";
     if (app.remaster) return "A remaster is running";
@@ -191,9 +192,9 @@ void app_remaster_start(bool carryOn) {
 RemasterOptions app_remaster_options(bool carryOn) {
     RemasterOptions o;
     o.gameDir = app.inst.dir;
-    o.lang = app.gameLang.empty() ? Str("english") : app.gameLang;
-    o.workDir = work_dir();
     bool resume = carryOn && app.rmHasSaved;
+    o.lang = resume && !app.rmSaved.lang.empty() ? app.rmSaved.lang : app.gameLang.empty() ? Str("english") : app.gameLang;
+    o.workDir = work_dir();
     if (resume ? app.rmSaved.ai : app.rmAI) o.esrganExe = app.esrganExe;
     o.style = resume ? app.rmSaved.style : app.rmStyle;
     o.excluded = resume ? app.rmSaved.excluded : app.rmExcluded;
@@ -338,7 +339,8 @@ void app_remaster_update() {
         } else if (st.phase == RM_FAILED) {
             notice(Str::fmt("The remaster stopped: %s", st.error.c()).c(), th::bad);
         } else {
-            app_toast("Remaster stopped. Carry on whenever you like.", th::accent);
+            reload_saved();   // nothing is kept when it was stopped while it read the game's files
+            app_toast(app.rmHasSaved ? "Remaster stopped. Carry on whenever you like." : "Remaster stopped", th::accent);
         }
         reload_saved();
     }

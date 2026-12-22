@@ -43,6 +43,23 @@ void UI::begin_frame(Canvas* canvas, float frameDt) {
     layer = 0;
     popupVisible = false;
     scrollStack.clear();
+    stops.clear();
+    regions.clear();
+    firstStop[0] = firstStop[1] = 0;
+    keySeen = false;
+    tipNext = 0;
+    // whichever was used last leads: keys show the focus, the mouse hides it
+    if (f_abs(in.mx - lastX) + f_abs(in.my - lastY) > 2 * s || in.pressed[0] || in.pressed[1] || in.wheel != 0) {
+        keyNav = false;
+        lastX = in.mx;
+        lastY = in.my;
+    }
+    popupKeys.clear();
+    popupChars.clear();
+    if (popupId) {
+        rt_swap(popupKeys, in.keys);
+        rt_swap(popupChars, in.chars);
+    }
     captureDone = false;
     captured.clear();
     if (capturing) {
@@ -50,6 +67,9 @@ void UI::begin_frame(Canvas* canvas, float frameDt) {
             const KeyEvent& k = in.keys[i];
             if (!k.down) continue;
             if (k.vk == VK_ESCAPE) { captureDone = true; break; }
+            // Right Alt on a layout with AltGr arrives as Ctrl, then Alt
+            if (k.vk == VK_CONTROL && i + 1 < in.keys.n && in.keys[i + 1].down && in.keys[i + 1].vk == VK_MENU &&
+                (in.keys[i + 1].lp & (1 << 24))) continue;
             const char* n = ui_key_name_fn ? ui_key_name_fn(k.vk, k.lp) : 0;
             if (n) { captured = n; captureDone = true; }
         }
@@ -70,7 +90,8 @@ void UI::begin_frame(Canvas* canvas, float frameDt) {
 bool UI::mouse_in(const RectF& r) const { return r.contains(in.mx, in.my); }
 
 bool UI::hover(const RectF& r) {
-    if (modal && layer == 0) return false;
+    if ((modal && layer == 0) || keyNav) return false;
+    for (const RectF& o : over) if (o.contains(in.mx, in.my)) return false;
     if (popupId && layer < 2 && !popupAnchor.contains(in.mx, in.my)) return false;
     if (scrollStack.n && !scrollStack.back().view.contains(in.mx, in.my)) return false;
     return mouse_in(r);
@@ -79,11 +100,51 @@ bool UI::hover(const RectF& r) {
 bool UI::clicked(const RectF& r, int btn) { return hover(r) && in.pressed[btn]; }
 
 float& UI::anim(u32 id, int slot, float init) {
-    u32 key = id * 8u + (u32)slot;
-    for (int i = animKeys.n - 1; i >= 0; i--) if (animKeys[i] == key) return animVals[i];
-    animKeys.push(key);
-    animVals.push(init);
-    return animVals.back();
+    u32 k = id * 8u + (u32)slot;
+    if (!k) k = 1;                                    // 0 marks a free place
+    if (animCount * 2 >= animKeys.n) {
+        Vec<u32> keys;
+        Vec<float> vals;
+        rt_swap(keys, animKeys);
+        rt_swap(vals, animVals);
+        int size = rt_max(256, keys.n * 2);
+        animKeys.resize(size);
+        animVals.resize(size);
+        for (int i = 0; i < size; i++) { animKeys[i] = 0; animVals[i] = 0; }
+        for (int i = 0; i < keys.n; i++) {
+            if (!keys[i]) continue;
+            u32 at = (keys[i] * 2654435769u) >> 7 & (size - 1);
+            while (animKeys[at]) at = (at + 1) & (size - 1);
+            animKeys[at] = keys[i];
+            animVals[at] = vals[i];
+        }
+    }
+    u32 mask = animKeys.n - 1, at = (k * 2654435769u) >> 7 & mask;
+    while (animKeys[at] && animKeys[at] != k) at = (at + 1) & mask;
+    if (!animKeys[at]) {
+        animKeys[at] = k;
+        animVals[at] = init;
+        animCount++;
+    }
+    return animVals[at];
+}
+
+bool UI::press(UINT vk, bool repeat) {
+    for (int i = 0; i < in.keys.n; i++) {
+        KeyEvent& k = in.keys[i];
+        if (!k.down || k.vk != vk || k.ctrl || (!repeat && (k.lp & (1 << 30)))) continue;
+        k.down = false;
+        return true;
+    }
+    return false;
+}
+
+void UI::tip(u32 id, const RectF& r, const char* text) {
+    if (!text || !*text) return;
+    tipNext = id;
+    if (tipId != id) { tipId = id; tipT = 0; }
+    tipRect = r;
+    tipText = text;
 }
 
 float UI::approach(u32 id, int slot, float target, float speed) {
@@ -92,6 +153,112 @@ float UI::approach(u32 id, int slot, float target, float speed) {
     if (f_abs(v - target) > 0.002f) animating = true;
     else v = target;
     return v;
+}
+
+// ============================================================ keyboard focus
+bool ui_stop(u32 id, const RectF& r, float cut) {
+    if ((ui.modal && ui.layer == 0) || ui.mouseOnly || r.w <= 0) return false;
+    UI::Stop stop = { id, r, ui.layer ? 1 : 0, ui.scrollStack.n ? ui.regions.n - 1 : -1 };
+    ui.stops.push(stop);
+    if (ui.key != id) return false;
+    ui.keyRect = r;
+    ui.keySeen = true;
+    if (!ui.keyNav || ui.popupId) return false;
+    float s = ui.s;
+    RectF ring = r.inset(-4 * s);
+    ui.c->glow_rect(ring.inset(2 * s), 9 * s, col_alpha(th::accent, 0.28f));
+    ui.c->stroke_chamfer(ring, (cut + 2) * s, rt_max(1.0f, f_floor(1.5f * s)), th::accentHi, 0x5);
+    return true;
+}
+
+void ui_split(u32 id, const RectF& r, float* at) {
+    if (!ui_stop(id, r, 0)) return;
+    if (ui.press(VK_LEFT, true)) *at = f_clamp01(*at - 0.04f);
+    if (ui.press(VK_RIGHT, true)) *at = f_clamp01(*at + 0.04f);
+}
+
+// Moves the focus one step. A list that has more to show in that direction
+// scrolls first, and the step is taken when the next control is on screen.
+void UI::move_focus(const KeyEvent& k) {
+    int dx = k.vk == VK_LEFT ? -1 : k.vk == VK_RIGHT ? 1 : 0;
+    int dy = k.vk == VK_UP ? -1 : k.vk == VK_DOWN ? 1 : 0;
+    int tab = k.vk == VK_TAB ? (k.shift ? -1 : 1) : 0;
+    int top = modal ? 1 : 0, cur = -1, start = -1, first = -1, last = -1;
+    for (int i = 0; i < stops.n; i++) {
+        if (stops[i].layer != top) continue;
+        if (stops[i].id == key) cur = i;
+        if (start < 0) start = i;
+        if (first < 0 && i >= firstStop[top]) first = i;
+        last = i;
+    }
+    if (last < 0) return;
+    if (first < 0) first = last;
+    int next = -1;
+    if (cur < 0) next = tab < 0 ? last : first;
+    else {
+        int region = stops[cur].region;
+        const RectF a = stops[cur].r;
+        float best = 1e9f, row = 1e9f;
+        bool inside = false;
+        // up and down in a list go to the next row, whatever is in it: how far away that is
+        for (int i = 0; i < stops.n && dy && region >= 0; i++) {
+            const RectF& b = stops[i].r;
+            if (stops[i].layer == top && stops[i].region == region && (b.cy() - a.cy()) * dy > 2 * s)
+                row = rt_min(row, (b.cy() - a.cy()) * dy);
+        }
+        for (int i = 0; i < stops.n; i++) {
+            if (stops[i].layer != top || i == cur) continue;
+            const RectF& b = stops[i].r;
+            bool cross = !tab && (i < firstStop[top]) != (cur < firstStop[top]);
+            if (cross && dy && !top) continue;            // up and down stay on the rail, or on the page
+            float score;
+            if (tab) {
+                if ((i - cur) * tab <= 0) continue;
+                score = (float)((i - cur) * tab);
+            } else {
+                float along = dx ? (b.cx() - a.cx()) * dx : (b.cy() - a.cy()) * dy;
+                float room = dx ? (dx > 0 ? b.x - a.r() : a.x - b.r()) : (dy > 0 ? b.y - a.b() : a.y - b.b());
+                if (along <= 2 * s || room < -0.5f * (dx ? rt_min(a.w, b.w) : rt_min(a.h, b.h))) continue;
+                float side = dx ? rt_max(rt_max(b.y - a.b(), a.y - b.b()), 0.0f) : rt_max(rt_max(b.x - a.r(), a.x - b.r()), 0.0f);
+                float off = dx ? f_abs(b.cy() - a.cy()) : f_abs(b.cx() - a.cx());
+                score = rt_max(room, 0.0f) + side * 2.5f + off * 0.12f + (cross ? 1e5f : 0);
+                if (dy && region >= 0 && stops[i].region == region) score = off + (along > row + 0.5f * rt_min(a.h, b.h) ? 1e5f + along : 0);
+            }
+            bool same = region >= 0 && stops[i].region == region;
+            if ((same && !inside && !dx) || (score < best && (same || !inside || dx))) {
+                best = score;
+                next = i;
+                inside = same;
+            }
+        }
+        if (region >= 0 && !dx && (next < 0 || !inside)) {
+            const Region& g = regions[region];
+            float maxs = g.content - g.view.h, step = (dy ? dy : tab) * g.view.h * 0.6f;
+            if (step > 0 ? g.pos < maxs - 1 : g.pos > 1) {
+                if (keyWait < 40) {                       // two thirds of a second at most
+                    if (!keyWait) anim(g.id, 1) = rt_clamp(g.pos + step, 0.0f, maxs);
+                    keyWait++;
+                    keyStep = k;
+                    request_frames();
+                }
+                return;
+            }
+        }
+        if (next < 0 && tab) next = tab > 0 ? start : last;
+    }
+    if (next < 0) return;
+    key = stops[next].id;
+    keyRect = stops[next].r;
+    keySeen = true;
+    if (stops[next].region >= 0) {                        // keep a row's worth of context in view
+        const Region& g = regions[stops[next].region];
+        float y = keyRect.y - g.view.y + g.pos, room = rt_min(96 * s, (g.view.h - keyRect.h) * 0.4f);
+        float& target = anim(g.id, 1);
+        if (y - room < target) target = y - room;
+        else if (y + keyRect.h + room > target + g.view.h) target = y + keyRect.h + room - g.view.h;
+        target = rt_clamp(target, 0.0f, rt_max(0.0f, g.content - g.view.h));
+    }
+    request_frames();
 }
 
 // ============================================================ helpers
@@ -366,15 +533,29 @@ void ui_icon(int icon, const RectF& r, u32 col) {
 }
 
 // ============================================================ widgets
-static bool button_logic(u32 id, const RectF& r, bool enabled, bool& hov) {
+static bool mouse_logic(u32 id, u32 stop, const RectF& r, bool enabled, bool& hov) {
     hov = enabled && ui.hover(r);
     if (hov) { ui.hotNext = id; ui.cursor = 1; }
-    if (hov && ui.in.pressed[0]) ui.active = id;
+    if (hov && ui.in.pressed[0]) { ui.active = id; ui.key = stop; }
     bool click = false;
     if (ui.active == id && ui.in.released[0]) {
         click = hov;
         ui.active = 0;
     }
+    return click;
+}
+static bool button_logic(u32 id, const RectF& r, bool enabled, bool& hov, float cut = 6) {
+    bool click = mouse_logic(id, id, r, enabled, hov);
+    if (enabled && ui_stop(id, r, cut)) {
+        hov = true;
+        if (ui.press(VK_RETURN) || ui.press(VK_SPACE)) click = true;
+    }
+    return click;
+}
+bool ui_hit(u32 id, const RectF& r, bool* hot, bool enabled, float cut) {
+    bool hov;
+    bool click = button_logic(id, r, enabled, hov, cut);
+    if (hot) *hot = hov;
     return click;
 }
 
@@ -434,9 +615,10 @@ bool ui_button(u32 id, const RectF& r, const char* label, int style, bool enable
     return click && enabled;
 }
 
-bool ui_icon_button(u32 id, const RectF& r, int icon, const char*) {
+bool ui_icon_button(u32 id, const RectF& r, int icon, const char* tip) {
     bool hov;
     bool click = button_logic(id, r, true, hov);
+    if (hov) ui.tip(id, r, tip);
     float ht = ui.approach(id, 0, hov ? 1.0f : 0.0f, 16);
     if (ht > 0) ui.c->fill_rect(r, icon == IC_CLOSE ? rgba(232, 17, 35, (int)(230 * ht)) : rgba(255, 255, 255, (int)(22 * ht)));
     float sz = rt_min(r.w, r.h) * 0.42f;
@@ -510,6 +692,21 @@ bool ui_slider(u32 id, const RectF& r, float* v, float minv, float maxv, float s
         *v = rt_clamp(*v + (ui.in.wheel > 0 ? st : -st), minv, maxv);
         ui.in.wheel = 0;
     }
+    if (hov && ui.in.pressed[0]) ui.key = id;
+    if (ui_stop(id, hit.inset(0, 3 * ui.s))) {
+        hov = true;
+        float st = step > 0 ? step : (maxv - minv) / 100, was = *v;
+        for (; ui.press(VK_RIGHT, true); ) *v += st;
+        for (; ui.press(VK_LEFT, true); ) *v -= st;
+        if (ui.press(VK_NEXT, true)) *v -= rt_max(st, (maxv - minv) / 10);
+        if (ui.press(VK_PRIOR, true)) *v += rt_max(st, (maxv - minv) / 10);
+        if (ui.press(VK_HOME)) *v = minv;
+        if (ui.press(VK_END)) *v = maxv;
+        if (*v != was) {                              // the focus alone leaves 3.75 from the game's config as it is
+            if (step > 0) *v = minv + f_iround((*v - minv) / step) * step;
+            *v = rt_clamp(*v, minv, maxv);
+        }
+    }
     if (f_abs(*v - old) > 1e-6f) changed = true;
     float t = f_clamp01((*v - minv) / (maxv - minv));
     float ht = ui.approach(id, 0, (hov || ui.active == id) ? 1.0f : 0.0f, 14);
@@ -535,8 +732,16 @@ bool ui_segmented(u32 id, const RectF& r, const char* const* labels, int n, int*
     c.stroke_chamfer(r, cut, 1, th::line, 0x5);
     float sw = r.w / n;
     bool changed = false;
+    if (ui_stop(id, r)) {                             // one stop: the arrows pick, Enter and Space go round
+        int to = *sel;
+        if (ui.press(VK_RIGHT, true)) to = rt_min(to + 1, n - 1);
+        if (ui.press(VK_LEFT, true)) to = rt_max(to - 1, 0);
+        if (ui.press(VK_RETURN) || ui.press(VK_SPACE)) to = (to + 1) % n;
+        if (to != *sel) { *sel = to; changed = true; }
+    }
     if (*sel >= 0 && *sel < n) {
-        RectF hl(r.x + sw * *sel + 2 * ui.s, r.y + 2 * ui.s, sw - 4 * ui.s, r.h - 4 * ui.s);
+        float at = ui.approach(id, 2, (float)*sel, 20);
+        RectF hl(r.x + sw * at + 2 * ui.s, r.y + 2 * ui.s, sw - 4 * ui.s, r.h - 4 * ui.s);
         c.fill_chamfer_grad_v(hl, cut - 1, rgba(64, 85, 37), rgba(40, 54, 26));
         c.stroke_chamfer(hl, cut - 1, 1, col_alpha(th::accent, 0.7f));
     }
@@ -551,7 +756,7 @@ bool ui_segmented(u32 id, const RectF& r, const char* const* labels, int n, int*
         RectF sr(r.x + sw * i, r.y, sw, r.h);
         u32 sid = ui_id2(id, i);
         bool hov;
-        bool click = button_logic(sid, sr, true, hov);
+        bool click = mouse_logic(sid, id, sr, true, hov);
         if (click && *sel != i) { *sel = i; changed = true; }
         float ht = ui.approach(sid, 0, hov ? 1.0f : 0.0f, 14);
         u32 tc = (*sel == i) ? th::accentHi : col_lerp(th::textDim, th::text, ht);
@@ -561,8 +766,44 @@ bool ui_segmented(u32 id, const RectF& r, const char* const* labels, int n, int*
     return changed;
 }
 
+int ui_tabs(u32 id, const RectF& r, const char* const* labels, int n, int sel) {
+    Canvas& c = *ui.c;
+    Font* f = fb(14);
+    float s = ui.s, total = 0, gap = 28 * s, track = 1.3f * s;
+    for (int i = 0; i < n; i++) total += text_width(f, upper(labels[i]).c(), track);
+    if (n > 1) gap = rt_clamp((r.w - total) / (n - 1), 8 * s, gap);
+    float line = f_floor(r.y + 29 * s), x = r.x, lx = 0, lw = 0;
+    c.fill_rect(RectF(r.x, line, r.w, 1), th::line);
+    int picked = -1;
+    for (int i = 0; i < n; i++) {
+        Str label = upper(labels[i]);
+        float w = text_width(f, label.c(), track);
+        bool hov;
+        u32 tid = ui_id2(id, i);
+        if (ui_hit(tid, RectF(x - gap * 0.4f, r.y - 2 * s, w + gap * 0.8f, 30 * s), &hov, true, 4)) picked = i;
+        float t = ui.approach(tid, 1, i == sel ? 1.0f : hov ? 0.55f : 0.0f, 14);
+        draw_text(c, f, x, r.y + 5 * s, label.c(), col_lerp(th::textFaint, i == sel ? th::accentHi : th::text, t), track);
+        if (i == sel) { lx = x - r.x; lw = w; }
+        x += w + gap;
+    }
+    if (lw > 0) {
+        RectF light(ui.approach(id, 0, lx, 18) + r.x, line - 1 * s, ui.approach(id, 1, lw, 18), f_floor(2 * s));
+        c.glow_rect(light, 6 * s, col_alpha(th::accent, 0.30f));
+        c.fill_rect(light, th::accent);
+    }
+    return picked;
+}
+
 bool ui_dropdown(u32 id, const RectF& r, const Vec<Str>& items, int* sel, const char* placeholder) {
     bool changed = false;
+    if (ui.popupId == id || ui.popupResultId == id) {      // an open list closes when its items change
+        bool same = items.n == ui.popupItems.n;
+        for (int i = 0; same && i < items.n; i++) same = items[i] == ui.popupItems[i];
+        if (!same) {
+            if (ui.popupId == id) ui.popupId = 0;
+            ui.popupResult = -1;
+        }
+    }
     if (ui.popupResultId == id) {
         if (ui.popupResult >= 0 && ui.popupResult < items.n && ui.popupResult != *sel) { *sel = ui.popupResult; changed = true; }
         ui.popupResultId = 0;
@@ -575,10 +816,12 @@ bool ui_dropdown(u32 id, const RectF& r, const Vec<Str>& items, int* sel, const 
         if (open) ui.popupId = 0;
         else {
             ui.popupId = id;
+            ui.popupLayer = ui.layer;
+            ui.popupT = ui.motion ? 0.0f : 1.0f;
             ui.popupItems = items;
             ui.popupSel = *sel;
             ui.popupScroll = -1;
-            ui.popupHighlight = -1;
+            ui.popupHighlight = ui.keyNav ? *sel : -1;
         }
     }
     open = ui.popupId == id;
@@ -641,15 +884,17 @@ static Str pasted_line(bool allowQuotes) {
     return clean;
 }
 
-bool ui_textbox(u32 id, const RectF& r, Str* s, int maxLen, bool q4colors, const char* placeholder, bool allowQuotes) {
+bool ui_textbox(u32 id, const RectF& r, Str* s, int maxLen, bool q4colors, const char* placeholder, bool allowQuotes, int icon) {
     bool hov = ui.hover(r);
     if (hov) { ui.hotNext = id; ui.cursor = 2; }
     Font* f = fm(16);
-    RectF tr(r.x + 12 * ui.s, r.y, r.w - 24 * ui.s, r.h);
+    RectF tr(r.x + (icon ? 42 : 12) * ui.s, r.y, r.w - (icon ? 54 : 24) * ui.s, r.h);
     bool changed = false;
     bool press = hov && ui.in.pressed[0];
-    if (press) { ui.focus = ui.active = id; ui.caretTime = ui.time; }
+    bool had = ui.key == id && ui.keySeen;
+    if (press) { ui.focus = ui.active = ui.key = id; ui.caretTime = ui.time; }
     else if (ui.in.pressed[0] && ui.focus == id) ui.focus = 0;
+    if (ui_stop(id, r, 5) && !had && ui.focus != id && ui.tabbed == id) { ui.focus = id; ui.caretTime = ui.time; ui.tabbed = 0; }
     bool focused = ui.focus == id;
     if (focused) {
         ui.visibleFocus = id;
@@ -719,9 +964,11 @@ bool ui_textbox(u32 id, const RectF& r, Str* s, int maxLen, bool q4colors, const
                 else ui.caret = k.ctrl ? word_edge(*s, ui.caret, forward) :
                                 forward ? utf8_next(*s, ui.caret) : utf8_prev(*s, ui.caret);
             } break;
-            case VK_HOME: ui.caret = 0; break;
-            case VK_END: ui.caret = s->len(); break;
-            case VK_RETURN: case VK_ESCAPE: case VK_TAB: ui.focus = 0; break;
+            case VK_HOME: ui.caret = 0; ui.in.keys[i].down = false; break;        // the page has the same keys
+            case VK_END: ui.caret = s->len(); ui.in.keys[i].down = false; break;
+            case VK_UP: case VK_DOWN: if (ui.layer) continue; [[fallthrough]];    // a dialog's list has these
+            case VK_TAB: ui.focus = 0; ui.key = id; ui.keySeen = true; break;     // end_frame moves on
+            case VK_RETURN: case VK_ESCAPE: ui.focus = 0; ui.in.keys[i].down = false; break;
             default: continue;
             }
             if (!k.shift) ui.anchor = ui.caret;
@@ -744,6 +991,7 @@ bool ui_textbox(u32 id, const RectF& r, Str* s, int maxLen, bool q4colors, const
     float ht = ui.approach(id, 0, (hov || focused) ? 1.0f : 0.0f, 14);
     c.fill_chamfer(r, cut, rgba(0, 0, 0, 110), 0x5);
     c.stroke_chamfer(r, cut, 1, focused ? th::accent : col_lerp(th::lineStrong, th::accentLo, ht), 0x5);
+    if (icon) ui_icon(icon, RectF(r.x + 15 * ui.s, r.cy() - 8 * ui.s, 16 * ui.s, 16 * ui.s), focused ? th::accent : th::textFaint);
     c.push_clip(tr.inset(0, 2));
     float baseY = f_floor(tr.cy() + f->capHeight * 0.5f + 0.5f) - f->ascent;
     float caretX = focused ? text_width(f, s->sub(0, ui.caret).c()) : 0;
@@ -769,15 +1017,15 @@ bool ui_keyslot(u32 id, const RectF& r, const char* key, Str& out) {
     bool capturing = ui.capturing == id;
     if (capturing && ui.captureDone) {
         ui.capturing = 0;
-        if (!ui.captured.empty()) { out = ui.captured; return true; }
+        if (!ui.captured.empty()) { ui_stop(id, r, 5); out = ui.captured; return true; }
         capturing = false;
     }
-    bool hov;
-    bool click = !capturing && button_logic(id, r, true, hov);
-    if (capturing) hov = true;
+    bool hov = false;
+    bool click = !capturing && button_logic(id, r, true, hov, 5);
+    bool cleared = !capturing && hov && (ui.in.pressed[1] || (ui.keyNav && (ui.press(VK_DELETE) || ui.press(VK_BACK))));
+    if (capturing) { ui_stop(id, r, 5); hov = true; }     // it keeps the keyboard's place
     if (click) { ui.capturing = id; ui.focus = 0; }
     if (ui.capturing == id) ui.visibleCapture = id;
-    bool cleared = !capturing && hov && ui.in.pressed[1];
     float ht = ui.approach(id, 0, hov ? 1.0f : 0.0f, 14);
     if (capturing) {
         float pulse = 0.5f + 0.5f * f_sin(ui.time * 7);
@@ -801,6 +1049,7 @@ bool ui_keyslot(u32 id, const RectF& r, const char* key, Str& out) {
 float ui_scroll_begin(u32 id, const RectF& view, float* pos, float contentH) {
     float maxs = rt_max(0.0f, contentH - view.h);
     float target = ui.anim(id, 1, *pos);
+    if (*pos != ui.anim(id, 3, *pos)) target = *pos;      // moved from outside: stay there
     if (ui.mouse_in(view) && !(ui.modal && ui.layer == 0) && !ui.popupId && ui.in.wheel != 0) {
         target -= ui.in.wheel * 70 * ui.s;
         ui.in.wheel = 0;
@@ -820,9 +1069,12 @@ float ui_scroll_begin(u32 id, const RectF& view, float* pos, float contentH) {
         *pos = rt_clamp(*pos, 0.0f, maxs);
     }
     ui.anim(id, 1) = target;   // grabbing the thumb can reallocate the animation table
+    ui.anim(id, 3) = *pos;
     ui.c->push_clip(view);
     UI::Scroll sc = { id, view, pos, contentH };
     ui.scrollStack.push(sc);
+    UI::Region g = { id, view, *pos, contentH };
+    ui.regions.push(g);
     return view.y - *pos;
 }
 
@@ -834,6 +1086,19 @@ void ui_scroll_end() {
     const RectF& v = sc.view;
     if (sc.content <= v.h + 0.5f) return;
     float maxs = sc.content - v.h;
+    // the keys nobody inside wanted; the first list on the page gets them
+    if (!ui.modal || ui.layer) {
+        float page = 0;
+        for (; ui.press(VK_NEXT, true); ) page += v.h * 0.85f;
+        for (; ui.press(VK_PRIOR, true); ) page -= v.h * 0.85f;
+        if (ui.press(VK_HOME)) page = -1e6f;
+        if (ui.press(VK_END)) page = 1e6f;
+        if (page != 0) {
+            float& target = ui.anim(sc.id, 1);
+            target = rt_clamp(target + page, 0.0f, maxs);
+            ui.animating = true;
+        }
+    }
     float thumbH = rt_max(30 * ui.s, v.h * v.h / sc.content);
     float ty = v.y + (v.h - thumbH) * (*sc.pos / maxs);
     RectF bar(v.r() - 6 * ui.s, v.y, 4 * ui.s, v.h);
@@ -854,7 +1119,47 @@ void UI::end_frame() {
     if (focus != visibleFocus) focus = 0;
     if (!focus) editing = 0;
     if (capturing != visibleCapture) capturing = 0;
-    if (!in.down[0]) active = 0;
+    if (!in.down[0] && !in.down[1]) active = 0;       // Material Studio pans with the right button
+    // ---- the keyboard's place
+    if (!keySeen && !keyWait) key = 0;
+    if (keyWait) {                                    // the list has scrolled a little further
+        KeyEvent k = keyStep;
+        int waited = keyWait;
+        move_focus(k);
+        if (keyWait == waited) keyWait = 0;
+    }
+    for (int i = 0; i < in.keys.n; i++) {
+        KeyEvent& k = in.keys[i];
+        bool step = k.vk == VK_TAB || k.vk == VK_LEFT || k.vk == VK_RIGHT || k.vk == VK_UP || k.vk == VK_DOWN;
+        if (!k.down || k.ctrl || !step || focus || capturing) continue;
+        k.down = false;
+        bool shown = keyNav && key;
+        keyNav = true;
+        lastX = in.mx;
+        lastY = in.my;
+        keyWait = 0;
+        if (shown || k.vk == VK_TAB || !key) move_focus(k);
+        tabbed = key;
+        request_frames();
+    }
+    // ---- tooltip
+    if (!tipNext) tipId = 0;
+    else if (!popupId) {
+        tipT += dt;
+        if (tipT < 0.45f) request_frames();
+        else {
+            Font* f = font_get(FACE_BODY, f_iround(14 * s));
+            float a = rt_min(1.0f, (tipT - 0.45f) / 0.12f);
+            if (a < 1) request_frames();
+            float w = f_ceil(text_width(f, tipText.c())) + 20 * s, h = f_floor(27 * s);
+            RectF t(f_floor(rt_clamp(tipRect.cx() - w * 0.5f, 6 * s, rt_max(6 * s, c->w - w - 6 * s))), f_floor(tipRect.b() + 7 * s), w, h);
+            if (t.b() > c->h - 4 * s) t.y = f_floor(tipRect.y - h - 7 * s);
+            c->shadow_rect(t.inset(2 * s), 0, 12 * s, rgba(0, 0, 0, (int)(150 * a)));
+            c->fill_chamfer(t, 5 * s, col_alpha(rgba(24, 32, 28, 252), a), 0x5);
+            c->stroke_chamfer(t, 5 * s, 1, col_alpha(th::lineStrong, a), 0x5);
+            draw_text_in(*c, f, t, tipText.c(), col_alpha(th::text, a), ALIGN_CENTER);
+        }
+    }
     // A result is for the immediately following draw only.
     popupResultId = 0;
     popupResult = -1;
@@ -874,31 +1179,54 @@ void UI::end_frame() {
     float maxs = rt_max(0.0f, content - vis * itemH);
     if (popupScroll < 0) popupScroll = (popupSel - vis / 2) * itemH;
     popupScroll = rt_clamp(popupScroll, 0.0f, maxs);
-    for (int i = 0; i < in.keys.n; i++) {
-        const KeyEvent& key = in.keys[i];
-        if (!key.down) continue;
+    auto highlight = [&](int i) {
+        popupHighlight = rt_clamp(i, 0, popupItems.n - 1);
+        popupScroll = rt_clamp(popupScroll, (popupHighlight - vis + 1) * itemH, popupHighlight * itemH);
+    };
+    for (int i = 0; i < popupKeys.n; i++) {
+        const KeyEvent& k = popupKeys[i];
+        if (!k.down) continue;
         int next = popupHighlight < 0 ? popupSel : popupHighlight;
-        switch (key.vk) {
+        switch (k.vk) {
         case VK_UP: next--; break;
         case VK_DOWN: next++; break;
+        case VK_PRIOR: next -= vis - 1; break;
+        case VK_NEXT: next += vis - 1; break;
         case VK_HOME: next = 0; break;
         case VK_END: next = popupItems.n - 1; break;
-        case VK_RETURN:
+        case VK_RETURN: case VK_TAB:
             popupResult = next;
             popupResultId = popupId;
             popupId = 0;
             request_frames();
             return;
-        case VK_ESCAPE: popupId = 0; return;
+        case VK_ESCAPE: popupId = 0; request_frames(); return;
         default: continue;
         }
-        popupHighlight = rt_clamp(next, 0, popupItems.n - 1);
-        popupScroll = rt_clamp(popupScroll, (popupHighlight - vis + 1) * itemH, popupHighlight * itemH);
+        highlight(next);
     }
+    // a letter goes to the next entry that starts with it
+    for (int i = 0; i < popupChars.n; i++) {
+        u32 ch = popupChars[i] >= 'a' && popupChars[i] <= 'z' ? popupChars[i] - 32 : popupChars[i];
+        int from = popupHighlight < 0 ? popupSel : popupHighlight;
+        for (int j = 1; j <= popupItems.n; j++) {
+            int at = (rt_max(from, 0) + j) % popupItems.n;
+            u8 head = popupItems[at].empty() ? 0 : (u8)popupItems[at].c()[0];
+            if (head >= 'a' && head <= 'z') head -= 32;
+            if (ch > 32 && head == ch) { highlight(at); break; }
+        }
+    }
+    popupT = motion ? f_approach(popupT, 1, 22, dt) : 1;
+    if (popupT > 0.99f) popupT = 1; else request_frames();
     int oldLayer = layer;
     layer = 2;
     if (r.contains(in.mx, in.my) && in.wheel != 0) { popupScroll = rt_clamp(popupScroll - in.wheel * itemH * 2, 0.0f, maxs); in.wheel = 0; }
-    cv.shadow_rect(r, 0, 18 * s, rgba(0, 0, 0, 160));
+    if (popupT < 1) {                                 // unfolds from the control
+        bool up = r.y < popupAnchor.y;
+        float cut = f_floor(r.h * (1 - popupT));
+        cv.push_clip(up ? RectF(0, r.y + cut, (float)cv.w, (float)cv.h) : RectF(0, 0, (float)cv.w, r.b() - cut));
+    }
+    cv.shadow_rect(r.inset(3 * s), 0, 21 * s, rgba(0, 0, 0, 160));   // tucked under the cut corners
     cv.fill_chamfer(r, 6 * s, rgba(18, 24, 22, 255), 0x5);
     cv.stroke_chamfer(r, 6 * s, 1, th::accentLo, 0x5);
     RectF inner = r.inset(4 * s);
@@ -927,6 +1255,7 @@ void UI::end_frame() {
         float ty = inner.y + (inner.h - th2) * (popupScroll / rt_max(1.0f, maxs));
         cv.fill_rrect(RectF(inner.r() - 3 * s, ty, 3 * s, th2), 1.5f * s, rgba(255, 255, 255, 60));
     }
+    if (popupT < 1) cv.pop_clip();
     layer = oldLayer;
     // Consume the outside click without toggling the control under it.
     bool outside = (in.pressed[0] || in.pressed[1]) && !r.contains(in.mx, in.my) && !popupAnchor.contains(in.mx, in.my);

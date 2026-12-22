@@ -41,7 +41,18 @@ static Str fingerprint(const Ini& i) {
     sha.finish(hash);
     return sha256_hex(hash);
 }
-void profileWrite(Ini& ini, const Str& name, const Str& mod) {
+// What belongs to the player and their PC. A file for someone else leaves it out, and loading keeps the reader's own.
+static const char* const OWN[] = { "ui_name", "sensitivity", "m_pitch", "s_volume", "s_musicVolume", "s_radioChatterFraction",
+                                   "s_voiceVolume", "r_mode", "r_customWidth", "r_customHeight", "r_aspectRatio", "r_fullscreen",
+                                   "r_displayRefresh" };
+void profileStrip(Ini& ini) {
+    SavedPreset p;
+    if (!decode_preset(decode(ini.get("play", "preset")), p)) return;
+    for (const char* id : OWN) p.setup.profile.unset(id);
+    ini.set("play", "preset", encode(encode_preset(p)).c());
+    ini.set("integrity", "sha256", fingerprint(ini).c());
+}
+void profileWrite(Ini& ini, const Str& name, const Str& mod, bool share) {
     ini.items.clear();
     SavedPreset p;
     p.name = name;
@@ -57,10 +68,12 @@ void profileWrite(Ini& ini, const Str& name, const Str& mod) {
         ini.set("retail", Str::fmt("pack%d", i + 1).c(), (Str(pack.enabled ? "1" : "0") + pack.id).c());
     }
     ini.set("integrity", "sha256", fingerprint(ini).c());
+    if (share) profileStrip(ini);
 }
 bool profileRead(const Ini& ini, SavedPreset& p, Str& mod, OqSettings& engine, Vec<Str>& order, Str& err) {
     err = "This play profile is damaged or uses a different format.";
-    if (ini.get_int("play", "format") != 1 || fingerprint(ini) != ini.get("integrity", "sha256") ||
+    // a real one has a few hundred keys, 2000 at most; fingerprint() takes minutes for 100,000 sections
+    if (ini.items.n > 4096 || ini.get_int("play", "format") != 1 || fingerprint(ini) != ini.get("integrity", "sha256") ||
         !decode_preset(decode(ini.get("play", "preset")), p) || !slot(p.name))
         return false;
     mod = ini.get("play", "mod");
@@ -83,19 +96,48 @@ bool profileRead(const Ini& ini, SavedPreset& p, Str& mod, OqSettings& engine, V
     err.clear();
     return true;
 }
-static bool loadFile(const Str& path, SavedPreset& preset, Str& mod, OqSettings& engine, Vec<Str>& order) {
+static bool readFile(const Str& path, SavedPreset& preset, Str& mod, OqSettings& engine, Vec<Str>& order, Str& err) {
     Ini ini;
     u32 bytes = 0;
-    Str err = "Choose a valid .q4r play profile under 1 MB.";
-    if (!plain(path) || !fs_file_info(path.c(), 0, &bytes) || bytes > 1024 * 1024 || !ini.load(path.c()) ||
-        !profileRead(ini, preset, mod, engine, order, err)) {
-        notify(err, true);
-        return false;
-    }
-    return true;
+    err = "Choose a valid .q4r play profile under 1 MB.";
+    return plain(path) && fs_file_info(path.c(), 0, &bytes) && bytes <= 1024 * 1024 && ini.load(path.c()) &&
+           profileRead(ini, preset, mod, engine, order, err);
+}
+static bool loadFile(const Str& path, SavedPreset& preset, Str& mod, OqSettings& engine, Vec<Str>& order) {
+    Str err;
+    if (readFile(path, preset, mod, engine, order, err)) return true;
+    notify(err, true);
+    return false;
 }
 static Str profilePath(const Str& name) {
     return join(location("PlayProfiles"), name + ".q4r");
+}
+Str profileNote(const Str& name) {
+    static const char DOT[] = "  \xC2\xB7  ";
+    SavedPreset p;
+    Str mod, err;
+    OqSettings engine;
+    Vec<Str> order;
+    if (!readFile(profilePath(name), p, mod, engine, order, err)) return "Damaged, or from another version";
+    Str note;
+    int packs = 0;
+    if (engine.active) {
+        note = Str("openQ4") + DOT + oq_look_name(engine);
+        if (engine.values[OQ_API]) note += Str(DOT) + OQ_OPTIONS[OQ_API].choices[engine.values[OQ_API]];
+        packs = engine.packs.active() ? engine.packs.ids.n : 0;
+    } else {
+        const Profile& set = p.setup.profile;
+        note = mod.empty() ? Str("Quake 4") : mod;
+        if (set.get("r_mode")) {                // one made to share leaves the resolution out
+            DisplaySel d;
+            q4_display_get(set, p.setup.borderless, d);
+            note += DOT + Str::fmt("%d \xC3\x97 %d", d.w, d.h);
+        }
+        int aa = set.ivalue("r_multiSamples");
+        note += Str(DOT) + (aa > 1 ? Str::fmt("%dx AA", aa) : Str("No AA"));
+        for (const Str& o : order) packs += o[0] == '1';
+    }
+    return packs ? note + DOT + Str::fmt("%d pack%s", packs, packs == 1 ? "" : "s") : note;
 }
 void profileSave(bool share) {
     if (!ready()) return;
@@ -122,7 +164,7 @@ void profileSave(bool share) {
     }
     h.confirm = false;
     Ini ini;
-    profileWrite(ini, name, app.oq.active ? Str() : h.mod);
+    profileWrite(ini, name, app.oq.active ? Str() : h.mod, share);
     if (!fs_mkdirs(path_dir(file.c()).c()) || !ini.save(file.c())) {
         notify("Could not write the profile.", true);
         return;
@@ -146,7 +188,10 @@ void profileImport() {
     Str name = p.name;
     for (int i = 2; i < 999 && fs_exists(profilePath(name).c()); i++)
         name = p.name.sub(0, 38) + Str::fmt(" %d", i);
-    if (!fs_mkdirs(location("PlayProfiles").c()) || !fs_copy(files[0].c(), profilePath(name).c(), false)) {
+    Ini copy;
+    if (!copy.load(files[0].c())) return;
+    profileStrip(copy);                         // files from before 1.6 still have the sender's name and resolution
+    if (!fs_mkdirs(location("PlayProfiles").c()) || !copy.save(profilePath(name).c())) {
         notify("Could not import that play profile.", true);
         return;
     }
@@ -172,6 +217,25 @@ static bool arrange(const Vec<Str>& order, Str& err) {
         bool on = i < order.n && order[i][0] == '1';
         if (app.packs.packs[i].enabled != on && !pack_set_enabled(app.packs, i, on, err)) return false;
     }
+    return true;
+}
+// Undo after a profile was loaded brings back the engine, mod and packs as well as the settings.
+struct Around { OqSettings engine; Str mod; Vec<Str> packs; };
+static Vec<Around> around;      // before and after each one loaded
+static bool switchAround(int delta, int pair) {
+    if (!ready()) return false;
+    const Around& to = around[pair * 2 + (delta > 0)];
+    app_packs_refresh();
+    Vec<Str> order;             // packs removed since are left out
+    for (const Str& p : to.packs)
+        if (pack_find_id(app.packs, p.sub(1).c()) >= 0) order.push(p);
+    Str err;
+    if (!arrange(order, err) || !app_apply_engine(to.engine)) {
+        notify(err.empty() ? Str("Could not switch back. Check the launcher's data folder.") : err, true);
+        return false;
+    }
+    setMod(to.mod);
+    refresh();
     return true;
 }
 static void rollback(const Vec<Str>& old, const Str& error) {
@@ -225,7 +289,13 @@ void profileLoad() {
         return;
     }
     setMod(mod);
-    use_setup(resolve_setup(previous, p.setup, false), "Play profile");
+    Setup next = resolve_setup(previous, p.setup, false);
+    for (const char* id : OWN)
+        if (!p.setup.profile.get(id))
+            if (const char* mine = previous.profile.get(id)) next.profile.set(id, mine);
+    if (!p.setup.profile.get("r_fullscreen")) next.borderless = previous.borderless;
+    int mark = history_mark();
+    use_setup(next, "Play profile");
     if (!app_save_now()) {
         app_apply_engine(before);
         setMod(oldMod);
@@ -234,8 +304,14 @@ void profileLoad() {
         rollback(old, "Settings could not be saved. Check your game folder.");
         return;
     }
+    around.push({ before, oldMod, old });
+    around.push({ engine, mod, snapshot() });
+    history_also(mark, "Play profile", switchAround, around.n / 2 - 1);
+    Str loaded = h.profiles[h.selected];
     refresh();
-    notify("Profile loaded. Play and Continue now use this setup.");
+    for (int i = 0; i < h.profiles.n; i++)
+        if (h.profiles[i] == loaded) h.selected = i;
+    app_toast("Profile loaded. Play and Continue now use this setup.", th::good, true);
 }
 void groupSwitch(const Group& group, bool enable) {
     if (!ready()) return;
@@ -246,6 +322,7 @@ void groupSwitch(const Group& group, bool enable) {
     }
     if (app.oq.active) {
         OqSettings s = app.oq;
+        if (enable && !s.packs.enabled) s.packs.ids.clear();   // a suspended selection shows as off
         for (const Str& id : group.ids) {
             int i = s.packs.index(id.c());
             if (i >= 0 && !enable) s.packs.ids.remove(i);

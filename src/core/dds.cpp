@@ -97,10 +97,12 @@ bool dds_decode(const u8* d, int n, Image& out) {
     int w = info.w, h = info.h;
     const u8* p = d + 128;
     const u8* end = d + n;
+    int plain = info.format == DDS_RGBA ? 4 : info.format == DDS_RGB ? 3 : 0;
+    i64 need = plain ? (i64)w * h * plain : (i64)((w + 3) / 4) * ((h + 3) / 4) * (info.format == DDS_DXT1 ? 8 : 16);
+    if (end - p < need) return false;   // before reserving memory for a size the file only claims
     out.alloc(w, h);
     if (info.format == DDS_RGBA || info.format == DDS_RGB) {
         int bpp = info.format == DDS_RGBA ? 4 : 3;
-        if (end - p < (i64)w * h * bpp) return false;
         u32 rm = rd32(d + 92), gm = rd32(d + 96), bm = rd32(d + 100), am = rd32(d + 104);
         if (!(rd32(d + 80) & DDPF_ALPHAPIXELS)) am = 0;
         int rs = mask_shift(rm), gs = mask_shift(gm), bs = mask_shift(bm), as = mask_shift(am);
@@ -115,7 +117,6 @@ bool dds_decode(const u8* d, int n, Image& out) {
     }
     int bsize = info.format == DDS_DXT1 ? 8 : 16;
     int bw = (w + 3) / 4, bh = (h + 3) / 4;
-    if (end - p < (i64)bw * bh * bsize) return false;
     u32 px[16];
     for (int by = 0; by < bh; by++)
         for (int bx = 0; bx < bw; bx++, p += bsize) {

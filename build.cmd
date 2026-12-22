@@ -17,6 +17,8 @@ set "ROOT=%~dp0"
 set "OUT=%ROOT%build"
 set "OBJ=%OUT%\obj"
 if not exist "%OBJ%" mkdir "%OBJ%"
+rem everything is compiled again; objects of renamed sources must not be linked
+del /q "%OBJ%\*.obj" >nul 2>nul
 
 rem ---- locate Visual Studio (vswhere first, then the known VS 2026 path)
 set "VCVARS="
@@ -33,9 +35,9 @@ if not exist "%VCVARS%" (
 call "%VCVARS%" x86 >nul
 if errorlevel 1 ( echo ERROR: vcvarsall failed & exit /b 1 )
 
-set CFLAGS=/nologo /c /O2 /Oi /GS- /GR- /EHs-c- /Zl /arch:SSE /fp:fast /W3 /wd4996 ^
+set CFLAGS=/nologo /c /MP /O2 /Oi /GS- /GR- /EHs-c- /Zl /arch:SSE /fp:fast /W3 /wd4996 ^
  /Zc:threadSafeInit- /std:c++20 /utf-8 /DUNICODE /D_UNICODE /D_HAS_EXCEPTIONS=0 ^
- /I"%ROOT%src" /I"%ROOT%res" /Zi /Fd"%OBJ%\vc.pdb" /Fo"%OBJ%\\"
+ /I"%ROOT%src" /I"%ROOT%res" /Z7 /Fo"%OBJ%\\"
 
 set SOURCES=
 for %%d in (rt core game gfx ui app) do (
@@ -64,7 +66,8 @@ if not exist "%OUT%\licenses" mkdir "%OUT%\licenses"
 copy /y "%ROOT%assets\fonts\OFL-*.txt" "%OUT%\licenses\" >nul
 
 if /i "%~1"=="nocheck" goto done
-where python >nul 2>nul
+rem Windows 10 and 11 have a python.exe that only opens the Store: run it to know
+python -c "" >nul 2>nul
 if errorlevel 1 ( echo NOTE: python not found, skipping XP import check & goto done )
 python "%ROOT%tools\check_xp.py" "%OUT%\Quake4Reborn.exe"
 if errorlevel 1 ( echo BUILD FAILED: XP compatibility check & exit /b 1 )

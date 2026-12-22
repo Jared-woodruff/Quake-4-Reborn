@@ -29,22 +29,10 @@ void select_install(const OqInstall& p) {
     ed.message.clear();
 }
 
-void sample_install() {
-    OqInstall p;
-    p.dir = "C:\\Games\\openQ4";
-    p.exe = path_join(p.dir.c(),OQ_CLIENT);
-    p.version = "0.15.0";
-    p.client = p.modules = p.content = true;
-    select_install(p);
-}
-
 void card(const RectF& box, bool modern) {
     Canvas& c = app.canvas;
-    bool hover = ui.hover(box);
-    if (hover) {
-        ui.cursor = 1;
-        if (ui.in.pressed[0]) { ed.edit.active = modern; ed.message.clear(); ui.request_frames(); }
-    }
+    bool hover;
+    if (ui_hit(ui_id("engine_card",modern),box,&hover,true,9)) { ed.edit.active = modern; ed.message.clear(); ui.request_frames(); }
     bool selected = ed.edit.active == modern;
     float a = ui.approach(ui_id("choose_engine",modern),0,hover ? 1.0f : 0.0f,15);
     u32 ink = selected ? th::accentHi : th::text;
@@ -91,7 +79,7 @@ void setup(float x, float y, float w) {
     RectF btn(x,y+S(212),w,S(36));
     float half = (w-S(10))/2;
     if (ui_button(ui_id("oq_detect"),btn.cut_left(half),"Detect",BTN_SECONDARY,true,IC_REFRESH)) {
-        if (app.docs) sample_install();
+        if (app.docs) select_install(docs_engine());
         else {
             ed.gameProblem = oq_game_data(app.inst,&ed.voices);
             select_install(oq_detect(app.inst.dir.c(),ed.edit.dir.c()));
@@ -401,7 +389,7 @@ void pack_list(float x, float y, float w) {
         const char* name = p ? p->name.c() : packs.ids[i].c();
         draw_text_in(c,f,row.offset(0,-S(10)),text_ellipsize(f,name,row.w-S(6)).c(),problem && !picked ? th::textDim : th::text);
         f = F(FACE_BODY,15);
-        Str detail = problem ? Str(problem) : Str::fmt("%d images   /   %s",p->files,pack_size_text(p->size).c());
+        Str detail = problem ? Str(problem) : Str::fmt("%d image%s   /   %s",p->files,p->files == 1 ? "" : "s",pack_size_text(p->size).c());
         int overridden = picked ? ed.overlap.rows[i].overridden : 0;
         if (overridden) detail += Str::fmt("   /   %d overridden",overridden);
         draw_text_in(c,f,row.offset(0,S(11)),text_ellipsize(f,detail.c(),row.w-S(4)).c(),
@@ -448,7 +436,7 @@ void run_test() {
         t.status = OQT_OK;
         t.seconds = 5.2;
         t.renderer = ed.edit.values[OQ_API] == 3 ? "OpenGL" : "Vulkan";
-        t.device = "NVIDIA GeForce RTX 4070 Ti";
+        t.device = "NVIDIA GeForce GTX 1660 SUPER";
         t.hasLog = true;
         t.effects = 0;
         for (int i = OQ_SHADOWS; i < OQ_COUNT; ++i) if (ed.edit.values[i]) ++t.effects;
@@ -623,7 +611,7 @@ void engine_begin() {
     engine_end();
     ed = EngineDialog();
     ed.edit = app.oq;
-    if (app.docs) sample_install();
+    if (app.docs) select_install(docs_engine());
     else {
         ed.gameProblem = oq_game_data(app.inst,&ed.voices);
         if (ed.edit.dir.empty()) select_install(oq_detect(app.inst.dir.c()));
@@ -659,9 +647,10 @@ void draw_engine(const RectF& r) {
             if (ed.packTab) ed.packTab = false;
             else show_packs();
         }
-        if (!ed.packTab && !ed.advanced && (k.vk == VK_LEFT || k.vk == VK_RIGHT)) {
+        if (!ed.packTab && !ed.advanced && !(ui.keyNav && ui.key) && (k.vk == VK_LEFT || k.vk == VK_RIGHT)) {
             ed.edit.active = k.vk == VK_RIGHT;
             ed.message.clear();
+            ui.in.keys[i].down = false;
         }
     }
     Canvas& c = app.canvas;
@@ -710,7 +699,7 @@ void draw_engine(const RectF& r) {
     else if (modern && !ed.pkg.client && (ed.advanced || ed.packTab || ed.testTab))
         block = "Return to Engine setup and browse to the folder containing " OQ_CLIENT ".";
     else if (modern && ed.edit.dir.empty())
-        block = "Choose Get openQ4 for the full Windows x64 package. Extract it, then browse to the folder containing " OQ_CLIENT ".";
+        block = "Install gets openQ4 for you. Already have it? Browse to the folder containing " OQ_CLIENT ".";
     else if (modern && !ed.pkg.ok()) block = ed.pkg.problem;
     else if (modern && !ed.gameProblem.empty()) block = ed.gameProblem;
     else if (modern) {

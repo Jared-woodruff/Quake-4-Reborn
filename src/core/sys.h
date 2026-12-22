@@ -41,7 +41,7 @@ struct GpuInfo {
     // without anti-aliasing. -1 = not probed (gpu.ini from launcher 1.0).
     int windowMsaa = -1;
 };
-const int GPU_PROBE_VERSION = 2;      // gpu.ini written by an older probe is probed again
+const int GPU_PROBE_VERSION = 3;      // gpu.ini written by an older probe is probed again
 Str  gpu_adapter_name();
 int  gpu_probe_child_main(const char* outPath);
 void gpu_probe_start(const char* outPath);
@@ -53,8 +53,9 @@ const CpuRamInfo& sys_cpu_ram();
 double sys_time();                 // seconds, high resolution
 Str sys_timestamp();               // "2026-12-08 14:31:05"
 Str sys_timestamp_file();          // "20261208-143105"
+u64 sys_filetime();                // now, as files store it
 Str sys_format_filetime(u64 ft);   // local time "2026-12-08 14:31"
-Str sys_error_text(DWORD code);     // Windows' message for an error code, without the final period
+Str sys_error_text(DWORD code, const char* file = "the file");     // Windows' message for an error code, without the final period
 
 UINT sys_dpi_for_window(HWND hwnd);
 void sys_shell_open(const char* pathOrUrl);

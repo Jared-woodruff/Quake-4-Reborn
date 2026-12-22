@@ -173,7 +173,7 @@ static bool insert_into(Str& gui, const char* window, const Str& add) {
 static const char* newline_of(const Str& s) { return s.find("\r\n") >= 0 ? "\r\n" : "\n"; }
 
 // "1,0.4,0.4,1" or "$desktop::white" (a definevec4 of the file) as numbers.
-static bool parse_vec(const Str& gui, const Str& v, float out[4]) {
+static bool parse_vec(const Str& gui, const Str& v, float out[4], int depth = 0) {
     Str s = v.trim();
     if (s.istarts_with("$desktop::")) {
         Str want = Str("\"") + s.sub(10) + "\"";
@@ -184,7 +184,7 @@ static bool parse_vec(const Str& gui, const Str& v, float out[4]) {
             q += want.len();
             int e = q;
             while (e < gui.len() && gui[e] != '\n' && gui[e] != '\r' && gui[e] != '/') e++;
-            return parse_vec(gui, gui.sub(q, e - q), out);
+            return depth < 8 && parse_vec(gui, gui.sub(q, e - q), out, depth + 1);   // a pack's file may refer to itself
         }
         return false;
     }

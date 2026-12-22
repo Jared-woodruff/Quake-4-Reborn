@@ -344,10 +344,7 @@ bool q4_launch(const Q4Install& in, const Profile& p, const LaunchOptions& o, Ga
     }
 
     if (!proc) {
-        wchar_t msg[512];
-        msg[0] = 0;
-        FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, 0, le, 0, msg, COUNTOF(msg), 0);
-        err = Str::fmt("Could not start Quake4.exe: %s (error %u)", str_from_wide(msg).trim().c(), (unsigned)le);
+        err = Str::fmt("Could not start Quake4.exe: %s (error %u)", sys_error_text(le, "Quake4.exe").c(), (unsigned)le);
         log_write("%s", err.c());
         return false;
     }

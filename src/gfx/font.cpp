@@ -81,6 +81,25 @@ static int glyph_slot_find(Font* f, u32 cp, bool& found) {
     return -1;
 }
 
+// The embedded fonts have the Latin alphabet only. A character one of them
+// lacks (Cyrillic paths, Chinese mod names, translated Windows messages)
+// comes from the first of these that has it.
+static HFONT fallback_font(const Font& f, wchar_t wc) {
+    static const wchar_t* const NAMES[] = { L"Segoe UI", L"Tahoma", L"Microsoft YaHei UI", L"Meiryo UI", L"Malgun Gothic",
+                                            L"MS UI Gothic", L"SimSun", L"Gulim", L"Segoe UI Symbol" };
+    WORD gi = 0xFFFF;
+    if (GetGlyphIndicesW(g_dc, &wc, 1, &gi, GGI_MARK_NONEXISTING_GLYPHS) == GDI_ERROR || gi != 0xFFFF) return 0;
+    for (int i = 0; i < COUNTOF(NAMES); i++) {
+        HFONT h = CreateFontW(-f.size, 0, 0, 0, f.weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
+                              CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, NAMES[i]);
+        SelectObject(g_dc, h);
+        if (GetGlyphIndicesW(g_dc, &wc, 1, &gi, GGI_MARK_NONEXISTING_GLYPHS) != GDI_ERROR && gi != 0xFFFF) return h;
+        SelectObject(g_dc, f.hf);
+        DeleteObject(h);
+    }
+    return 0;
+}
+
 const Glyph& Font::glyph(u32 cp) {
     bool found;
     int s = glyph_slot_find(this, cp, found);
@@ -102,9 +121,11 @@ const Glyph& Font::glyph(u32 cp) {
     }
     Glyph g;
     SelectObject(g_dc, hf);
+    wchar_t wc = cp > 0xFFFF ? 0xFFFD : (wchar_t)cp;   // GDI takes 16-bit characters
+    HFONT other = fallback_font(*this, wc);
     GLYPHMETRICS gm;
     MAT2 m = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
-    DWORD need = GetGlyphOutlineW(g_dc, cp, GGO_GRAY8_BITMAP, &gm, 0, 0, &m);
+    DWORD need = GetGlyphOutlineW(g_dc, wc, GGO_GRAY8_BITMAP, &gm, 0, 0, &m);
     if (need != GDI_ERROR) {
         g.adv = gm.gmCellIncX;
         g.ox = gm.gmptGlyphOrigin.x;
@@ -112,7 +133,7 @@ const Glyph& Font::glyph(u32 cp) {
         if (need > 0) {
             Vec<u8> buf;
             buf.resize((int)need);
-            if (GetGlyphOutlineW(g_dc, cp, GGO_GRAY8_BITMAP, &gm, need, buf.d, &m) != GDI_ERROR) {
+            if (GetGlyphOutlineW(g_dc, wc, GGO_GRAY8_BITMAP, &gm, need, buf.d, &m) != GDI_ERROR) {
                 g.w = gm.gmBlackBoxX;
                 g.h = gm.gmBlackBoxY;
                 int pitch = (g.w + 3) & ~3;
@@ -127,10 +148,10 @@ const Glyph& Font::glyph(u32 cp) {
         }
     } else {
         SIZE sz = {};
-        wchar_t wc = (wchar_t)cp;
         GetTextExtentPoint32W(g_dc, &wc, 1, &sz);
         g.adv = sz.cx;
     }
+    if (other) { SelectObject(g_dc, hf); DeleteObject(other); }
     slots[s] = glyphs.n;
     keys[s] = cp + 1;
     glyphs.push(g);
@@ -138,7 +159,12 @@ const Glyph& Font::glyph(u32 cp) {
 }
 
 // ------------------------------------------------------------ drawing
+// Glyphs sit on whole pixels, so the pen and the tracking have to as well:
+// rounding them one by one makes uneven gaps ("8x M SAA").
+static inline float whole(float v) { return f_floor(v + 0.5f); }
+
 float text_width(Font* f, const char* s, float tracking) {
+    tracking = whole(tracking);
     float w = 0;
     int n = 0;
     while (*s) {
@@ -150,16 +176,18 @@ float text_width(Font* f, const char* s, float tracking) {
 }
 
 float draw_text(Canvas& c, Font* f, float x, float y, const char* s, u32 col, float tracking) {
-    float pen = x;
+    tracking = whole(tracking);
+    const float start = whole(x);
+    float pen = start;
     int base = f_iround(y) + f->ascent;
     while (*s) {
         u32 cp = utf8_decode(s);
         const Glyph& g = f->glyph(cp);
         if (g.off >= 0 && g.w > 0)
-            c.mask(f->bits.d + g.off, g.w, g.h, g.w, f_iround(pen) + g.ox, base + g.oy, col);
+            c.mask(f->bits.d + g.off, g.w, g.h, g.w, (int)pen + g.ox, base + g.oy, col);
         pen += g.adv + tracking;
     }
-    return pen - x;
+    return pen - start;
 }
 
 void draw_text_in(Canvas& c, Font* f, const RectF& r, const char* s, u32 col, int align, float tracking) {
@@ -192,6 +220,7 @@ static void glow_cache_clear() {
 }
 
 static const GlowMask& glow_mask(Font* f, const char* s, int radius, float tracking) {
+    tracking = whole(tracking);
     g_glowTick++;
     GlowMask* slot = &g_glows[0];
     for (int i = 0; i < COUNTOF(g_glows); i++) {
@@ -236,7 +265,7 @@ static const GlowMask& glow_mask(Font* f, const char* s, int radius, float track
 
 void draw_text_glow(Canvas& c, Font* f, float x, float y, const char* s, u32 col, u32 glow, int radius, float tracking) {
     const GlowMask& g = glow_mask(f, s, radius, tracking);
-    c.mask(g.m.d, g.mw, g.mh, g.mw, f_iround(x) - g.pad, f_iround(y) - g.pad, glow, true);
+    c.mask(g.m.d, g.mw, g.mh, g.mw, (int)whole(x) - g.pad, f_iround(y) - g.pad, glow, true);
     draw_text(c, f, x, y, s, col, tracking);
 }
 
@@ -292,8 +321,9 @@ Str q4_strip_colors(const char* s) {
     return r;
 }
 
-Str text_ellipsize(Font* f, const char* s, float maxw) {
-    if (text_width(f, s) <= maxw) return Str(s);
+Str text_ellipsize(Font* f, const char* s, float maxw, float tracking) {
+    if (text_width(f, s, tracking) <= maxw) return Str(s);
+    tracking = whole(tracking);
     float ell = text_width(f, "\xE2\x80\xA6");
     Str r;
     float w = 0;
@@ -301,7 +331,7 @@ Str text_ellipsize(Font* f, const char* s, float maxw) {
     while (*p) {
         const char* start = p;
         u32 cp = utf8_decode(p);
-        float a = (float)f->glyph(cp).adv;
+        float a = (float)f->glyph(cp).adv + tracking;
         if (w + a + ell > maxw) break;
         r.append(start, (int)(p - start));
         w += a;
@@ -325,6 +355,23 @@ void text_wrap(Font* f, const char* s, float maxw, Vec<Str>& lines) {
             cur = word;
         } else {
             cur = trial;
+        }
+        // a word wider than the line, such as a path: carried on in the next one
+        while (text_width(f, cur.c()) > maxw) {
+            const char* q = cur.c();
+            float w = 0;
+            int keep = 0;
+            while (*q) {
+                w += f->glyph(utf8_decode(q)).adv;
+                if (keep && w > maxw) break;
+                keep = (int)(q - cur.c());
+            }
+            if (keep >= cur.len()) break;
+            // rather after a separator, so that names stay whole
+            for (int i = keep; i > keep / 2; i--)
+                if (cur[i - 1] == '\\' || cur[i - 1] == '/' || cur[i - 1] == '_' || cur[i - 1] == '-') { keep = i; break; }
+            lines.push(cur.sub(0, keep));
+            cur = cur.sub(keep, cur.len() - keep);
         }
         while (*p == ' ') p++;
     }

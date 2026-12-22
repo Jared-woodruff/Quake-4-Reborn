@@ -17,6 +17,16 @@ static const DWORD NET_FLAG_RELOAD = 0x80000000, NET_FLAG_NO_CACHE_WRITE = 0x040
 static const DWORD NET_OPT_CONNECT_TIMEOUT = 2, NET_OPT_RECEIVE_TIMEOUT = 6;
 static const DWORD HTTP_STATUS = 19, HTTP_LENGTH = 5, HTTP_NUMBER = 0x20000000;
 
+// WinINet's calls block for up to their timeouts. Closing the session from
+// another thread ends them at once (error 12017), so *cancel works right away.
+struct NetWatch { HNET net; InternetCloseHandle_t close; volatile LONG* cancel; HANDLE done; volatile LONG closed; };
+static DWORD WINAPI net_watch(LPVOID p) {
+    NetWatch* w = (NetWatch*)p;
+    while (WaitForSingleObject(w->done, 100) == WAIT_TIMEOUT)
+        if (*w->cancel) { InterlockedExchange(&w->closed, 1); w->close(w->net); break; }
+    return 0;
+}
+
 bool net_download(const char* url, const char* path, volatile LONG* permille, volatile LONG* cancel,
                   u8 sha[32], u64* bytes, Str& err, u64 limit) {
     auto iOpen = sys_fn<InternetOpenW_t>("wininet.dll", "InternetOpenW");
@@ -35,17 +45,26 @@ bool net_download(const char* url, const char* path, volatile LONG* permille, vo
         iSetOpt(net, NET_OPT_CONNECT_TIMEOUT, &timeout, sizeof(timeout));
         iSetOpt(net, NET_OPT_RECEIVE_TIMEOUT, &timeout, sizeof(timeout));
     }
+    NetWatch watch = { net, iClose, cancel, cancel ? CreateEventW(0, TRUE, FALSE, 0) : 0, 0 };
+    HANDLE watcher = watch.done ? CreateThread(0, 0, net_watch, &watch, 0, 0) : 0;
+    auto finish = [&](HNET req) {   // ends the watcher first: it uses the session
+        if (watcher) { SetEvent(watch.done); WaitForSingleObject(watcher, INFINITE); CloseHandle(watcher); }
+        if (watch.done) CloseHandle(watch.done);
+        if (watch.closed) return;   // the watcher closed the session, and the request with it
+        if (req) iClose(req);
+        iClose(net);
+    };
     HNET req = iOpenUrl(net, WBuf(url), 0, 0, NET_FLAG_RELOAD | NET_FLAG_NO_CACHE_WRITE | NET_FLAG_NO_UI | NET_FLAG_NO_COOKIES, 0);
     if (!req) {
         DWORD e = GetLastError();
-        iClose(net);
-        err = Str::fmt("The download couldn't start (error %u). Check the internet connection.", (unsigned)e);
+        finish(0);
+        err = watch.closed ? Str("The download was cancelled.")
+                           : Str::fmt("The download couldn't start (error %u). Check the internet connection.", (unsigned)e);
         return false;
     }
     DWORD status = 0, len = sizeof(status), index = 0;
     if (hQuery(req, HTTP_STATUS | HTTP_NUMBER, &status, &len, &index) && status != 200) {
-        iClose(req);
-        iClose(net);
+        finish(req);
         err = Str::fmt("The server answered with HTTP %u.", (unsigned)status);
         return false;
     }
@@ -56,9 +75,8 @@ bool net_download(const char* url, const char* path, volatile LONG* permille, vo
     Str part = Str(path) + ".part";
     HANDLE f = CreateFileW(WBuf(part), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
     if (f == INVALID_HANDLE_VALUE) {
-        iClose(req);
-        iClose(net);
         err = "The download couldn't be saved: " + sys_error_text(GetLastError());
+        finish(req);
         return false;
     }
     Sha256 h;
@@ -69,7 +87,11 @@ bool net_download(const char* url, const char* path, volatile LONG* permille, vo
     for (;;) {
         if (cancel && *cancel) { ok = false; err = "The download was cancelled."; break; }
         DWORD n = 0;
-        if (!iRead(req, buf.d, (DWORD)buf.n, &n)) { ok = false; err = "The download stopped: " + sys_error_text(GetLastError()); break; }
+        if (!iRead(req, buf.d, (DWORD)buf.n, &n)) {
+            ok = false;
+            err = watch.closed ? Str("The download was cancelled.") : "The download stopped: " + sys_error_text(GetLastError());
+            break;
+        }
         if (!n) break;
         if (limit && got + n > limit) { ok = false; err = "Download exceeds the permitted file size."; break; }
         DWORD w = 0;
@@ -82,8 +104,7 @@ bool net_download(const char* url, const char* path, volatile LONG* permille, vo
         }
     }
     CloseHandle(f);
-    iClose(req);
-    iClose(net);
+    finish(req);
     if (ok && total && got != total) { ok = false; err = "The download ended early. Try again."; }
     if (!ok) { DeleteFileW(WBuf(part)); return false; }
     h.finish(sha);

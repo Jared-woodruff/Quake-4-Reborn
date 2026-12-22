@@ -46,8 +46,10 @@ Str pack_make_id(const char* fileName) {
     int order;
     if (parse_order(base, &order)) base = base.sub(4);   // numbered by another library
     Str id;
+    bool lossy = base.len() > 60;
     for (int i = 0; i < base.len() && id.len() < 60; i++) {
         u8 c = (u8)base[i];
+        lossy |= c >= 0x80;
         if (c >= 0x80 && c < 0xC0) continue;             // UTF-8 continuation: one '_' per character
         bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
         id.append_char(ok ? (char)c : '_');
@@ -55,6 +57,8 @@ Str pack_make_id(const char* fileName) {
     while (id.len() && (id[id.len() - 1] == '.' || id[id.len() - 1] == '_')) id.truncate(id.len() - 1);
     while (id.len() && id[0] == '.') id = id.sub(1);
     if (id.empty()) id = "pack";
+    // letters were lost or cut off: keep files that differ only in those apart
+    if (lossy) id = id.sub(0, 51) + Str::fmt("_%08x", hash_istr(base.c()));
     return id;
 }
 
@@ -272,6 +276,28 @@ static int next_order(PackLibrary& lib) {
     return rt_min(max_order(lib) + 1, PACK_MAX_ORDER);
 }
 
+// "Replace pack" renames the old pack to <name>.old, then moves the new copy in. A
+// crash in between leaves <id>.part in incoming and no pack: put the old one back.
+static void undo_cut_replace(const PackLibrary& lib) {
+    Vec<Str> parts;
+    fs_list(lib.incomingDir.c(), parts, false);
+    for (const Str& part : parts) {
+        if (path_ext(part.c()) != ".part") continue;
+        Str tail = ("_" + part.sub(0, part.len() - 5) + ".pk4").lower(), old;
+        bool have = false;
+        for (int d = 0; d < 2; d++) {
+            const Str& dir = d ? lib.offDir : lib.onDir;
+            Vec<Str> files;
+            fs_list(dir.c(), files, false);
+            for (const Str& f : files) {
+                if (f.len() == tail.len() + 3 && f.lower().ends_with(tail.c())) have = true;
+                if (f.len() == tail.len() + 7 && f.lower().ends_with((tail + ".old").c())) old = path_join(dir.c(), f.c());
+            }
+        }
+        if (!have && !old.empty() && fs_move(old.c(), old.sub(0, old.len() - 4).c())) log_write("packs: put back %s", old.c());
+    }
+}
+
 static void fix_library(PackLibrary& lib) {
     // copies a crash or a power cut left unfinished
     Vec<Str> junk;
@@ -342,6 +368,7 @@ void pack_scan(PackLibrary& lib, bool fix) {
     lib.packs.clear();
     lib.looseItems = 0;
     lib.switchedOff.clear();
+    if (fix) undo_cut_replace(lib);
     scan_dir(lib, lib.onDir, true);
     scan_dir(lib, lib.offDir, false);
     vec_sort(lib.packs, higher);
@@ -445,7 +472,7 @@ bool pack_finish_add(PackLibrary& lib, const char* tempPath, const PackInfo& inf
     if (replace >= 0) {
         old = lib.packs[replace];
         aside = old.path + ".old";   // same folder: a rename that can't fail for lack of space
-        fs_delete(aside.c());
+        for (int k = 2; fs_exists(aside.c()) && k < 100; k++) aside = old.path + Str::fmt(".old%d", k);   // an older copy the user chose to keep
         if (!fs_move(old.path.c(), aside.c())) {
             log_write("packs: can't move %s aside (error %u)", old.path.c(), (unsigned)GetLastError());
             if (!keepOnFail) fs_delete(tempPath);

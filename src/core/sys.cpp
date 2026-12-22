@@ -221,12 +221,19 @@ Str sys_timestamp_file() {
     return Str::fmt("%04d%02d%02d-%02d%02d%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 }
 
+u64 sys_filetime() {
+    FILETIME f;
+    GetSystemTimeAsFileTime(&f);
+    return ((u64)f.dwHighDateTime << 32) | f.dwLowDateTime;
+}
+
 Str sys_format_filetime(u64 ft) {
-    FILETIME f, lf;
+    FILETIME f;
     f.dwLowDateTime = (DWORD)ft;
     f.dwHighDateTime = (DWORD)(ft >> 32);
-    SYSTEMTIME st;
-    if (!FileTimeToLocalFileTime(&f, &lf) || !FileTimeToSystemTime(&lf, &st)) return Str("?");
+    SYSTEMTIME utc, st;
+    // FileTimeToLocalFileTime would use today's daylight saving time for a date in the other half of the year
+    if (!FileTimeToSystemTime(&f, &utc) || !SystemTimeToTzSpecificLocalTime(0, &utc, &st)) return Str("?");
     return Str::fmt("%04d-%02d-%02d %02d:%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
 }
 
@@ -264,12 +271,18 @@ static int CALLBACK browse_cb(HWND hwnd, UINT msg, LPARAM, LPARAM data) {
     return 0;
 }
 
-Str sys_error_text(DWORD code) {
+Str sys_error_text(DWORD code, const char* file) {
     wchar_t msg[512];
     msg[0] = 0;
     FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, 0, code, 0, msg, COUNTOF(msg), 0);
     Str t = str_from_wide(msg).trim();
     while (t.len() && t[t.len() - 1] == '.') t.truncate(t.len() - 1);
+    for (int at = 0; (at = t.find("%1", at)) >= 0;) {           // some messages have a place for the file's name
+        Str name = file;
+        if (!at) name = name.sub(0, 1).upper() + name.sub(1);
+        t = t.sub(0, at) + name + t.sub(at + 2);
+        at += name.len();
+    }
     return t.empty() ? Str::fmt("error %u", (unsigned)code) : t;
 }
 

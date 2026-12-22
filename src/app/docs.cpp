@@ -8,14 +8,17 @@
 // the resolution and anti-aliasing, and the video memory misread has turned on
 // texture downsizing, so the Optimize page has something to fix.
 #include "app/app.h"
+#include "app/hub.h"
+#include "core/dds.h"
 #include "core/fs.h"
+#include "gfx/scene.h"
 
 static const char* const DOCS_DIR = "C:\\GOG Games\\Quake 4";
 
 static void docs_binds(Profile& p) {
     static const char* const B[][2] = {
         { "w", "_forward" }, { "s", "_back" }, { "a", "_moveleft" }, { "d", "_moveright" },
-        { "SPACE", "_moveup" }, { "c", "_movedown" }, { "SHIFT", "_speed" },
+        { "SPACE", "_moveup" }, { "c", "_movedown" }, { "LEFTSHIFT", "_speed" },
         { "UPARROW", "_forward" }, { "DOWNARROW", "_back" }, { "LEFTARROW", "_left" }, { "RIGHTARROW", "_right" },
         { "MOUSE1", "_attack" }, { "MOUSE2", "_zoom" }, { "r", "_impulse13" },
         { "MWHEELUP", "_impulse15" }, { "MWHEELDOWN", "_impulse14" }, { "f", "_impulse50" },
@@ -146,6 +149,15 @@ void docs_packs(PackLibrary& lib) {
 }
 
 // Made-up mod folders for the Mods page: names and descriptions are invented.
+OqInstall docs_engine() {
+    OqInstall p;
+    p.dir = "C:\\Games\\openQ4";
+    p.exe = path_join(p.dir.c(), OQ_CLIENT);
+    p.version = "0.15.0";
+    p.client = p.modules = p.content = true;
+    return p;
+}
+
 void docs_mod_folders(Vec<ModFolder>& out) {
     struct Sample { const char* folder; const char* desc; int paks; };
     static const Sample M[] = {   // in title order, as the scan sorts them
@@ -161,6 +173,98 @@ void docs_mod_folders(Vec<ModFolder>& out) {
         m.title = m.description.sub(0, m.description.find_char('\n'));
         m.paks = M[i].paks;
     }
+}
+
+// Made-up saves: a player twelve hours into the campaign.
+void docs_saves(Vec<library::Entry>& out) {
+    static const struct { const char* id; const char* name; int hours; } SAVES[] = {
+        { "autosave_game_medlabs", "", 3 }, { "Before_the_medlabs", "Before the medlabs", 4 },
+        { "autosave_game_hub2", "", 27 }, { "autosave_game_hub1", "", 29 }, { "autosave_game_convoy2b", "", 51 },
+    };
+    u64 now = sys_filetime();
+    for (int i = 0; i < COUNTOF(SAVES); i++) {
+        library::Entry& e = out.push();
+        e.folder = "C:\\GOG Games\\Quake 4\\q4base\\savegames";
+        e.id = SAVES[i].id;
+        e.name = SAVES[i].name;
+        e.path = path_join(e.folder.c(), (e.id + ".save").c());
+        e.image = Str::fmt("docs:%d", i);
+        e.time = now - (u64)SAVES[i].hours * 3600u * 10000000u;
+    }
+    if (!app.ini.has("playtime", hub::scopeKey().c())) app.ini.set_int("playtime", hub::scopeKey().c(), 45240);
+}
+
+void docs_shots(Vec<library::Entry>& out) {
+    u64 now = sys_filetime();
+    for (int i = 0; i < 12; i++) {
+        library::Entry& e = out.push();
+        e.folder = "C:\\GOG Games\\Quake 4\\q4base\\screenshots";
+        e.id = Str::fmt("shot%05d", 12 - i);
+        e.name = e.id;
+        e.path = path_join(e.folder.c(), (e.id + ".tga").c());
+        e.image = Str::fmt("docs:%d", (i * 5 + 3) % 12);
+        e.time = now - (u64)(3 + i * 7) * 3600u * 10000000u;
+    }
+}
+
+void docs_profiles(Vec<Str>& names, Vec<Str>& notes) {
+    static const char* const SETUPS[][2] = {
+        { "Campaign, everything on", "openQ4  \xC2\xB7  Enhanced  \xC2\xB7  Vulkan  \xC2\xB7  3 packs" },
+        { "LAN night", "Quake 4  \xC2\xB7  1920 \xC3\x97 1080  \xC2\xB7  8x AA" },
+        { "Old laptop", "Quake 4  \xC2\xB7  1024 \xC3\x97 768  \xC2\xB7  No AA" },
+    };
+    names.clear();
+    notes.clear();
+    for (const auto& s : SETUPS) {
+        names.push(s[0]);
+        notes.push(s[1]);
+    }
+}
+
+// The page marks these numbers as a sample.
+static const int BENCH_PICTURE = 100;
+void docs_benchmark(Str* captures, library::Sample* samples) {
+    static const library::Sample RUNS[] = { { 240, 212, 47, 61 }, { 240, 148, 68, 94 } };
+    for (int i = 0; i < 2; i++) {
+        captures[i] = Str::fmt("docs:%d", BENCH_PICTURE + i);
+        samples[i] = RUNS[i];
+    }
+}
+
+// Looks around the launcher's own freight bay stand in for the game.
+void docs_picture(int which, Image& im) {
+    SceneLook k;
+    k.samples = 8;
+    k.aniso = 16;
+    k.alphaToCoverage = true;
+    static const struct { int shot; float fov; } VIEWS[] = {
+        { SHOT_DOOR, 84 }, { SHOT_BAY, 78 }, { SHOT_BARRIER, 90 }, { SHOT_CABLES, 84 }, { SHOT_FLOOR, 84 }, { SHOT_BAY, 100 },
+        { SHOT_PANEL, 84 }, { SHOT_BAY, 60 }, { SHOT_DOOR, 104 }, { SHOT_BARRIER, 64 }, { SHOT_CABLES, 108 }, { SHOT_FLOOR, 110 },
+    };
+    int i = which % COUNTOF(VIEWS);
+    k.shot = VIEWS[i].shot;
+    k.fov = VIEWS[i].fov;
+    k.sky = k.shot == SHOT_DOOR;
+    k.decals = k.shot == SHOT_BARRIER;
+    k.impacts = i == 2 ? 4 : 0;
+    k.sparks = i == 2 || i == 5 ? 1.0f : 0;
+    k.bolt = i == 1 ? 2 : 0;
+    k.flash = i == 7 ? 2 : 0;
+    k.brass = i == 9 ? 12 : 0;
+    if (which >= BENCH_PICTURE) {   // one moment in both looks
+        k = SceneLook();
+        k.shot = SHOT_FLOOR;
+        k.fov = 78;
+        k.bolt = 2;
+        bool plain = which == BENCH_PICTURE;
+        k.samples = plain ? 1 : 16;
+        k.aniso = plain ? 1 : 16;
+        k.alphaToCoverage = !plain;
+        k.texels = plain ? 128 : 512;
+        k.specular = k.ambient = !plain;
+    }
+    dxt_init();
+    scene_render(k, 1280, 720, im);
 }
 
 const OsInfo& app_os() {
@@ -205,7 +309,7 @@ void docs_material_preview(const RmEntry& entry, int index, int style, RmCompari
         c.stroke_chamfer(RectF(x+8,23,240,978),16,4,rgba(160,160,148));
     }
     RectF panel(94,267,836,490);
-    c.shadow_rect(panel,26,32,rgba(0,0,0,225));
+    c.shadow_rect(panel.inset(13),0,45,rgba(0,0,0,225));
     c.fill_chamfer_grad_v(panel,56,rgba(121,129,124),rgba(30,37,34),15);
     c.stroke_chamfer(panel,56,6,rgba(10,15,14),15);
     c.stroke_chamfer(panel.inset(10),51,3,rgba(177,178,162),15);

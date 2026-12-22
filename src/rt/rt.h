@@ -234,7 +234,7 @@ struct Str {
     Str& operator+=(const char* s) { return append(s); }
     Str& operator+=(const Str& s) { return append(s.p, s.n); }
     Str& operator+=(char ch) { return append_char(ch); }
-    char operator[](int i) const { return p[i]; }
+    char operator[](int i) const { return p ? p[i] : 0; }
     bool eq(const char* s) const { return str_eq(c(), s); }
     bool ieq(const char* s) const { return str_ieq(c(), s); }
     bool operator==(const char* s) const { return eq(s); }

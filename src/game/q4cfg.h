@@ -46,5 +46,8 @@ struct Q4Cfg {
 void q4_tokenize(const char* cmd, Vec<Str>& out);
 // Quote a value for writing: the game always writes "value".
 Str q4_quote(const char* v);
+// Whether two bind names mean the same key. Case matters for a single character
+// ("F" is not the F key), and a character can also be written as a number (0xd6).
+bool q4_key_eq(const char* a, const char* b);
 // Normalise a cvar value for comparison ("1.000" == "1", "0.50" == "0.5").
 bool q4_value_eq(const char* a, const char* b);

@@ -82,6 +82,7 @@ struct RemasterSaved {
     int style = RM_CLASSIC;
     bool ai = true;
     Vec<Str> excluded;
+    Str game, lang;                 // the install and the game language it was started with
     bool packed = false;            // the run finished: its packs are (or were) in <work>\pack
     Vec<Str> packs;                 // those still there, to go into the library
     Vec<Str> packIds;               // the ids of all of them, added or not

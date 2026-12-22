@@ -253,6 +253,9 @@ void q4_paks(const Q4Install& in, const char* sysLang, Vec<Str>& out) {
 Str q4_user_file(const Q4Install& in, const char* name, const char* game) {
     Str real = q4_real_file(in, name, game);
     if (!in.protectedDir || in.runAsAdmin) return real;
+    // started as administrator, the launcher passes that on to the game, and Windows redirects neither
+    static const bool admin = [] { auto fn = sys_fn<BOOL (WINAPI*)()>("shell32.dll", "IsUserAnAdmin"); return fn && fn(); }();
+    if (admin) return real;
     // %LOCALAPPDATA%\VirtualStore\<path without drive>
     Str local = env_var(L"LOCALAPPDATA");
     if (local.empty() || real.len() < 3 || real[1] != ':') return real;

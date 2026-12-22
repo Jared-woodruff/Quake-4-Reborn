@@ -418,7 +418,8 @@ bool png_decode(const u8* d, int n, Image& out) {
         const u8* type = d + p + 4;
         const u8* data = d + p + 8;
         if (len > (u32)(n - p - 12)) return false;
-        if (!memcmp(type, "IHDR", 4) && len >= 13) {
+        if ((p == 8) != !memcmp(type, "IHDR", 4)) return false;   // the header is the first chunk and the only one of its kind
+        if (p == 8 && len >= 13) {
             w = (int)be32(data);
             h = (int)be32(data + 4);
             depth = data[8];
@@ -444,6 +445,7 @@ bool png_decode(const u8* d, int n, Image& out) {
     if (ctype == 3 && !palN) return false;
     if (z.n < 2 || (z[0] & 0x0F) != 8 || ((z[0] << 8) | z[1]) % 31 != 0 || (z[1] & 0x20)) return false;
     int stride = w * ch;
+    if ((stride + 1) * h / 1032 > z.n) return false;   // deflate can't expand more: don't reserve memory for nothing
     Vec<u8> raw;
     raw.resize((stride + 1) * h);
     int got = 0;
@@ -471,7 +473,7 @@ bool png_decode(const u8* d, int n, Image& out) {
                 cur[i] = (u8)(cur[i] + paeth(a, b, c));
             }
             break;
-        default: return false;
+        default: out = Image(); return false;
         }
         u32* o = out.row(y);
         switch (ctype) {
@@ -497,17 +499,20 @@ bool tga_decode(const u8* d, int n, Image& out) {
     bool gray = type == 3 || type == 11;
     if (!(type == 2 || type == 10 || gray)) return false;
     if (gray ? bpp != 8 : (bpp != 24 && bpp != 32)) return false;
-    int bytes = bpp / 8;
-    const u8* p = d + 18 + idLen + cmapLen * ((cmapBits + 7) / 8);
+    int bytes = bpp / 8, total = w * h, i = 0;
+    int skip = 18 + idLen + cmapLen * ((cmapBits + 7) / 8);
+    int least = rle ? (total + 127) / 128 * (1 + bytes) : total * bytes;   // the smallest file that can hold the picture
+    if (skip > n || n - skip < least) return false;
+    const u8* p = d + skip;
     const u8* end = d + n;
-    out.alloc(w, h);
-    int total = w * h, i = 0;
+    Image im;
+    im.alloc(w, h);
     auto pixel = [&](const u8* s) -> u32 {
         if (gray) return 0xFF000000u | (s[0] << 16) | (s[0] << 8) | s[0];
         u32 a = bytes == 4 ? s[3] : 255;
         return (a << 24) | (s[2] << 16) | (s[1] << 8) | s[0];
     };
-    u32* px = out.px.d;
+    u32* px = im.px.d;
     while (i < total) {
         if (rle) {
             if (p >= end) return false;
@@ -515,26 +520,26 @@ bool tga_decode(const u8* d, int n, Image& out) {
             int cnt = (hdr & 0x7F) + 1;
             if (i + cnt > total) cnt = total - i;
             if (hdr & 0x80) {
-                if (p + bytes > end) return false;
+                if (end - p < bytes) return false;
                 u32 v = pixel(p);
                 p += bytes;
                 for (int k = 0; k < cnt; k++) px[i++] = v;
             } else {
-                if (p + cnt * bytes > end) return false;
+                if (end - p < cnt * bytes) return false;
                 for (int k = 0; k < cnt; k++, p += bytes) px[i++] = pixel(p);
             }
         } else {
-            if (p + (total - i) * bytes > end) return false;
             for (; i < total; i++, p += bytes) px[i] = pixel(p);
         }
     }
     if (!(desc & 0x20)) {   // bottom-up: flip
         for (int y = 0; y < h / 2; y++) {
-            u32* a = out.row(y);
-            u32* b = out.row(h - 1 - y);
+            u32* a = im.row(y);
+            u32* b = im.row(h - 1 - y);
             for (int x = 0; x < w; x++) { u32 t = a[x]; a[x] = b[x]; b[x] = t; }
         }
     }
+    out = mv(im);
     return true;
 }
 
