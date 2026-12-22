@@ -276,25 +276,45 @@ static int next_order(PackLibrary& lib) {
     return rt_min(max_order(lib) + 1, PACK_MAX_ORDER);
 }
 
-// "Replace pack" renames the old pack to <name>.old, then moves the new copy in. A
-// crash in between leaves <id>.part in incoming and no pack: put the old one back.
+static Str id_of(const Str& file) {
+    PackInfo p;
+    p.file = file;
+    split_name(p);
+    return p.id;
+}
+
+// A free name for a replaced pack that stays in the folder: <file>.old, .old2, ...
+static Str kept_name(const Str& path) {
+    Str s = path + ".old";
+    for (int k = 2; fs_exists(s.c()) && k < 100; k++) s = path + Str::fmt(".old%d", k);
+    return s;
+}
+
+// "Replace pack" renames the pack to <file>.replacing, moves the new copy in and only
+// then makes the replaced one an .old copy. After a crash in between, that name tells
+// which file was in use; an .old copy can be left from any earlier replacement.
 static void undo_cut_replace(const PackLibrary& lib) {
-    Vec<Str> parts;
-    fs_list(lib.incomingDir.c(), parts, false);
-    for (const Str& part : parts) {
-        if (path_ext(part.c()) != ".part") continue;
-        Str tail = ("_" + part.sub(0, part.len() - 5) + ".pk4").lower(), old;
-        bool have = false;
-        for (int d = 0; d < 2; d++) {
-            const Str& dir = d ? lib.offDir : lib.onDir;
-            Vec<Str> files;
-            fs_list(dir.c(), files, false);
-            for (const Str& f : files) {
-                if (f.len() == tail.len() + 3 && f.lower().ends_with(tail.c())) have = true;
-                if (f.len() == tail.len() + 7 && f.lower().ends_with((tail + ".old").c())) old = path_join(dir.c(), f.c());
-            }
+    Vec<Str> cut, ids;
+    for (int d = 0; d < 2; d++) {
+        const Str& dir = d ? lib.offDir : lib.onDir;
+        Vec<Str> files;
+        fs_list(dir.c(), files, false);
+        for (const Str& f : files) {
+            Str ext = path_ext(f.c());
+            if (ext == ".pk4") ids.push(id_of(f));
+            else if (ext == PACK_REPLACING) cut.push(path_join(dir.c(), f.c()));
         }
-        if (!have && !old.empty() && fs_move(old.c(), old.sub(0, old.len() - 4).c())) log_write("packs: put back %s", old.c());
+    }
+    for (const Str& c : cut) {
+        Str was = c.sub(0, c.len() - str_len(PACK_REPLACING));
+        if (path_ext(was.c()) != ".pk4") continue;   // not one of ours
+        Str id = id_of(path_file(was.c()));
+        bool have = false;
+        for (const Str& i : ids) have |= i.ieq(id.c());
+        Str to = have ? kept_name(was) : was;
+        if (!fs_move(c.c(), to.c())) continue;       // in use: the next scan tries again
+        log_write("packs: %s %s", have ? "kept the replaced copy as" : "put back", to.c());
+        ids.push(id);
     }
 }
 
@@ -471,8 +491,7 @@ bool pack_finish_add(PackLibrary& lib, const char* tempPath, const PackInfo& inf
     Str aside;   // the old copy, renamed out of the way until the new one is in place
     if (replace >= 0) {
         old = lib.packs[replace];
-        aside = old.path + ".old";   // same folder: a rename that can't fail for lack of space
-        for (int k = 2; fs_exists(aside.c()) && k < 100; k++) aside = old.path + Str::fmt(".old%d", k);   // an older copy the user chose to keep
+        aside = old.path + PACK_REPLACING;   // same folder: a rename that can't fail for lack of space
         if (!fs_move(old.path.c(), aside.c())) {
             log_write("packs: can't move %s aside (error %u)", old.path.c(), (unsigned)GetLastError());
             if (!keepOnFail) fs_delete(tempPath);
@@ -499,12 +518,14 @@ bool pack_finish_add(PackLibrary& lib, const char* tempPath, const PackInfo& inf
             err = "The new copy couldn't be moved into place, so the old one was kept.";
         } else {
             log_write("packs: can't put %s back (error %u)", old.path.c(), (unsigned)GetLastError());
-            err = Str::fmt("The new copy couldn't be moved into place. The old one is in the packs folder as %s: "
-                           "take \".old\" off its name to get it back.", path_file(aside.c()).c());
+            err = Str::fmt("The new copy couldn't be moved into place. The old one is in the packs folder as %s, "
+                           "and Reborn puts it back the next time it starts.", path_file(aside.c()).c());
         }
         return false;
     }
     if (!aside.empty()) {
+        Str kept = kept_name(old.path);   // never over an older copy the user chose to keep
+        if (fs_move(aside.c(), kept.c())) aside = kept;
         if (!discard(lib, aside.c(), owner) && fs_exists(aside.c()))
             log_write("packs: can't remove the old copy %s", aside.c());
         log_write("packs: replaced %s", old.path.c());

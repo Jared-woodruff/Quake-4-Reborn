@@ -259,7 +259,31 @@ static void pack_checks(const Str& root, const Q4Install& in, Profile& p) {
         bool done = pack_finish_add(lib, path_join(root.c(), "missing.part").c(), gone, true, 0, err);
         int gi2 = pack_index(lib, "good");
         check(!done && gi2 >= 0 && lib.packs[gi2].path == before && fs_exists(before.c()) && lib.packs[gi2].enabled &&
-              !fs_exists((before + ".old").c()), "a replacement that fails keeps the old pack", err.c());
+              !fs_exists((before + ".old").c()) && !fs_exists((before + PACK_REPLACING).c()),
+              "a replacement that fails keeps the old pack", err.c());
+    }
+    {   // a crash during a replacement, with older copies of the pack (1.2) still in the folder
+        auto version = [&]() { int i = pack_index(lib, "good"); return i >= 0 ? lib.packs[i].version : Str("no pack"); };
+        Str cur = path_join(lib.onDir.c(), "002_good.pk4"), other = path_join(lib.onDir.c(), "007_good.pk4.old");
+        Str kept = cur + ".old", cut = cur + PACK_REPLACING, got;
+        fs_copy(good.c(), kept.c(), true);
+        fs_copy(good.c(), other.c(), true);
+        fs_move(cur.c(), cut.c());                       // before the new copy moved in: back to the one in use
+        pack_scan(lib, true);
+        got = version();
+        bool back = got == "2.0" && fs_exists(cur.c()) && !fs_exists(cut.c());
+        fs_copy(good.c(), cut.c(), true);                // after it: the new copy stays, the replaced one is kept too
+        pack_scan(lib, true);
+        got += ", " + version();
+        bool stays = version() == "2.0" && lib.packs.n == 3 && !fs_exists(cut.c()) && fs_exists((kept + "2").c());
+        check(back && stays, "a crash while a pack is replaced brings back the one in use", got.c());
+        err.clear();
+        bool again = add_pack(lib, good2.c(), err);
+        check(again && version() == "2.0" && fs_exists(kept.c()) && fs_exists((kept + "2").c()) && fs_exists(other.c()) &&
+              !fs_exists((kept + "3").c()) && !fs_exists(cut.c()), "replacing a pack leaves the copies you kept alone", err.c());
+        fs_delete(kept.c());
+        fs_delete((kept + "2").c());
+        fs_delete(other.c());
     }
 
     // removing
