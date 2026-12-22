@@ -165,7 +165,7 @@ selected until you choose **Apply**.
 Install the [full openQ4 0.15.0 Windows x64 package](https://github.com/themuffinator/openQ4/releases/tag/v0.15.0)
 separately on 64-bit Windows 7 or later. The launcher still supports retail
 Quake 4 without openQ4. Volumetric lighting, reflections and bounced light
-are experimental. [See the setup guide and screenshots](https://github.com/Jared-woodruff/Quake-4-Reborn/blob/v1.4.0/docs/openq4.md).
+are experimental. [See the setup guide and screenshots](https://github.com/Jared-woodruff/Quake-4-Reborn/blob/b79fc873cdf474a1d5277a8f79981211814a03da/docs/openq4.md).
 
 ## [1.3.0] - 2026-12-12
 
@@ -223,9 +223,9 @@ The redesigned launcher shows your current settings and the **Max out**
 recommendation together on Home. Save a setup, try a change and undo
 it in one step.
 
-[Download for Windows](https://github.com/Jared-woodruff/Quake-4-Reborn/releases/download/v1.2.0/Quake4Reborn-1.2.0.zip) · [Player guide](https://github.com/Jared-woodruff/Quake-4-Reborn/blob/v1.2.0/docs/player-guide.md)
+[Player guide](https://github.com/Jared-woodruff/Quake-4-Reborn/blob/0e2b93d81a48903368ea28dc4be04c0a462cc6c1/docs/player-guide.md)
 
-![Quake 4 Reborn 1.2.0 Home screen](https://raw.githubusercontent.com/Jared-woodruff/Quake-4-Reborn/v1.2.0/docs/media/screens/home.jpg)
+![Quake 4 Reborn 1.2.0 Home screen](https://raw.githubusercontent.com/Jared-woodruff/Quake-4-Reborn/0e2b93d81a48903368ea28dc4be04c0a462cc6c1/docs/media/screens/home.jpg)
 
 ### Added
 
@@ -403,9 +403,9 @@ The first release.
 
 [Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.6.0...HEAD
 [1.6.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.5.0...v1.6.0
-[1.5.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.4.0...v1.5.0
-[1.4.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.3.0...v1.4.0
-[1.3.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.2.0...v1.3.0
-[1.2.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.1.0...v1.2.0
-[1.1.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/releases/tag/v1.0.0
+[1.5.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/b79fc873cdf474a1d5277a8f79981211814a03da...v1.5.0
+[1.4.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/2026a0082d82daf7053fff26e834df0219f3828c...b79fc873cdf474a1d5277a8f79981211814a03da
+[1.3.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/0e2b93d81a48903368ea28dc4be04c0a462cc6c1...2026a0082d82daf7053fff26e834df0219f3828c
+[1.2.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/31d6ab8cb6841c725f11651236d59882ef663588...0e2b93d81a48903368ea28dc4be04c0a462cc6c1
+[1.1.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/5904929d51899288e01574778186912efc152129...31d6ab8cb6841c725f11651236d59882ef663588
+[1.0.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/tree/5904929d51899288e01574778186912efc152129
