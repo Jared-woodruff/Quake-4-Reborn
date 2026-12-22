@@ -2,31 +2,33 @@
 
 # Play with openQ4
 
-**Quake 4 Reborn 1.5.0 · Windows x64 · Optional**
+**Quake 4 Reborn 1.6.0 · 64-bit Windows 7 or later · Optional**
 
-Use your installed Quake 4 data with the [openQ4 engine](https://github.com/themuffinator/openQ4). You can switch back to the original game at any time. Reborn remembers your engine choice and keeps a separate openQ4 profile.
+Play your copy of Quake 4 with the [openQ4 engine](https://github.com/themuffinator/openQ4): Vulkan, soft shadows, modern lighting. The original game stays one switch away, and each engine keeps its own settings and saves.
 
-[![Engine setup with Vulkan, soft shadows, GTAO, Ultra SMAA and bloom selected](media/screens/engine.jpg)](media/screens/engine.jpg)
+[![Engine setup with openQ4, Vulkan, soft shadows, GTAO, Ultra SMAA and bloom selected](media/screens/engine.jpg)](media/screens/switch-engine.gif)
 
-[Watch the switch from retail to openQ4](media/screens/switch-engine.gif)
+[Watch the switch](media/screens/switch-engine.gif) · [Get to the menu](#get-to-the-menu) · [Choose a look](#choose-a-look) · [Advanced visuals](#advanced-visuals) · [Visual packs](#visual-packs) · [Settings and saves](#where-your-settings-and-saves-go) · [What has been tested](#verification-status)
 
-Choose **openQ4** below **Mods** or press **Ctrl+E**. Your current engine stays active until you choose **Apply**.
+Choose **openQ4** in the sidebar or press **Ctrl+E** to open Engine setup. Your current engine stays active until you choose **Apply**.
 
 ## Install or update in Reborn
 
-Open **F3 → Engines**, or use **Install** or **Updates** in Engine setup. Choose **Refresh list** for recent Windows x64 builds, pick a release and select **Download**. Reborn matches the archive to the SHA-256 digest published with its [official release](https://github.com/themuffinator/openQ4/releases) before extraction. The bundled entry for 0.15.0 works without refreshing the list. Downloads still require internet access.
+Open **F3 → Engines**, or select **Install** or **Updates** in Engine setup. Pick a build and select **Download**. Reborn checks the archive against the SHA-256 digest published with its [official release](https://github.com/themuffinator/openQ4/releases) before it unpacks anything. **Refresh** looks for newer builds. Version 0.15.0 is always in the list.
 
-Each version has a separate folder under `Engines`. Choose **Use installed** to switch. Keep your previous version for rollback. Both versions share the normal openQ4 profile. Back up saves before moving between versions.
+[![The Engines page with openQ4 0.15.0 ready to download](media/screens/engines.jpg)](media/screens/engines.jpg)
 
-Use **[Benchmark and missions](player-guide.md#benchmark-and-missions)** for a two-pass in-game comparison, mission lighting and live counters. The quick **Test** in Engine setup still checks startup and settings without loading a level.
+Each version gets its own folder under `Engines`, and **Use** switches between them. Keep the previous one in case you want to go back. All versions share one openQ4 profile, so back up your saves before you move to another version.
+
+With openQ4 selected, the Play Hub can also [start any mission](player-guide.md#missions) with its own lighting. The [benchmark](player-guide.md#benchmark) compares your settings with the classic look in a real level. **Test setup** is the quick check: it starts the engine without loading a level.
 
 ## Get to the menu
 
 1. Set up your copy of Quake 4 in Reborn. Leave the original game folder selected under **Launcher → Game Folder**.
 2. Install or extract the **full Windows x64** package from the [openQ4 0.15.0 release](https://github.com/themuffinator/openQ4/releases/tag/v0.15.0) in its own folder. The smaller update archive needs an existing installation. The client requires 64-bit Windows 7 or later.
-3. Open **openQ4** in the sidebar. **Detect** checks your current folder first, then looks in common locations. If it misses your client, use **Browse** to choose the folder containing `openQ4-client_x64.exe`. Choosing its `baseoq4` subfolder works too.
+3. Open **openQ4** in the sidebar. **Detect** checks your current folder first, then looks in common locations. If it misses your client, use **Browse** to choose the folder containing `openQ4-client_x64.exe`. Choosing its `baseoq4` subfolder works too. For a build that Reborn downloaded, go to **F3 → Engines** and select **Use**.
 4. Leave everything on **In game** for the first launch. Choose **Apply**, then **Play openQ4**. Let openQ4 detect your hardware and choose your resolution in its Display menu.
-5. After quitting, open **Engine setup** on Home to try a different look. To go back, select **Quake 4 → Apply**. **Esc** returns from a subpage. **Cancel** or **Esc** on the main screen discards the draft.
+5. After quitting, open Engine setup again to try a different look. To go back, select **Quake 4 → Apply**. **Esc** returns from a subpage. **Cancel** or **Esc** on the main screen discards the draft.
 
 The [openQ4 setup guide](https://github.com/themuffinator/openQ4/blob/v0.15.0/docs/user/getting-started.md) covers the engine's own installation and first run. Reborn can install the client. You still need your own copy of Quake 4.
 
@@ -64,7 +66,7 @@ Try **Classic** for the crisp shadow outlines of the original game. **Enhanced**
 
 **In game** leaves an individual choice to openQ4. **Reset** in Engine setup clears every visual override, including the renderer and any Advanced choices. Your pack selection stays in place. Changes take effect after **Apply** on your next launch. The engine can remember values in its own config, so Reset won't restore an earlier config. See [openQ4's display settings](https://github.com/themuffinator/openQ4/blob/v0.15.0/docs/user/display-settings.md) for more ways to tune the result.
 
-[![Home with Play openQ4, the selected renderer and the Enhanced look](media/screens/openq4.jpg)](media/screens/openq4.jpg)
+[![Home with Play openQ4. The panels at the bottom show the engine, Vulkan, the Enhanced look and the game data.](media/screens/openq4.jpg)](media/screens/openq4.jpg)
 
 ## Advanced visuals
 

@@ -49,5 +49,5 @@ void  draw_text_glow(Canvas& c, Font* f, float x, float y, const char* s, u32 co
 float draw_text_q4(Canvas& c, Font* f, float x, float y, const char* s, u32 defCol);
 Str   q4_strip_colors(const char* s);
 
-Str   text_ellipsize(Font* f, const char* s, float maxw);
+Str   text_ellipsize(Font* f, const char* s, float maxw, float tracking = 0);
 void  text_wrap(Font* f, const char* s, float maxw, Vec<Str>& lines);

@@ -75,6 +75,7 @@ void Canvas::bind(u32* p, int W, int H) {
 void Canvas::push_clip(const RectF& r) {
     clipStack.push(clip_rect());
     RectF c = rect_intersect(clip_rect(), r);
+    if (c.w <= 0 || c.h <= 0) { cx1 = cx0; cy1 = cy0; return; }   // nothing in common: an empty clip
     cx0 = rt_clamp(f_ifloor(c.x), 0, w);
     cy0 = rt_clamp(f_ifloor(c.y), 0, h);
     cx1 = rt_clamp((int)f_ceil(c.r()), cx0, w);
@@ -111,12 +112,29 @@ static void span(Canvas& cv, int y, float x0, float x1, float rowCov, u32 c, boo
     float left = (float)(ix0 + 1) - x0;
     put(row + ix0, c, (u32)f_iround(left * ca * (256.0f / 255.0f)), add);
     u32 a = (u32)f_iround(ca * (256.0f / 255.0f));
-    if (a) for (int x = ix0 + 1; x < ix1; x++) put(row + x, c, a, add);
+    if (a >= 256 && !add) for (int x = ix0 + 1; x < ix1; x++) row[x] = c | 0xFF000000u;
+    else if (a && add) for (int x = ix0 + 1; x < ix1; x++) add_px(row + x, c, a);
+    else if (a) {   // blend_px with the colour's share worked out once
+        u32 crb = (c & 0xFF00FF) * a, cg = (c & 0x00FF00) * a, ia = 256 - a;
+        for (u32 *d = row + ix0 + 1, *e = row + ix1; d < e; d++) {
+            u32 v = *d;
+            *d = 0xFF000000u | (((crb + (v & 0xFF00FF) * ia) >> 8) & 0xFF00FF) | (((cg + (v & 0x00FF00) * ia) >> 8) & 0x00FF00);
+        }
+    }
     float right = x1 - (float)ix1;
     if (right > 0 && ix1 < cv.cx1) put(row + ix1, c, (u32)f_iround(right * ca * (256.0f / 255.0f)), add);
 }
 
-static void rect_impl(Canvas& cv, const RectF& r, u32 top, u32 bottom, bool grad, bool add) {
+// Panels, outlines and 1 px lines go on whole pixels. At 125 % most of them
+// would start or end between two, where a 1 px edge is two dim rows.
+static RectF snapped(const RectF& r) {
+    float x = f_floor(r.x + 0.5f), y = f_floor(r.y + 0.5f);
+    return RectF(x, y, f_floor(r.r() + 0.5f) - x, f_floor(r.b() + 0.5f) - y);
+}
+
+static void rect_impl(Canvas& cv, RectF r, u32 top, u32 bottom, bool grad, bool add) {
+    if (r.w == 1) r.x = f_floor(r.x + 0.5f);
+    if (r.h == 1) r.y = f_floor(r.y + 0.5f);
     if (r.w <= 0 || r.h <= 0) return;
     float y0 = rt_max(r.y, (float)cv.cy0), y1 = rt_min(r.b(), (float)cv.cy1);
     if (y1 <= y0) return;
@@ -132,7 +150,9 @@ void Canvas::fill_rect(const RectF& r, u32 c) { if (col_a(c)) rect_impl(*this, r
 void Canvas::fill_rect_add(const RectF& r, u32 c) { if (col_a(c)) rect_impl(*this, r, c, c, false, true); }
 void Canvas::fill_grad_v(const RectF& r, u32 t, u32 b) { rect_impl(*this, r, t, b, true, false); }
 
-void Canvas::fill_grad_h(const RectF& r, u32 l, u32 rr) {
+void Canvas::fill_grad_h(const RectF& r0, u32 l, u32 rr) {
+    RectF r = r0;
+    if (r.h == 1) r.y = f_floor(r.y + 0.5f);
     RectF c = rect_intersect(r, clip_rect());
     if (c.w <= 0 || c.h <= 0) return;
     int ix0 = f_ifloor(c.x), ix1 = (int)f_ceil(c.r());
@@ -161,7 +181,8 @@ void Canvas::fill_grad_h(const RectF& r, u32 l, u32 rr) {
     }
 }
 
-void Canvas::stroke_rect(const RectF& r, float th, u32 c) {
+void Canvas::stroke_rect(const RectF& r0, float th, u32 c) {
+    RectF r = snapped(r0);
     fill_rect(RectF(r.x, r.y, r.w, th), c);
     fill_rect(RectF(r.x, r.b() - th, r.w, th), c);
     fill_rect(RectF(r.x, r.y + th, th, r.h - 2 * th), c);
@@ -173,7 +194,21 @@ void Canvas::stroke_rect(const RectF& r, float th, u32 c) {
 // contribution into a buffer; a running sum along each row gives coverage.
 struct Raster {
     float* a; int bw, bh;
+    // Edges that cross the left or right side of the buffer are cut there, so
+    // each row still gets its exact area.
     void line(float x0, float y0, float x1, float y1) {
+        float ax = x0, ay = y0;
+        for (int k = 0; k < 2; k++) {
+            float c = (k == 0) == (x0 < x1) ? 0.0f : (float)bw;
+            if ((ax < c && x1 > c) || (ax > c && x1 < c)) {
+                float ym = y0 + (c - x0) * (y1 - y0) / (x1 - x0);
+                edge(ax, ay, c, ym);
+                ax = c; ay = ym;
+            }
+        }
+        edge(ax, ay, x1, y1);
+    }
+    void edge(float x0, float y0, float x1, float y1) {
         if (y0 == y1) return;
         float dir = 1;
         if (y0 > y1) { dir = -1; float t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
@@ -422,7 +457,8 @@ static int chamfer_pts(const RectF& r, float cut, int corners, V2* p) {
     return n;
 }
 
-static void chamfer_fill(Canvas& cv, const RectF& r, float cut, u32 top, u32 bottom, bool grad, int corners) {
+static void chamfer_fill(Canvas& cv, const RectF& r0, float cut, u32 top, u32 bottom, bool grad, int corners) {
+    RectF r = snapped(r0);
     if (r.w <= 0 || r.h <= 0) return;
     cut = rt_min(cut, rt_min(r.w, r.h) * 0.5f);
     // bands with diagonal corners go through the rasterizer, the middle is spans
@@ -435,7 +471,8 @@ static void chamfer_fill(Canvas& cv, const RectF& r, float cut, u32 top, u32 bot
     }
     V2 p[8];
     int n = chamfer_pts(r, cut, corners, p);
-    cv.push_clip(RectF(r.x - 1, r.y - 1, r.w + 2, yt - r.y + 1));
+    float top0 = f_floor(r.y) - 1;   // whole numbers: the bands must not overlap
+    cv.push_clip(RectF(r.x - 1, top0, r.w + 2, yt - top0));
     path_fill(cv, p, &n, 1, top, bottom, r.y, r.b(), grad, false);
     cv.pop_clip();
     cv.push_clip(RectF(r.x - 1, yb, r.w + 2, r.b() - yb + 1));
@@ -450,13 +487,14 @@ static void chamfer_fill(Canvas& cv, const RectF& r, float cut, u32 top, u32 bot
 void Canvas::fill_chamfer(const RectF& r, float cut, u32 c, int corners) { if (col_a(c)) chamfer_fill(*this, r, cut, c, c, false, corners); }
 void Canvas::fill_chamfer_grad_v(const RectF& r, float cut, u32 t, u32 b, int corners) { chamfer_fill(*this, r, cut, t, b, true, corners); }
 
-void Canvas::stroke_chamfer(const RectF& r, float cut, float th, u32 c, int corners) {
+void Canvas::stroke_chamfer(const RectF& r0, float cut, float th, u32 c, int corners) {
     if (!col_a(c)) return;
+    RectF r = snapped(r0);
     // outer contour + inner contour (reversed): exact ring coverage
     V2 p[16];
     int n0 = chamfer_pts(r, cut, corners, p);
     RectF in = r.inset(th);
-    float icut = rt_max(0.0f, cut - th * 0.41421356f);
+    float icut = rt_max(0.0f, cut - th * 0.58578644f);   // 2 - sqrt(2): the cut edges stay th wide
     V2 q[8];
     int n1 = chamfer_pts(in, icut, corners, q);
     for (int i = 0; i < n1; i++) p[n0 + i] = q[n1 - 1 - i];
@@ -539,6 +577,7 @@ void Canvas::blit_rect(const Image& img, int sx, int sy, int sw, int sh, int dx,
 void Canvas::blit_scaled(const Image& img, const RectF& dst, int alpha, bool additive) {
     if (!img.ok() || dst.w <= 0 || dst.h <= 0) return;
     RectF c = rect_intersect(dst, clip_rect());
+    if (c.w <= 0 || c.h <= 0) return;
     int x0 = f_ifloor(c.x), y0 = f_ifloor(c.y), x1 = (int)f_ceil(c.r()), y1 = (int)f_ceil(c.b());
     // 16.16 fixed point source coordinates of pixel centres
     int stepx = (int)((float)img.w / dst.w * 65536.0f), stepy = (int)((float)img.h / dst.h * 65536.0f);
@@ -659,25 +698,62 @@ void mask_box_blur(Vec<u8>& m, int W, int H, int radius, int passes) {
     }
 }
 
+// The source pixels each destination pixel covers and how much of each, in 1/256.
+struct BoxTaps { int most; Vec<int> first, count, w; };
+static void box_taps(float start, float len, int in, int out, BoxTaps& t) {
+    t.most = (int)f_ceil(len / out) + 1;
+    t.first.resize(out);
+    t.count.resize(out);
+    t.w.resize(out * t.most);
+    for (int i = 0; i < out; i++) {
+        float a = rt_clamp(start + len * i / out, 0.0f, (float)in), b = rt_clamp(start + len * (i + 1) / out, 0.0f, (float)in);
+        int i0 = rt_min((int)a, in - 1), n = rt_clamp((int)f_ceil(b) - i0, 1, t.most), left = 256;
+        for (int k = 0; k < n; k++) {
+            float part = rt_min(b, i0 + k + 1.0f) - rt_max(a, (float)(i0 + k));
+            int w = k == n - 1 ? left : rt_clamp(f_iround(part / rt_max(b - a, 1e-6f) * 256), 0, left);
+            t.w[i * t.most + k] = w;
+            left -= w;
+        }
+        t.first[i] = i0;
+        t.count[i] = n;
+    }
+}
+static void box_shrink(const Image& src, float sx, float sy, float sw, float sh, Image& dst, int W, int H) {
+    BoxTaps tx, ty;
+    box_taps(sx, sw, src.w, W, tx);
+    box_taps(sy, sh, src.h, H, ty);
+    int top = ty.first[0], rows = ty.first[H - 1] + ty.count[H - 1] - top;
+    Image mid;
+    mid.alloc(W, rows);
+    for (int y = 0; y < rows; y++) {
+        const u32* s = src.row(top + y);
+        u32* d = mid.row(y);
+        for (int x = 0; x < W; x++) {
+            const u32* p = s + tx.first[x];
+            const int* w = &tx.w[x * tx.most];
+            u32 rb = 0x800080, ag = 0x800080;   // rounding
+            for (int k = 0; k < tx.count[x]; k++) { rb += (p[k] & 0xFF00FF) * (u32)w[k]; ag += ((p[k] >> 8) & 0xFF00FF) * (u32)w[k]; }
+            d[x] = ((rb >> 8) & 0xFF00FF) | (ag & 0xFF00FF00);
+        }
+    }
+    for (int y = 0; y < H; y++) {
+        u32* d = dst.row(y);
+        const int* w = &ty.w[y * ty.most];
+        for (int x = 0; x < W; x++) {
+            const u32* p = mid.row(ty.first[y] - top) + x;
+            u32 rb = 0x800080, ag = 0x800080;
+            for (int k = 0; k < ty.count[y]; k++, p += W) { rb += (*p & 0xFF00FF) * (u32)w[k]; ag += ((*p >> 8) & 0xFF00FF) * (u32)w[k]; }
+            d[x] = ((rb >> 8) & 0xFF00FF) | (ag & 0xFF00FF00);
+        }
+    }
+}
+
 static void scale_region(const Image& src, float sx, float sy, float sw, float sh, Image& dst, int W, int H) {
     dst.alloc(W, H);
     if (!src.ok() || W <= 0 || H <= 0) return;
     // box filter when shrinking, bilinear (all four channels) otherwise
     if (sw / W > 1.25f || sh / H > 1.25f) {
-        for (int y = 0; y < H; y++) {
-            int ya = (int)(sy + sh * y / H), yb = rt_max(ya + 1, (int)(sy + sh * (y + 1) / H));
-            for (int x = 0; x < W; x++) {
-                int xa = (int)(sx + sw * x / W), xb = rt_max(xa + 1, (int)(sx + sw * (x + 1) / W));
-                u32 a = 0, r = 0, g = 0, b = 0, n = 0;
-                for (int j = rt_max(0, ya); j < yb && j < src.h; j++)
-                    for (int i = rt_max(0, xa); i < xb && i < src.w; i++) {
-                        u32 v = src.row(j)[i];
-                        a += v >> 24; r += (v >> 16) & 255; g += (v >> 8) & 255; b += v & 255; n++;
-                    }
-                if (!n) n = 1;
-                dst.row(y)[x] = ((a / n) << 24) | ((r / n) << 16) | ((g / n) << 8) | (b / n);
-            }
-        }
+        box_shrink(src, sx, sy, sw, sh, dst, W, H);
         return;
     }
     // 16.16 fixed point source coordinates of each destination pixel centre

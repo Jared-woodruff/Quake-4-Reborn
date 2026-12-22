@@ -8,6 +8,110 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
+**Reborn, again**
+
+A new launcher around the same promise. Every page is redrawn, settings show
+you what they do before you touch them, and more than a hundred fixes went in
+underneath. Your profile, presets, packs and backups carry over.
+
+### Added
+
+- **Live previews.** Point at a setting and the launcher draws the difference:
+  a freight bay with and without your shadows, anti-aliasing, textures or
+  effects, split by a divider. There is a monitor for the resolution, a room
+  for the speakers, a keyboard for your key bindings, and your own crosshair
+  and HUD.
+- **Ctrl+K** finds anything and does it. Type `fov`, `canyon` or `max out` and
+  press **Enter**. It covers settings, keys, missions, presets and actions.
+  **Ctrl+F** still works.
+- **The campaign as a route** of 29 missions, with a light on the one you
+  reached. Continue, load any mission's autosave, or start there with openQ4.
+- **Saves and Gallery** show pictures. Compare two screenshots with a divider.
+- **The benchmark** says what your look costs per frame, and every play profile
+  says what it holds.
+- **Undo** in the message after a larger change, and buttons for undo and redo
+  in the title bar. Undo also takes back a play profile, with its engine, mod
+  and packs.
+- **Section tabs** on every settings page, **Use recommended** for one setting
+  or a whole page, and tooltips on every icon.
+- **Everything works from the keyboard**: Tab, arrows, Enter and Space reach
+  every control, comparisons and crosshair colours included.
+
+### Changed
+
+- The window has a title bar with search, history and a status light, and a
+  sidebar sorted into **Play**, **Tune** and **Extend**. The bar at the bottom
+  starts the game from any page and shows running downloads, remasters and
+  benchmarks with a button to stop them.
+- **Play Hub** is a page of its own, with ten tabs. **Ctrl+1** to **Ctrl+9**
+  and **Ctrl+0** now follow the new order: Home, Play Hub, Optimize, Display,
+  Graphics, Audio, Controls, Gameplay, Mods, Launcher.
+- **Optimize** leads with one gauge and one button. Home shows your progress,
+  your display and what is left to fix at a glance.
+- The interface grows with the window, text is evenly spaced and stays readable
+  over bright backgrounds, outlines are crisp at 125% and 150%, and Cyrillic,
+  Chinese, Japanese and Korean names show properly.
+- Play profiles made to share leave out what is yours: player name, mouse
+  sensitivity, volumes, resolution and window mode. Loading one keeps your own.
+- Refresh rates above 200 Hz are no longer offered, because Quake 4 doesn't
+  accept them. Recommendations now start from the game's real defaults.
+
+### Fixed
+
+**Your settings**
+
+- Restoring a config backup works again, and re-importing keeps your field of
+  view. With no game config to read, it leaves your profile as it is.
+- Changes made in a game that was started elsewhere are reported before
+  autosave or Play can overwrite them.
+- A config that was cut off or filled with zeros no longer unbinds your keys.
+- Key bindings follow your keyboard layout, `bind "F"` is no longer mistaken
+  for `bind "f"`, and AltGr isn't read as Ctrl.
+- After the game falls back to 640 × 480, the report offers to restore
+  everything it reset.
+- Focusing a slider no longer rounds its value, and numbers are compared
+  exactly, crosshair colours included.
+- Undo after your first session no longer resets settings Reborn had learned.
+
+**Mods, packs and remasters**
+
+- Buttons in the mod list act on the mod you selected, not on its neighbour.
+- Interrupted downloads, updates and pack replacements are cleaned up or taken
+  back. A damaged engine folder is set aside.
+- A graphics driver error stops a remaster instead of packing black textures.
+  Unreadable images, locked archives and a full disk stop it with a reason,
+  and **Carry on** picks it up from there.
+- Height maps are enlarged at full precision, and very complex materials no
+  longer exhaust the launcher's memory.
+- Save copies get names the game can load. Mod ZIPs made on a Mac install
+  without their extra files.
+
+**The launcher**
+
+- Clicks on a message no longer press what is under it, and lists, scroll
+  positions and dropdowns stay where you left them.
+- The window comes back at the right size on a second monitor with another
+  scale, beside a taskbar at the top or left, and maximised.
+- A second start waits for the first to close, then takes over. File moves
+  retry when another program has the file open, and error messages name the
+  file.
+- **Play** recovers when the chosen mod's folder is gone. The benchmark keeps
+  its pictures under accented user names.
+
+### Security
+
+- An imported `.q4r` profile can no longer run console commands in the game. A
+  quote or line break inside a setting, a key binding or a name can't start one
+  either.
+- Damaged or hostile images, archives, profiles and material files are limited
+  in the memory and time they can take, and memory errors in the image reader,
+  the renderer and the key list are fixed.
+- Downloads are limited in size and stop at once when you cancel them.
+
+[Player guide](https://github.com/Jared-woodruff/Quake-4-Reborn/blob/v1.6.0/docs/player-guide.md) · [Every shortcut](https://github.com/Jared-woodruff/Quake-4-Reborn/blob/v1.6.0/docs/player-guide.md#keyboard-shortcuts)
+
 ## [1.5.0] - 2026-12-12
 
 **Reinforcements**
@@ -297,7 +401,8 @@ The first release.
 - One 32-bit exe with no runtime to install, for Windows XP SP3 to
   Windows 11.
 
-[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Jared-woodruff/Quake-4-Reborn/compare/v1.2.0...v1.3.0

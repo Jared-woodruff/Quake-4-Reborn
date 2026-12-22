@@ -159,6 +159,7 @@ static void list_view(const RectF& v) {
         if (!k.down) continue;
         int d = k.vk == VK_UP ? -1 : k.vk == VK_DOWN ? 1 : k.vk == VK_PRIOR ? -6 : k.vk == VK_NEXT ? 6 : 0;
         if (d) {
+            ui.in.keys[i].down = false;
             int pos = rt_clamp(st.selected + d, 0, st.matches.n - 1);
             if (pos != st.selected) request(pos);
             st.scroll = ui.anim(ui_id("studio_list"), 1) = rt_clamp(st.scroll, rh * (pos - 5), rh * pos);
@@ -172,12 +173,11 @@ static void list_view(const RectF& v) {
         int idx = st.matches[i];
         const RmEntry& e = st.list[idx];
         RectF row(v.x, y, v.w - S(11), rh);
-        bool hot = ui.hover(row);
+        bool hot = ui.hover(row), sel = i == st.selected;
         if (hot) {
             ui.cursor = 1;
-            if (ui.in.pressed[0] && i != st.selected) request(i);
+            if (ui.in.pressed[0] && !sel) request(i);
         }
-        bool sel = i == st.selected;
         if (hot || sel) c.fill_chamfer(row.inset(0,S(1)), S(6), col_alpha(th::accent, sel ? 0.13f : 0.06f));
         if (sel) c.fill_rect(RectF(row.x, y + S(6), S(3), rh - S(12)), th::accent);
         Font* f = F(FACE_BOLD, 16);
@@ -235,7 +235,12 @@ static void spheres(Canvas& c, const RectF& view, int kind) {
         st.angle -= f_floor(st.angle);
         if (!ui.in.down[0]) ui.active = 0;
     }
-    if (ui.hover(view) && ui.in.dbl) { st.angle = 0; st.lightX = -0.55f; st.lightY = 0.55f; }
+    if (ui.hover(view) && ui.in.dbl) { st.angle = 0; st.lightX = -0.55f; st.lightY = 0.55f; ui.active = 0; }
+    if (ui_stop(turn, view, 0)) {                  // the arrow keys turn them as well
+        if (ui.press(VK_LEFT, true)) st.angle -= 0.02f;
+        if (ui.press(VK_RIGHT, true)) st.angle += 0.02f;
+        st.angle -= f_floor(st.angle);
+    }
 
     float lx = st.lightX, ly = st.lightY, lz = 0.62f;
     float inv = 1 / f_sqrt(lx*lx + ly*ly + lz*lz);
@@ -351,7 +356,8 @@ static void compare(const RectF& v) {
         st.split = f_clamp01((ui.in.mx-v.x)/v.w);
         if (!ui.in.down[0]) ui.active = 0;
     }
-    if (hover && ui.in.dbl) { st.split = 0.5f; st.panX = st.panY = 0; st.zoom = 0; }
+    if (hover && ui.in.dbl) { st.split = 0.5f; st.panX = st.panY = 0; st.zoom = 0; ui.active = 0; }
+    ui_split(split, v, &st.split);
     if (light && hover && ui.active != pan && ui.active != split) {
         st.lightX = (ui.in.mx-v.cx())*2/v.w;
         st.lightY = (v.cy()-ui.in.my)*2/v.h;
@@ -395,9 +401,11 @@ void draw_studio(const RectF& r) {
         RectF clear = bar.cut_right(S(34));
         if (ui_icon_button(ui_id("studio_clear"), clear, IC_CLOSE)) { st.query.clear(); ui.caret = ui.anchor = 0; filter(); }
     }
-    ui.focus = ui_id("studio_search");
-    if (ui_textbox(ui.focus, bar, &st.query, 100, false, "Search by name or type...")) filter();
-    ui.focus = ui_id("studio_search");
+    u32 search = ui_id("studio_search");       // typing always searches, unless Tab has moved on
+    bool typing = !ui.keyNav || !ui.key || ui.key == search;
+    if (typing) ui.focus = search;
+    if (ui_textbox(search, bar, &st.query, 100, false, "Search by name or type...", false, IC_SEARCH)) filter();
+    if (typing && ui.key != search) ui.focus = search;
     RectF view(x, y+S(45),w,S(288));
     list_view(view);
     int idx = current();

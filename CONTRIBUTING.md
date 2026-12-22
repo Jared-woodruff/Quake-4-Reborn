@@ -5,15 +5,11 @@
 Thanks for wanting to help. Bug reports, ideas, testing and code are all
 welcome, and you don't need to write C++ to make a difference.
 
-- [Ways to help](#ways-to-help)
-- [Reporting a bug](#reporting-a-bug)
-- [Building](#building)
-- [The rules that keep Windows XP working](#the-rules-that-keep-windows-xp-working)
-- [Testing your change](#testing-your-change)
-- [The pictures in the README](#the-pictures-in-the-readme)
-- [Code style](#code-style)
-- [Pull requests](#pull-requests)
-- [Code of conduct](#code-of-conduct)
+| Help out | Work on the code | Finish it |
+| :--- | :--- | :--- |
+| [Ways to help](#ways-to-help) | [Building](#building) | [Code style](#code-style) |
+| [Reporting a bug](#reporting-a-bug) | [The Windows XP rules](#the-rules-that-keep-windows-xp-working) | [Pull requests](#pull-requests) |
+| [Code of conduct](#code-of-conduct) | [Testing your change](#testing-your-change) | [The pictures in the README](#the-pictures-in-the-readme) |
 
 ## Ways to help
 
@@ -39,7 +35,8 @@ It asks for:
 
 - the launcher version (in the title bar, next to the name);
 - your Windows version, and whether it's 32-bit or 64-bit;
-- which Quake 4 you have (GOG, Steam, disc);
+- which Quake 4 you have (GOG, Steam, disc), and whether you play with the
+  original engine or openQ4;
 - `launcher.log`, from `%APPDATA%\Quake 4 Reborn`, or from the `Q4R-Data`
   folder next to the exe in portable mode.
 
@@ -54,7 +51,8 @@ You need:
 - **Visual Studio 2022 or newer** with the **Desktop development with C++**
   workload (the MSVC x86 tools and a Windows SDK). The free Community edition
   is fine.
-- **Python 3**, for the Windows XP check that runs after every build.
+- **Python 3**, for the Windows XP check that runs after every build. Without
+  it the check is skipped with a note.
 
 ```
 build.cmd            build, then check that the exe loads on Windows XP
@@ -72,12 +70,17 @@ under the repository's **Security** tab.
 ### Where to make a change
 
 | Source | What it handles |
-| --- | --- |
-| [app](src/app) | Windows, page layout, profiles, sessions and the launcher artwork |
-| [ui](src/ui) and [gfx](src/gfx) | Controls, text, animation and the software renderer |
-| [game](src/game) | Game discovery, settings, launch, asset packs, remastering and the in-game badge |
-| [core](src/core) | Files, hardware detection, archives and image processing |
+| :--- | :--- |
+| [app](src/app) | The window, every page and dialog, the setting previews, sessions and the launcher artwork |
+| [ui](src/ui) | Controls, keyboard focus, tooltips and animation |
+| [gfx](src/gfx) | The software renderer, text, and the freight bay behind the previews (`scene.cpp`) |
+| [game](src/game) | Game discovery, settings, launch, packs, mods, remastering, openQ4 and the in-game badge |
+| [core](src/core) | Files, hardware detection, downloads, archives and image processing |
 | [rt](src/rt) | Small runtime built on Win32, including memory, strings and containers |
+
+A new setting is one entry in `src/game/q4data.cpp`. Its page, search,
+presets and recommendation follow from there. Give it a picture in
+`src/app/preview.cpp`.
 
 ## The rules that keep Windows XP working
 
@@ -93,17 +96,19 @@ most C++ projects:
   `check_xp.py` until it has been checked against XP SP3 (the "minimum
   supported client" in Microsoft's documentation) and added to the `ALLOWED`
   list in the script.
-- **SSE1 only** (`/arch:SSE`: Pentium III, Athlon XP). No SSE2 or newer
-  intrinsics; `check_xp.py` disassembles the exe and rejects them. SSE1 has no
+- **SSE1 only** (`/arch:SSE`: Pentium III, Athlon XP). `check_xp.py`
+  disassembles the finished exe and rejects any newer instruction, including
+  the ones intrinsics such as `__popcnt` compile to whatever `/arch` says. It
+  needs `dumpbin` for that, which `build.cmd` puts on the path. SSE1 has no
   double-precision instructions, so keep per-pixel code in `float` and round
   with `f_iround` / `f_ifloor` from `src/rt/rt.h` (`f_itrunc` truncates).
   Casts from `float` to `int` and smaller types are one SSE instruction, but
   a cast to a 32-bit unsigned type (`u32`, `size_t`) or to `long long` calls
   the slow x87 helper `_ftol2`, and one to `unsigned long long` doesn't link.
   For values below 2^31 (and not NaN), convert with these and cast the `int`.
-- **The manifest:** `trustInfo` stays in the asm.v2 namespace (XP rejects
-  asm.v3 there). The DPI settings sit in `asmv3:windowsSettings`, which XP
-  ignores.
+- **The manifest:** `trustInfo` stays in the asm.v2 namespace, because XP
+  before SP3 can restart over an asm.v3 one. The DPI settings sit in
+  `asmv3:windowsSettings`, which XP ignores.
 - **The PE header** says subsystem 5.01 and OS version 5.1 (set in
   `build.cmd`).
 
@@ -115,166 +120,188 @@ most C++ projects:
 > launcher's own files. If you're testing anything that applies settings,
 > back up your config or use a copy of the game folder.
 
-**Self-test.** `build\Quake4Reborn.exe --selftest <dir>` runs the built-in
-checks: config parsing and writing, import, apply, the guard, the
-launch's command line counted the way the game reads it (64 words), the
-after-play comparison, max out on made-up hardware, the asset pack
-library with made-up packs, mod folders made in the fake install, and the
-texture remaster: PNG, TGA, inflate, SHA-256, resizing and DXT compression
-against known results and the game's own files, materials and their
-templates read the way the game reads them, the weapons' recipes rebuilt
-at the game's size and compared with its textures, the menus' and loading
-screens' images planned at 4x, and a small remaster (plain resizing
-instead of Real-ESRGAN) stopped, carried on and packed in several parts,
-and the in-game badge: the game's menus patched and packed.
-It needs Quake 4 installed, copies your game config into a fake
-install inside `<dir>` and never writes to the real one; the game's paks
-are only read.
-To check that the game starts without a UAC prompt, it starts a copy of
-`Quake4.exe` in `<dir>` suspended and ends it at once, so none of the game's
-code runs. The exit code is the number of failures; the details are in
-`<dir>\selftest.log`.
-
-Material Studio checks compare the decoded preview and the texture inside
-a test pack pixel for pixel. The default run uses Local. To check the GPU
-path as well, run a second pass with `--selftest <dir> --test-esrgan <folder>`.
-Use a separate scratch directory and the folder containing the Real-ESRGAN
-executable and models. Only the small effects comparison uses the GPU.
-The UI checks and `--docs --modal studio` use an original sample panel.
-
-Atmosphere checks build a light pack in a temporary library, compare
-every TGA against the editor's output and verify that an update preserves
-the pack's position and enabled state. Use `--docs --modal atmosphere`
-for an original example scene and three synthetic light maps. Regenerate
-the still and recording with `python tools/docs/shots.py atmosphere lighting`.
-
-Engine tests use a synthetic openQ4 package to check layout, command
-arguments, startup files and switching back to retail. The tests never
-start openQ4. Use `--docs --modal engine` for a sample installation and
-`python tools/docs/shots.py home engine advanced openq4 diagnostics startup-values launcher switch-engine`
-for the stills and walkthrough. Use `--docs --modal visualpacks` for
-the pack list and `python tools/docs/shots.py visual-packs pack-order`
-to regenerate the priority example. On supported Windows systems, run
-the self-test on NTFS so it can create and unlink scratch packs.
-See [openQ4](docs/openq4.md) for the live checks and pack test plan.
-
-**Remaster without the window.** `--remaster <dir>` runs the texture
-remaster against the first Quake 4 install found and logs to
-`<dir>\remaster-cli.log`; the pack ends up in `<dir>\remaster\pack`:
+### Self-test
 
 ```
-build\Quake4Reborn.exe --remaster <dir> --preset weapons --esrgan <path to realesrgan-ncnn-vulkan.exe>
+build\Quake4Reborn.exe --selftest <dir>
 ```
 
-Choose `weapons`, `characters`, `levels`, `menus`, `effects`, `reflections`
-or `everything` with `--preset`. Use `--finish classic|refined|strong` to
-select the material finish. The default is Classic.
-`--include "<globs>"` picks textures instead (`;` between them),
-`--rscale 2|4` sets the size and `--rmax <pixels>` the largest side
-(2048 at 2x and 4096 at 4x, as the Mods page picks them), and
-`--workers N` the threads. Without `--esrgan` the upscaler uses the same local Lanczos
-filter as the launcher. `--plan` writes what would be made to `<dir>\plan.txt`:
-one line per texture and source image. The textures the game ships as `.dds`
-are the same as in the Python kit's `jobs.json`; the lines with `-` for the
-game's format are images the game builds from `.tga` files as a level loads
-(found in its materials, leaving out the unused `test.mtr` and
-`shaderdemo.mtr`, and in `gfx/guis/` and `gfx/mp/` for the images only the
-GUIs name), which the kit leaves out, and `TGA` marks the high
-quality ones, which the game builds from the `.tga` unless
-`image_ignoreHighQuality` is 1 (Low and Medium). `--verify N` rebuilds N of
-the game's `.dds` textures made by an image program (or cube faces) at its
-own size and compares them with its files (`<dir>\verify.txt`; exit code 1
-when there was nothing to compare). The folder can't be
-inside a Quake 4 install or this repository (exit code 103): the textures
-are the game's art.
+This needs Quake 4 installed. It copies your game config into a fake install
+inside `<dir>` and never writes to the real one; the game's paks are only
+read. The details are in `<dir>\selftest.log`. The exit code is the number of
+failed checks, 100 without a folder, and 100 plus that number when it found no
+game config to work with.
 
-**The badge without the window.** `--badge <dir>` writes the in-game badge
-for the first Quake 4 install found to `<dir>\q4base\zzz_q4reborn.pk4`,
-from the launcher's profile and packs (only read; `--data` picks which
-launcher folder), and logs to `<dir>\badge-cli.log`. Start a scratch game
-with `+set fs_devpath <dir>` to see it (below). The folder can't be inside a
-Quake 4 install or this repository (exit code 103): the pack holds the
-game's GUI files.
+After the basics come groups that don't depend on each other. `--only`
+runs the ones you name, and several runs can go side by side, each in a folder
+of its own:
 
-**In the game.** Quake 4 rewrites `q4base\quake4key` and its configs in its
-base folder whenever it saves, so never start it on your install from a
-test. Give it a scratch base folder of hard-linked paks instead, as
-[docs/quake4-notes.md](docs/quake4-notes.md#running-the-game-for-tests)
-describes. That is also how to try an asset pack.
+```
+build\Quake4Reborn.exe --selftest <dir> --only studio,atmosphere
+```
 
-**Screenshots.** Headless runs render without a window, never write to the
-game, the profile or `launcher.ini`, and never start the game (Play only
-shows a message):
+| Groups | What they check |
+| :--- | :--- |
+| `settings` `recovery` | Import, apply, the guard, the after-play comparison, Max out on made-up hardware, damaged files |
+| `packs` `mods` `hub` | The pack library, mod ZIPs, archives and updates, saves, play profiles, downloads that stop half-way |
+| `launch` `badge` `openq4` | Command lines counted the way the game reads them, the badge in the game's menus, engine setup |
+| `images` `visuals` `materials` | PNG, TGA, inflate, SHA-256, resizing and DXT against known results and the game's own files |
+| `plans` `samples` `remaster` | What a remaster would make, recipes rebuilt at the game's size, a small run stopped and carried on |
+| `studio` `atmosphere` | The preview compared with the finished pack, pixel for pixel |
+| `tools` `window` | Search, presets, undo, layout, keyboard and pointer on every page |
+
+- To check that the game starts without a UAC prompt, the self-test starts a
+  copy of `Quake4.exe` in `<dir>` suspended and ends it at once, so none of
+  the game's code runs. It never starts openQ4 either; those checks use a
+  synthetic package.
+- Material Studio is checked with Local. To check the GPU path as well, run a
+  second pass with `--selftest <dir> --test-esrgan <folder>`, where the folder
+  holds the Real-ESRGAN executable and its models.
+- On supported Windows systems, run it on NTFS so it can create and unlink
+  scratch packs. See [openQ4](docs/openq4.md#verification-status) for the live
+  checks.
+
+### Pictures and recordings
+
+Headless runs render without a window, never write to the game, the profile or
+`launcher.ini`, and never start the game (Play only shows a message):
 
 ```
 build\Quake4Reborn.exe --data <dir> --screenshot shot.png --page graphics --frames 40
 ```
 
 | Option | What it does |
-|---|---|
+| :--- | :--- |
 | `--data <dir>` | keep the launcher's files in `<dir>` (headless runs only log when given this) |
-| `--selftest <dir>` | run the self-test, see above |
+| `--docs` | use fictional hardware, a sample install and the launcher's own illustrations |
 | `--screenshot <file.png>` | render to a PNG without a window |
-| `--page <name>` | `home`, `optimize`, `display`, `graphics`, `audio`, `controls`, `gameplay`, `mods` or `launcher` |
-| `--modal <name>` | `none`, `welcome`, `notfound`, `confirm`, `help`, `find`, `presets`, `engine`, `visualpacks`, `studio` and `atmosphere` (with `--docs`), `report`, or a sample hardware change: `newdisplay`, `newgpu`, `newhardware` |
-| `--docs --modal hub0` | render Play Hub with demo data. `hub0` through `hub9` select its ten tabs in order. |
-| `--demo-report` | show the after-play report with sample changes |
+| `--record <dir>` | save every frame as a PNG, for GIFs |
+| `--page <name>` | `home`, `hub`, `optimize`, `display`, `graphics`, `audio`, `controls`, `gameplay`, `mods` or `launcher` |
+| `--modal <name>` | `none`, `welcome`, `notfound`, `confirm`, `help`, `find`, `presets`, `report`, or a sample hardware change: `newdisplay`, `newgpu`, `newhardware`. With `--docs` also `engine`, `visualpacks`, `studio` and `atmosphere`. |
+| `--modal hub0` to `hub9` | open the Play Hub on Remaster, Mods, Collections, Profiles, Saves, Gallery, Benchmark, Missions, Engines or Help |
+| `--script "<timeline>"` | timed input, see below |
 | `--frames N` | frames to run before the picture is taken (default 30) |
 | `--size WxH`, `--scale S` | window size, and DPI scale (1.5 = 144 DPI) |
 | `--scroll px`, `--mouse x,y`, `--click N` | scroll the page, put the pointer somewhere, click on frame N |
+| `--intel <setting>` | show a setting's details and preview, as if the pointer were on it |
 | `--art N` | choose a settings page background for comparable shots |
-| `--docs` | use fictional hardware, a sample install and the launcher's own illustrations |
-| `--record <dir>` | save every frame as a PNG, for GIFs |
 | `--fps N` | frame rate the recording simulates (default 60) |
-| `--script "<timeline>"` | timed input for recordings, see below |
 | `--cursor` | draw the mouse pointer (always on when recording) |
+| `--demo-report` | show the after-play report with sample changes |
 | `--bench N` | after the screenshot, time N more frames and log the cost of each section |
 | `--backdrop <file.png>` | write the code-drawn background and exit |
+| `--scene <file.png> [WxH] [key=value;…]` | draw only the previews' freight bay, for example `shot=0;fov=74;samples=16`. The keys are in `scene_cli` in [`main.cpp`](src/app/main.cpp). |
 
-A `--script` timeline is a list of `frame:action` items separated by `;`.
-Positions are in 96-DPI units, so they work at any `--scale`:
+A `--script` timeline is a list of `frame:action` items separated by `;`. An
+action points at a control by its name in the code, so a script survives a new
+layout:
 
 | Action | What it does |
-|---|---|
-| `move=x,y[,frames]` | glide the pointer there (12 frames unless given) |
-| `mouse=x,y` | put the pointer there |
+| :--- | :--- |
+| `mouse=<where>` | put the pointer there |
+| `move=<where>[,frames]` | glide the pointer there (12 frames unless given) |
 | `click`, `click=N` | hold the left button for one frame or N frames. Combine with `move` to drag a control |
-| `key=vk[,ctrl,shift]` | send a decimal Windows virtual-key code with optional modifier flags. For Ctrl+3 use `key=51,1` |
-| `text=string` | type into the focused input, for example `--modal find --script "2:text=mouse;4:key=68,1"` to search and pin |
+| `row=name` | scroll to a row of the page: a setting such as `r_multiSamples`, or an id such as `set_backups` |
 | `wheel=n` | turn the mouse wheel n notches (positive is up) |
+| `text=string` | type into the focused field |
+| `key=vk[,ctrl,shift]` | send a decimal Windows virtual-key code with optional modifier flags. For Ctrl+3 use `key=51,1` |
 | `page=name`, `modal=name` | switch page, open a dialog |
 | `hide`, `show` | hide or show the pointer |
+
+`<where>` is `@name`, with an index for the parts of a control and a spot
+across and down it: `@fix_all`, `@nav/4`, `@hub_tabs/2` or
+`@r_multiSamples/3:0.7:0.5`. Plain `x,y` works too, in 96-DPI units at any
+`--scale`. When a control isn't there, the run ends with exit code 4 and a
+`script:` line in `launcher.log` says which.
 
 For example, open the Optimize page and press Fix all:
 
 ```
-build\Quake4Reborn.exe --docs --record frames --fps 20 --frames 80 --script "0:mouse=640,500;10:move=100,142;24:click;40:move=777,179;56:click"
+build\Quake4Reborn.exe --docs --data demo --record frames --fps 20 --frames 80 --script "0:mouse=640,500;10:move=@nav/2;24:click;40:move=@fix_all;56:click"
 ```
 
 **Frame cost.** Add `--bench 200` to a screenshot run (with `--data`) and the
-time per frame of every `PROF("name")` section goes to `launcher.log`. Compare runs
-at the same window size and DPI, with the same page and background.
+time per frame of every `PROF("name")` section goes to `launcher.log`. Compare
+runs at the same window size and DPI, with the same page and background.
+
+### Remaster without the window
+
+`--remaster <dir>` runs the texture remaster against the first Quake 4 install
+found and logs to `<dir>\remaster-cli.log`; the pack ends up in
+`<dir>\remaster\pack`:
+
+```
+build\Quake4Reborn.exe --remaster <dir> --preset weapons --esrgan <path to realesrgan-ncnn-vulkan.exe>
+```
+
+| Option | What it does |
+| :--- | :--- |
+| `--preset <name>` | `weapons`, `characters`, `levels`, `menus`, `effects`, `reflections` or `everything` |
+| `--include "<globs>"` | pick textures instead (`;` between them) |
+| `--finish <name>` | `classic` (the default), `refined` or `strong` |
+| `--rscale 2` or `4`, `--rmax <pixels>` | the size, and the largest side (2048 at 2x and 4096 at 4x, as the Mods page picks them) |
+| `--esrgan <exe>` | use Real-ESRGAN; without it, the launcher's own Lanczos filter |
+| `--workers N` | threads |
+| `--plan` | write what would be made to `<dir>\plan.txt` and stop |
+| `--verify N` | rebuild N of the game's image-program textures (or cube faces) at its own size and compare them with its files (`<dir>\verify.txt`; exit code 1 when there was nothing to compare) |
+
+`plan.txt` has one line per texture and source image. The textures the game
+ships as `.dds` are the same as in the Python kit's `jobs.json`. Lines with `-`
+for the game's format are images the game builds from `.tga` files as a level
+loads, which the kit leaves out. They come from the game's materials (without
+the unused `test.mtr` and `shaderdemo.mtr`), and from `gfx/guis/` and `gfx/mp/`
+for the images only the GUIs name. `TGA` marks the high quality ones, which the
+game builds from the `.tga` unless `image_ignoreHighQuality` is 1 (Low and
+Medium).
+
+The folder can't be inside a Quake 4 install or this repository (exit code
+103): the textures are the game's art.
+
+### The badge, and the real game
+
+`--badge <dir>` writes the in-game badge for the first Quake 4 install found to
+`<dir>\q4base\zzz_q4reborn.pk4`, from the launcher's profile and packs (only
+read; `--data` picks which launcher folder), and logs to
+`<dir>\badge-cli.log`. Start a scratch game with `+set fs_devpath <dir>` to see
+it. The same folders are off limits (exit code 103), since the pack holds the
+game's GUI files.
+
+Quake 4 rewrites `q4base\quake4key` and its configs in its base folder whenever
+it saves, so never start it on your install from a test. Give it a scratch base
+folder of hard-linked paks instead, as
+[docs/quake4-notes.md](docs/quake4-notes.md#running-the-game-for-tests)
+describes. That is also how to try an asset pack.
 
 ## The pictures in the README
 
-The artwork in [`docs/media`](docs/media) is generated:
+Everything in [`docs/media`](docs/media) is generated:
 
 ```
 python tools/docs/make_media.py          everything
-python tools/docs/make_media.py svg      README cover, navigation, section art and masthead
-python tools/docs/make_media.py shots    screenshots and GIFs
-python tools/docs/make_media.py social   the repository's social preview
+python tools/docs/make_media.py svg      section banners, buttons, keyboard, data plate and masthead
+python tools/docs/make_media.py shots    screenshots and recordings
+python tools/docs/make_media.py hero     render the field terminal, then the cover and the social card
+python tools/docs/make_media.py cover    only the cover and the social card, from the last render
 ```
 
-- `svg` needs **Inkscape 1.x** and **Pillow**. It turns all text into outlines with the
-  bundled fonts, so the SVGs look the same in every browser. Inkscape is
-  found in its default install folder, or set `INKSCAPE` to `inkscape.com`.
-- `shots` needs a build, **ffmpeg** on `PATH` and **Pillow**. It runs the
-  launcher in `--docs` mode, so the pictures contain no game art and nothing
-  about the machine that made them. The scripted GIFs are in
-  [`tools/docs/shots.py`](tools/docs/shots.py).
-- `social` uses Inkscape and Pillow to render the separate 1280 × 640 card in
-  `docs/media/social-preview.jpg`. Upload the image in the repository's
+All of them need **Pillow**, and all but `cover` a build of the launcher.
+
+- `svg` also needs **Inkscape 1.x**, in its default install folder or named by
+  `INKSCAPE`. It turns all text into outlines with the bundled fonts, so the
+  SVGs look the same in every browser. The banners are in
+  [`tools/docs/banners.py`](tools/docs/banners.py). Animations start and end on
+  the picture that readers with reduced motion get.
+- `shots` also needs **ffmpeg** on `PATH`. It runs the launcher in `--docs`
+  mode, so the pictures contain no game art and nothing about the machine that
+  made them. To retake a few, or look at them before replacing the old ones:
+  `python tools/docs/shots.py --out some/folder home tour`. The recordings are
+  scripted in [`tools/docs/shots.py`](tools/docs/shots.py).
+- `hero` also needs **Blender 5.2 or newer**, in its default install folder or
+  named by `BLENDER`. It photographs five pages of the launcher, puts them on
+  the screen of [the terminal](tools/docs/terminal.py) and takes a few minutes
+  on a fast graphics card.
+- `docs/media/social-preview.jpg` is the picture GitHub shows when somebody
+  shares a link. It isn't picked up by itself: upload it in the repository's
   **Settings > General > Social preview**.
 - Edit the lettering and both sizes of the Q4 emblem in
   [`tools/logo.py`](tools/logo.py). Run `python tools/make_icon.py` with
@@ -282,10 +309,9 @@ python tools/docs/make_media.py social   the repository's social preview
   and `res/app.ico` with the source. The script also exports standalone SVGs
   in `build/`. Rebuild the launcher before regenerating the README pictures.
 
-The launcher and documentation masthead use [the marine illustration](assets/marine.png).
-The README and social card use [the eclipse illustration](assets/eclipse.png).
-See [Artwork and credits](assets/ART.md) for the source files and prompts.
-Keep game art out of the repository by capturing screenshots in `--docs` mode.
+See [Artwork and credits](assets/ART.md) for the illustrations and how they
+were made. Keep game art out of the repository by capturing screenshots in
+`--docs` mode.
 
 ## Code style
 
@@ -298,9 +324,13 @@ Keep game art out of the repository by capturing screenshots in `--docs` mode.
   `ui.request_frames()` only while something animates, or the idle CPU use
   goes up.
 - UI sizes are in 96-DPI units, scaled with `S()`.
+- Every control works from the keyboard. Controls that go through `ui_hit`
+  with a name are reached with Tab and can be named in a `--script`; draw a
+  focus ring and give icons a tooltip.
 - Use gunmetal panels, phosphor green for selections and primary actions,
   and amber for recommendations. Keep the palette in `tools/docs/svgkit.py`
-  consistent with the launcher. Use `ui_section` and `ui_stripes` for section headers.
+  consistent with the launcher. Use `ui_section` and `ui_stripes` for section
+  headers.
 - Before changing how settings are applied, read
   [`docs/quake4-notes.md`](docs/quake4-notes.md). If you find out something new
   about how the game behaves, add it there.

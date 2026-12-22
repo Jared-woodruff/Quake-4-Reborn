@@ -39,6 +39,10 @@ bool path_is_under(const char* path, const char* root);
 // system code page has every character, else its 8.3 short form.
 Str path_for_ansi(const char* p);
 bool path_ansi_safe(const char* p);   // every character exists in the system code page
+bool path_is_ascii(const char* p);
+// The path in ASCII letters only: unchanged when it is, else its 8.3 short form
+// (an existing folder on a volume that keeps short names), else unchanged.
+Str path_for_ascii(const char* p);
 
 Str fs_exe_path();
 Str fs_exe_dir();

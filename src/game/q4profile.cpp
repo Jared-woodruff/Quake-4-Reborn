@@ -74,18 +74,30 @@ bool Profile::has_binds() const {
 void Profile::binds(Vec<KeyBind>& out) const { cfg.binds(out); }
 void Profile::set_binds(const Vec<KeyBind>& t) { cfg.set_binds(t); }
 
+static bool is_hook_line(const CfgEntry& e);
+
 void q4_import(Profile& p, const Q4Cfg& game, const Q4Cfg* autoexec) {
+    // autoexec.cfg runs after the config, so its settings and keys win. Not those above the
+    // guard's line, though: the guard has set everything again since.
+    Q4Cfg all = game;
+    if (autoexec) {
+        int from = 0;
+        for (int i = 0; i < autoexec->e.n; i++) if (is_hook_line(autoexec->e[i])) from = i + 1;
+        for (int i = from; i < autoexec->e.n; i++) all.e.push(autoexec->e[i]);
+    }
+    Profile old = mv(p);
     p.cfg.e.clear();
     Vec<const char*> managed;
     q4_managed_cvars(managed);
     for (int i = 0; i < managed.n; i++) {
-        const char* v = game.cvar(managed[i]);
-        if (autoexec) { const char* a = autoexec->cvar(managed[i]); if (a) v = a; }
+        const char* v = all.cvar(managed[i]);
+        const Setting* s = q4_setting(managed[i]);
+        if (!v && s && (s->flags & SF_NOARCHIVE)) v = old.get(managed[i]);   // g_fov: the game never saves it
         if (v) p.set(managed[i], v);
     }
     Vec<KeyBind> b;
-    game.binds(b);
-    if (b.n || game.has_unbindall()) p.set_binds(b);
+    all.binds(b);
+    if (b.n || all.has_unbindall()) p.set_binds(b);
 }
 
 // ============================================================ settings helpers
@@ -178,8 +190,14 @@ bool q4_read_config(const Q4Install& in, const char* name, const char* mod, Str&
     Str path = q4_user_file(in, name, mod);
     for (int i = 0; i < 2; i++) {
         WBuf wide(path);
-        if (GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES)
-            return fs_read_text(path.c(), text) && text.len() == str_len(text.c());
+        if (GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES) {
+            if (!fs_read_text(path.c(), text)) return false;
+            // a power cut can leave a file of zeros: nothing in it to protect, and the game starts without it too
+            int k = 0;
+            while (k < text.len() && !text[k]) k++;
+            if (k == text.len()) text.clear();
+            return text.len() == str_len(text.c());
+        }
         DWORD err = GetLastError();
         if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) return false;
         Str real = q4_real_file(in, name, mod);
@@ -224,13 +242,14 @@ static bool backup_config(const Str& cur, Str& dst, bool restoring = false) {
     return false;
 }
 
-static void trim_backups() {
+static void trim_backups(const Str& fresh) {   // never the copy just made: with the clock set back it sorts last
     Vec<Str> names;
     q4_list_backups(names);
     int count = 0;
-    for (int i = 0; i < names.n; i++)
-        if (dated_backup(names[i]) && ++count > 30)
-            fs_delete(path_join(q4r_paths().backups.c(), names[i].c()).c());
+    for (int i = 0; i < names.n; i++) {
+        Str path = path_join(q4r_paths().backups.c(), names[i].c());
+        if (dated_backup(names[i]) && ++count > 30 && !path_ieq(path.c(), fresh.c())) fs_delete(path.c());
+    }
 }
 
 static bool write_hook(const Q4Install& in, const Profile& p) {
@@ -376,7 +395,7 @@ ApplyResult q4_apply(const Q4Install& in, const Profile& p, const ApplyOptions& 
         r.error = Str::fmt("Could not write %s (error %u).", cfgPath.c(), (unsigned)GetLastError());
         return r;
     }
-    if (!mod && !r.backupPath.empty()) trim_backups();
+    if (!mod && !r.backupPath.empty()) trim_backups(r.backupPath);
     // q4base's snapshot stays for its own backups and checks while a mod is played
     const DataPaths& P = q4r_paths();
     bool recorded = mod
@@ -416,13 +435,14 @@ Str q4_cmdline_args(const Profile& p, const char* extra) {
         const Setting& s = Q4_SETTINGS[i];
         if (!(s.flags & (SF_CMDLINE | SF_NOARCHIVE)) || s.kind == SK_BUNDLE) continue;
         const char* v = p.get(s.id);
-        if (!v || !*v || *v == '+') continue;
+        // All of these are numbers. Anything else could end the word early for the game and start a command.
+        bool number = v && *v;
+        for (const char* c = v; number && *c; c++) number = is_digit(*c) || *c == '.' || *c == '-';
+        if (!number) continue;
         a += " +set ";
         a += s.id;
         a += " ";
-        bool space = false;
-        for (const char* c = v; *c; c++) if (*c == ' ') space = true;
-        if (space) a += q4_quote(v); else a += v;
+        a += v;
     }
     Vec<Fix> derived;
     derived_cvars(p, derived);
@@ -464,7 +484,7 @@ bool q4_restore_backup(const Q4Install& in, const char* name) {
     if (!fs_read_text(src.c(), saved) || saved.empty() || saved.len() != str_len(saved.c())) return false;
     if (!q4_read_config(in, "Quake4Config.cfg", 0, current) || !backup_config(current, backup, true)) return false;
     if (!fs_mkdirs(path_dir(dst.c()).c()) || !fs_write_text(dst.c(), saved)) return false;
-    if (!backup.empty()) trim_backups();
+    if (!backup.empty()) trim_backups(backup);
     return true;
 }
 
@@ -483,26 +503,35 @@ static Str bind_label(const char* cmd) {
 void q4_diff(const Q4Cfg& snap, const Q4Cfg& game, const Profile& p, Vec<Change>& out) {
     out.clear();
     static const char* const shrink[] = { "image_downSize", "image_downSizeBump", "image_downSizeSpecular", "image_ignoreHighQuality", 0 };
-    static const char* const display[] = { "r_mode", "r_multiSamples", "r_customWidth", "r_customHeight", "r_aspectRatio", 0 };
-    bool specChanged = false;
-    {
-        const char* a = snap.cvar("com_machineSpec");
-        const char* b = game.cvar("com_machineSpec");
-        specChanged = a && b && !q4_value_eq(a, b);
-    }
+    static const char* const display[] = { "r_mode", "r_multiSamples", "r_customWidth", "r_customHeight", "r_aspectRatio", "r_displayRefresh", 0 };
+    auto changed = [&](const char* id) {
+        const char* a = snap.cvar(id);
+        const char* b = game.cvar(id);
+        return a && b && !q4_value_eq(a, b);
+    };
+    bool specChanged = changed("com_machineSpec");
+    // Choosing the same tier again, or a window the game couldn't open, leaves com_machineSpec
+    // alone but always ends at 640x480 to 1024x768 without anti-aliasing.
+    if (!specChanged && changed("r_mode") && changed("r_multiSamples"))
+        specChanged = Str(game.cvar("r_multiSamples")).to_int() == 0 && Str(game.cvar("r_mode")).to_int() >= 3 && Str(game.cvar("r_mode")).to_int() <= 5;
+    auto same = [](const char* id, const char* a, const char* b) {
+        return str_eq(id, "ui_name") ? str_eq(a, b) : q4_value_eq(a, b);     // a name keeps its case
+    };
     Vec<const char*> managed;
     q4_managed_cvars(managed);
+    bool cutOff = false;   // the game writes every setting, after the keys: one missing means it never got to the end
     for (int i = 0; i < managed.n; i++) {
         const char* id = managed[i];
         const Setting* s = q4_setting(id);
         if (s && (s->flags & SF_NOARCHIVE)) continue;
         const char* a = snap.cvar(id);
         const char* b = game.cvar(id);
-        if (!a || !b || q4_value_eq(a, b)) continue;
+        if (a && !b) cutOff = true;
+        if (!a || !b || same(id, a, b)) continue;
         // the game ended where the profile wants it: nothing to decide (the
         // snapshot can hold a value packs forced, or an older profile value)
         const char* want = p.get(id);
-        if (want && q4_value_eq(want, b)) continue;
+        if (want && same(id, want, b)) continue;
         Change c;
         c.id = id;
         c.label = (s && s->label && *s->label) ? Str(s->label) : Str(id);
@@ -513,13 +542,13 @@ void q4_diff(const Q4Cfg& snap, const Q4Cfg& game, const Profile& p, Vec<Change>
             c.why = "Quake 4 misreads the memory of modern graphics cards and shrinks textures.";
         } else if (specChanged && in_list(id, display)) {
             c.restore = true;
-            c.why = "The in-game Video Quality option resets resolution and anti-aliasing.";
+            c.why = "Quake 4 resets resolution and anti-aliasing when you choose a Video Quality or it can't open its window.";
         } else if (specChanged) {
             c.why = "Changed by the in-game Video Quality option.";
         }
         out.push(mv(c));
     }
-    if (p.has_binds()) {
+    if (p.has_binds() && !cutOff) {
         Vec<KeyBind> sa, ga;
         snap.binds(sa);
         game.binds(ga);
@@ -527,14 +556,14 @@ void q4_diff(const Q4Cfg& snap, const Q4Cfg& game, const Profile& p, Vec<Change>
         for (int i = 0; i < sa.n; i++) keys.push(sa[i].key);
         for (int i = 0; i < ga.n; i++) {
             bool f = false;
-            for (int j = 0; j < keys.n; j++) if (keys[j].ieq(ga[i].key.c())) { f = true; break; }
+            for (int j = 0; j < keys.n; j++) if (q4_key_eq(keys[j].c(), ga[i].key.c())) { f = true; break; }
             if (!f) keys.push(ga[i].key);
         }
         for (int k = 0; k < keys.n; k++) {
             Str ca, cb;
-            for (int i = 0; i < sa.n; i++) if (sa[i].key.ieq(keys[k].c())) ca = sa[i].cmd;
-            for (int i = 0; i < ga.n; i++) if (ga[i].key.ieq(keys[k].c())) cb = ga[i].cmd;
-            if (ca.ieq(cb.c())) continue;
+            for (int i = 0; i < sa.n; i++) if (q4_key_eq(sa[i].key.c(), keys[k].c())) ca = sa[i].cmd;
+            for (int i = 0; i < ga.n; i++) if (q4_key_eq(ga[i].key.c(), keys[k].c())) cb = ga[i].cmd;
+            if (ca == cb || cb == Str(p.cfg.bind(keys[k].c()))) continue;   // unchanged, or what the profile has
             Change c;
             c.id = keys[k];
             c.isBind = true;
@@ -556,7 +585,7 @@ void q4_adopt(Profile& p, const Vec<Change>& changes, const Vec<bool>& keep) {
         const Change& c = changes[i];
         if (!c.isBind) { p.set(c.id.c(), c.game.c()); continue; }
         int f = -1;
-        for (int j = 0; j < b.n; j++) if (b[j].key.ieq(c.id.c())) { f = j; break; }
+        for (int j = 0; j < b.n; j++) if (q4_key_eq(b[j].key.c(), c.id.c())) { f = j; break; }
         if (c.gameRaw.empty()) { if (f >= 0) b.remove(f); }
         else if (f >= 0) b[f].cmd = c.gameRaw;
         else { KeyBind& kb = b.push(); kb.key = c.id; kb.cmd = c.gameRaw; }
@@ -578,13 +607,15 @@ static bool mode_listed(const SysInfo& si, int w, int h) {
 }
 
 void q4_refresh_rates(const SysInfo& si, int w, int h, Vec<int>& out) {
-    if (si.modes.empty()) { sys_refresh_rates(w, h, out); return; }
     out.clear();
+    if (si.modes.empty()) sys_refresh_rates(w, h, out);
     for (int i = 0; i < si.modes.n; i++) {
         const DisplayMode& m = si.modes[i];
         if (m.w != w || m.h != h || m.hz <= 1 || has_rate(out, m.hz)) continue;
         out.push(m.hz);
     }
+    // r_displayRefresh ends at 200: the game turns 240 into 200, which no display has, and sets no rate at all
+    for (int i = out.n - 1; i >= 0; i--) if (out[i] > 200) out.remove(i);
     vec_sort(out, [](const int& a, const int& b) { return a < b; });
 }
 
@@ -627,8 +658,8 @@ void q4_analyze(const Profile& p, bool borderless, const SysInfo& si, Vec<Issue>
     };
 
     // ---- textures shrunk by the VRAM misdetection
-    bool shrink = p.ivalue("image_downSize") || p.ivalue("image_downSizeBump") ||
-                  p.ivalue("image_downSizeSpecular") || p.ivalue("image_ignoreHighQuality");
+    // (image_ignoreHighQuality alone is the Medium level: compressed, at full size)
+    bool shrink = p.ivalue("image_downSize") || p.ivalue("image_downSizeBump") || p.ivalue("image_downSizeSpecular");
     bool smallCard = si.gpuKnown && si.gpu.vramMB > 0 && si.gpu.vramMB < 256;
     if (shrink && !smallCard) {
         Str d = "Quake 4 reads the video memory of any card with 2 GB or more as a negative number, "
@@ -661,7 +692,8 @@ void q4_analyze(const Profile& p, bool borderless, const SysInfo& si, Vec<Issue>
             display_pairs(n, is.fixes);
         }
         int want = q4_aspect_for_size(d.w, d.h);
-        if (p.ivalue("r_aspectRatio") != want) {
+        // (the fix for an unsupported mode sets the aspect of the new one; this one would undo it)
+        if (p.ivalue("r_aspectRatio") != want && !(fullscreen && !mode_listed(si, d.w, d.h))) {
             Issue& is = add("aspect", 2, "Picture will be stretched",
                 Str::fmt("The aspect ratio is set to %s but %dx%d is %s.", q4_aspect_label(p.ivalue("r_aspectRatio")),
                          d.w, d.h, q4_aspect_label(want)));
@@ -703,8 +735,8 @@ void q4_analyze(const Profile& p, bool borderless, const SysInfo& si, Vec<Issue>
                       : Str::fmt("Your graphics card gives Quake 4 no anti-aliasing. Asked for %dx, the game cannot open its window "
                                  "and falls back to 640x480.", ms));
         is.fixes.push({ "r_multiSamples", str_from_int(fix) });
-    } else if (ms == 0 && (maxS < 0 || maxS >= 4)) {
-        int v = (maxS < 0 || maxS >= 8) ? 8 : 4;
+    } else if (ms == 0 && maxS >= 4) {   // unknown card: more than it has would end at 640x480
+        int v = maxS >= 8 ? 8 : 4;
         Issue& is = add("msaa", 1, "Anti-aliasing is off",
             Str::fmt("Jagged edges everywhere. %dx MSAA costs nothing measurable on a modern graphics card.", v));
         is.fixes.push({ "r_multiSamples", str_from_int(v) });

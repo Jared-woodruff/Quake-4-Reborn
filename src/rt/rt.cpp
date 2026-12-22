@@ -260,7 +260,7 @@ extern "C" void __cdecl rt_entry() {
     for (PVFV* p = __xc_a; p < __xc_z; ++p)
         if (*p) (*p)();
     int rc = app_main();
-    for (int i = g_natexit - 1; i >= 0; --i) g_atexit[i]();
+    // No destructors: a thread the shutdown didn't wait for may still use the globals.
     ExitProcess((UINT)rc);
 }
 
@@ -462,7 +462,7 @@ float parse_float(const char* s, float def, bool* ok) {
         bool eneg = false;
         if (*s == '-' || *s == '+') { eneg = (*s == '-'); s++; }
         int e = 0;
-        while (is_digit(*s)) { e = e * 10 + (*s - '0'); s++; }
+        while (is_digit(*s)) { if (e < 1000) e = e * 10 + (*s - '0'); s++; }   // 1000 is far past any double
         while (e-- > 0) v = eneg ? v / 10 : v * 10;
     }
     if (ok) *ok = true;

@@ -149,7 +149,7 @@ bool oq_mount(const OqPacks& selection, const char* dataDir, bool& dds, Str& err
     Str cache = oq_cache(dataDir), dir = path_join(cache.c(),"baseoq4");
     if (dir.len() + 38 > MAX_PATH || !fs_mkdirs(cache.c()) || !plain_dir(cache) ||
         !fs_mkdirs(dir.c()) || !clear_links(dir)) {
-        err = "Check openQ4\\visuals\\baseoq4 in your Reborn data. Move unrelated files out or turn off Visual packs.";
+        err = "Check " + dir + ". Move unrelated files out or turn off Visual packs.";
         return false;
     }
     typedef BOOL (WINAPI *LinkFn)(LPCWSTR,LPCWSTR,LPSECURITY_ATTRIBUTES);

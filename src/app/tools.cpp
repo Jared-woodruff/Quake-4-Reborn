@@ -1,5 +1,6 @@
-// tools.cpp - shared profile tools and their window chrome.
+// tools.cpp - undo history, and opening and closing the tool dialogs.
 #include "app/tools.h"
+#include "app/hub.h"
 
 static float S(float v) { return app.s * v; }
 static Font* F(int face, float sz) { return font_get(face, f_iround(S(sz))); }
@@ -37,10 +38,15 @@ Setup resolve_setup(const Setup& from, const Setup& saved, bool includeKeys) {
 }
 
 namespace {
-struct EditStep { Setup setup; Str label; };
+struct EditStep {
+    Setup setup;
+    Str label;
+    bool (*also)(int delta, int arg) = 0;
+    int arg = 0;
+};
 struct EditHistory {
     Vec<EditStep> steps;
-    int at = 0;
+    int at = 0, mark = 0, frameMark = 0;
     u32 editing = 0;
     bool restoring = false;
 };
@@ -54,8 +60,9 @@ void history_reset() {
 }
 
 void history_frame() {
+    history.frameMark = history.mark;
     if (!history.steps.n) history.steps.push({ current_setup(), "" });
-    if (history.editing && ui.active != history.editing && ui.focus != history.editing)
+    if (history.editing && ui.active != history.editing && ui.focus != history.editing && !(ui.keyNav && ui.key == history.editing))
         history.editing = 0;
     if (app.findRow && (ui.in.pressed[0] || ui.in.wheel || ui.time >= app.findUntil)) {
         app.findRow = 0;
@@ -64,14 +71,36 @@ void history_frame() {
     if (app.findRow) ui.request_frames();
 }
 
+static void push_step(const char* description) {
+    Vec<EditStep>& steps = history.steps;
+    steps.resize(history.at + 1);
+    if (steps.n == 33) steps.remove(0);
+    steps.push({ current_setup(), description });
+    history.at = steps.n - 1;
+    history.mark++;
+}
+
+void history_also(int mark, const char* label, bool (*fn)(int delta, int arg), int arg) {
+    if (!history.steps.n) return;
+    if (history.mark == mark) push_step(label);      // no setting changed: a step of its own
+    history.steps[history.at].also = fn;
+    history.steps[history.at].arg = arg;
+}
+
+// Without the value in the steps, Undo would take it for one that was never set and write the default.
+void history_learn(const char* cvar, const char* value) {
+    for (EditStep& s : history.steps)
+        if (!s.setup.profile.get(cvar)) s.setup.profile.set(cvar, value);
+}
+
 void history_record(const char* description, u32 edit) {
     if (history.restoring || !history.steps.n) return;
     Vec<EditStep>& steps = history.steps;
     const Setup& last = steps[history.at].setup;
     if (last.borderless == app.borderless && last.profile.cfg.text() == app.profile.cfg.text()) return;
-    steps.resize(history.at + 1);
     // All samples during one drag or one visit to a text field form a step.
     if (edit && edit == history.editing) {
+        steps.resize(history.at + 1);
         steps[history.at].setup = current_setup();
         const Setup& prev = steps[history.at - 1].setup;
         if (prev.borderless == app.borderless && prev.profile.cfg.text() == app.profile.cfg.text()) {
@@ -79,11 +108,7 @@ void history_record(const char* description, u32 edit) {
             history.at--;
             edit = 0;
         }
-    } else {
-        if (steps.n == 33) steps.remove(0);
-        steps.push({ current_setup(), description });
-        history.at = steps.n - 1;
-    }
+    } else push_step(description);
     history.editing = edit;
 }
 
@@ -101,8 +126,11 @@ void use_setup(const Setup& next, const char* description) {
 void history_step(int delta) {
     int next = history.at + delta;
     if (next < 0 || next >= history.steps.n) return;
-    const Str& label = history.steps[rt_max(next, history.at)].label;
+    EditStep& crossed = history.steps[rt_max(next, history.at)];
+    if (crossed.also && !crossed.also(delta, crossed.arg)) return;      // it said why
+    Str label = crossed.label;
     history.at = next;
+    history.mark++;
     history.editing = 0;
     history.restoring = true;
     Setup target = resolve_setup(current_setup(), history.steps[next].setup, true);
@@ -115,35 +143,19 @@ void history_step(int delta) {
 }
 
 bool history_visible() { return history.steps.n > 1 && !app.modal && !ui.modal; }
-
-RectF history_rect() {
-    // Leave the title, development version and F1 shortcut room on narrow windows.
-    return RectF(rt_max(S(418), app.bw * 0.5f - S(120)), S(6), S(240), S(32));
+bool history_can(int delta) {
+    int to = history.at + delta;
+    return to >= 0 && to < history.steps.n && !ui.capturing && !ui.popupId && !ui.focus;
 }
-
-void draw_history() {
-    if (!history_visible()) return;
-    RectF box = history_rect();
-    bool enabled = !ui.capturing && !ui.popupId && !ui.focus;
-    for (int i = 0; i < 2; i++) {
-        RectF b = box.cut_left(S(120)).inset(S(2), 0);
-        bool can = enabled && (i ? history.at + 1 < history.steps.n : history.at > 0);
-        bool hover = can && ui.hover(b);
-        if (hover) {
-            ui.cursor = 1;
-            app.canvas.fill_chamfer(b, S(5), col_alpha(th::accent, 0.1f));
-        }
-        u32 col = !can ? th::lineStrong : hover ? th::accentHi : th::textDim;
-        ui_icon(i ? IC_REDO : IC_UNDO, RectF(b.x + S(6), b.cy() - S(8), S(16), S(16)), col);
-        draw_text_in(app.canvas, F(FACE_BOLD, 14), b.inset(S(27), 0), i ? "Redo" : "Undo", col);
-        draw_text_in(app.canvas, F(FACE_MONO, 12), b.inset(S(8), 0), i ? "Ctrl Y" : "Ctrl Z",
-                     can ? th::textFaint : col, ALIGN_RIGHT);
-        if (hover && ui.in.pressed[0]) history_step(i ? 1 : -1);
-    }
+int history_mark() { return history.mark; }
+int history_undo_mark() { return history.mark != history.frameMark ? history.mark : 0; }
+const char* history_label(int delta) {
+    int to = history.at + delta;
+    return to >= 0 && to < history.steps.n ? history.steps[rt_max(to, history.at)].label.c() : 0;
 }
 
 bool tool_modal() {
-    return app.modal == MODAL_HUB || app.modal == MODAL_ENGINE || app.modal == MODAL_FIND || app.modal == MODAL_PRESETS || app.modal == MODAL_STUDIO ||
+    return app.modal == MODAL_ENGINE || app.modal == MODAL_FIND || app.modal == MODAL_PRESETS || app.modal == MODAL_STUDIO ||
            app.modal == MODAL_ATMOSPHERE || app.modal == MODAL_SHORTCUTS;
 }
 
@@ -152,8 +164,9 @@ void open_tool(int modal) {
     app.modalT = 0;
     app.toasts.clear();
     ui.modal = true;
-    ui.focus = ui.active = ui.popupId = ui.capturing = 0;
+    ui.focus = ui.active = ui.popupId = ui.capturing = ui.key = 0;
     ui.in.pressed[0] = false;   // opening click belongs to the navigation rail
+    ui.in.chars.clear();        // and the Space that opened it isn't typed into its first field
     ui.editing = 0;
     if (modal == MODAL_ENGINE) engine_begin();
     else if (modal == MODAL_STUDIO) studio_begin();
@@ -169,42 +182,8 @@ void close_tool() {
     if (app.modal == MODAL_STUDIO) studio_end();
     if (app.modal == MODAL_ATMOSPHERE) atmosphere_end();
     app.modal = MODAL_NONE;
-    ui.focus = ui.active = 0;
+    ui.focus = ui.active = ui.key = 0;
     ui.request_frames();
-}
-
-void draw_tool_links(float top, float width, float height) {
-    Canvas& c = app.canvas;
-    bool compact = width < S(200);
-    float x = compact ? S(19) : S(25);
-    static const int icons[] = {IC_CHIP,IC_SEARCH,IC_PRESETS};
-    static const char* const labels[] = {"openQ4","Find","Presets"};
-    static const char* const keys[] = {"Ctrl E","Ctrl F","Ctrl P"};
-    for (int i = 0; i < COUNTOF(icons); i++) {
-        RectF b(S(10), top + i * height, width - S(24), height - S(3));
-        bool hov = ui.hover(b) && !ui.capturing && !ui.popupId;
-        float a = ui.approach(ui_id("tools", i), 0, hov ? 1.0f : 0.0f, 16);
-        bool engine = i == 0;
-        u32 accent = app.oqNeedsSetup ? th::warn : th::accent;
-        if (engine) {
-            c.fill_chamfer_grad_v(b,S(6),col_alpha(accent,0.10f),col_alpha(accent,0.035f));
-            c.stroke_chamfer(b,S(6),1,col_alpha(accent,0.38f + 0.45f*a));
-        }
-        if (a > 0) c.fill_chamfer(b, S(6), col_alpha(th::accent, 0.10f * a));
-        u32 col = col_lerp(engine ? th::text : th::textDim, th::accentHi, a);
-        ui_icon(icons[i], RectF(x, b.cy() - S(9), S(18), S(18)), engine ? accent : col);
-        draw_text_in(c, F(FACE_BOLD, compact ? 15.0f : 16.0f), RectF(compact ? S(47) : S(60), b.y, S(74), b.h),
-                     labels[i], col, ALIGN_LEFT, S(0.4f));
-        draw_text_in(c, F(FACE_MONO, compact ? 12.0f : 13.0f), b.inset(S(8), 0),
-                     keys[i], hov ? col : engine ? th::textDim : th::textFaint, ALIGN_RIGHT);
-        if (hov) {
-            ui.cursor = 1;
-            if (ui.in.pressed[0]) {
-                if (engine) open_oq_settings();
-                else open_tool(i == 1 ? MODAL_FIND : MODAL_PRESETS);
-            }
-        }
-    }
 }
 
 void draw_shortcuts(const RectF& r) {
@@ -218,16 +197,16 @@ void draw_shortcuts(const RectF& r) {
     }
     Canvas& c = app.canvas;
     static const struct Shortcut { const char* key; const char* label; } entries[] = {
-        { "Ctrl  1 - 9", "Go to a sidebar page" }, { "Ctrl  Tab", "Next page" },
-        { "F3", "Open Play Hub" }, { "Esc", "Close a menu or go Home" },
-        { "Ctrl  Z", "Undo the last change" }, { "Ctrl  Y", "Redo the last change" },
-        { "Ctrl  S", "Save settings now" }, { "Ctrl  A", "Select all text in a field" },
-        { "Ctrl  F", "Find a setting or binding" }, { "Ctrl  D", "Pin or unpin a result" },
-        { "Up  /  Down", "Move through results" }, { "Enter", "Open the selected result" },
-        { "Ctrl  P", "Compare saved presets" }, { "Up  /  Down", "Choose a preset" },
-        { "Enter", "Save the named setup" }, { "Ctrl  Enter", "Load the selected preset" }
+        { "Ctrl  1 - 9, 0", "Go to a page" }, { "Ctrl  Tab", "Next page" },
+        { "F3", "Play Hub" }, { "Esc", "Close, or go Home" },
+        { "Tab", "Next control" }, { "Arrows", "Move, or change a value" },
+        { "Enter  /  Space", "Press the control" }, { "Page Up  /  Down", "Scroll the page" },
+        { "Ctrl  K", "Find anything, and do it" }, { "Ctrl  D", "Pin a result in Find" },
+        { "Ctrl  P", "Saved presets" }, { "Ctrl  Enter", "Load the selected preset" },
+        { "Ctrl  Z", "Undo the last change" }, { "Ctrl  Y", "Redo it" },
+        { "Ctrl  S", "Save settings now" }, { "Ctrl  E", "Engine setup" }
     };
-    const char* groups[] = { "Navigation", "Editing", "Find", "Presets" };
+    const char* groups[] = { "Getting around", "Any control", "Find and presets", "Changes" };
     for (int group = 0; group < 4; group++) {
         float x = r.x + S(32 + (group / 2) * 375.0f);
         float y = r.y + S(83 + (group % 2) * 171.0f);
@@ -248,10 +227,8 @@ void draw_shortcuts(const RectF& r) {
     footer = footer.cut_bottom(S(74));
     c.fill_rect(RectF(footer.x, footer.y, footer.w, 1), th::lineStrong);
     draw_text_in(c, F(FACE_BODY, 15), footer, "Esc   Close help", th::textDim);
-    if (ui_button(ui_id("help_oq"), RectF(footer.r() - S(492), footer.cy() - S(19), S(176), S(38)),
-                  "openQ4   Ctrl E", BTN_SECONDARY, true, IC_CHIP)) { open_oq_settings(); return; }
-    if (ui_button(ui_id("help_preset"), RectF(footer.r() - S(304), footer.cy() - S(19), S(140), S(38)),
-                  "Presets", BTN_SECONDARY, true, IC_PRESETS)) open_tool(MODAL_PRESETS);
+    if (ui_button(ui_id("help_more"), RectF(footer.r() - S(320), footer.cy() - S(19), S(156), S(38)),
+                  "Fix a problem", BTN_SECONDARY, true, IC_INFO)) { hub_open(hub::HELP); return; }
     if (ui_button(ui_id("help_find"), RectF(footer.r() - S(152), footer.cy() - S(19), S(152), S(38)),
                   "Find", BTN_PRIMARY, true, IC_SEARCH)) open_tool(MODAL_FIND);
 }

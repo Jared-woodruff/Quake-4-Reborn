@@ -162,15 +162,18 @@ void oq_test_poll(OqTest& t, bool stop) {
     if (!t.process) return;
     t.seconds = sys_time() - t.start;
     DWORD state = WaitForSingleObject(t.process,0);
-    bool cancel = state == WAIT_TIMEOUT && (stop || t.seconds >= OQ_TEST_MINUTES * 60);
-    if (cancel) {
+    bool cancel = t.cancelled || (state == WAIT_TIMEOUT && (stop || t.seconds >= OQ_TEST_MINUTES * 60));
+    if (cancel && !t.cancelled) {
+        t.cancelled = true;
+        t.stopped = stop;
         // Only the short-lived diagnostic process we created. Never locate
         // a process by name or terminate the normal Play session.
         typedef BOOL (WINAPI *TerminateFn)(HANDLE,UINT);
         TerminateFn terminate = sys_fn<TerminateFn>("kernel32.dll","TerminateProcess");
         if (terminate) terminate(t.process,ERROR_CANCELLED);
         state = WaitForSingleObject(t.process,1000);
-    } else if (state == WAIT_TIMEOUT) return;
+    }
+    if (state == WAIT_TIMEOUT) return;   // also a client that is still closing: a later poll cleans up
     DWORD code = 1;
     if (state == WAIT_OBJECT_0) GetExitCodeProcess(t.process,&code);
     CloseHandle(t.process);
@@ -183,8 +186,8 @@ void oq_test_poll(OqTest& t, bool stop) {
     }
     if (!t.queryPath.empty()) DeleteFileW(WBuf(t.queryPath));
     if (cancel) {
-        if (stop) t.status = OQT_STOPPED;
-        t.note = stop ? "Test stopped. Your choices are still here." :
+        if (t.stopped) t.status = OQT_STOPPED;
+        t.note = t.stopped ? "Test stopped. Your choices are still here." :
                         "Startup took longer than three minutes. Try a different renderer.";
     } else {
         Str log;

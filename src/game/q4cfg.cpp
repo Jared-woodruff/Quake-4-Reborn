@@ -7,11 +7,17 @@ void q4_tokenize(const char* s, Vec<Str>& out) {
     while (*s) {
         while (*s && (unsigned char)*s <= ' ') s++;
         if (!*s) break;
-        if (*s == '"') {
+        char quote = *s == '"' ? *s : 0;
+        if (*s == '\'') {                  // the game takes 'single quotes' too, when they are closed
+            const char* q = s + 1;
+            while (*q && *q != '\'') q++;
+            quote = *q;
+        }
+        if (quote) {
             const char* b = ++s;
-            while (*s && *s != '"') s++;
+            while (*s && *s != quote) s++;
             out.push(Str(b, (int)(s - b)));
-            if (*s == '"') s++;
+            if (*s) s++;
         } else {
             const char* b = s;
             while (*s && (unsigned char)*s > ' ' && *s != '"') s++;
@@ -23,26 +29,48 @@ void q4_tokenize(const char* s, Vec<Str>& out) {
 Str q4_quote(const char* v) {
     Str r("\"");
     for (const char* p = v; *p; p++)
-        if (*p != '"') r.append_char(*p);   // a quote cannot be represented: drop it
+        if (*p != '"') r.append_char((u8)*p < ' ' ? ' ' : *p);   // a quote can't be written, and a CR or LF would end the command
     r += "\"";
     return r;
 }
 
+// A number and nothing else: parse_float also takes text that starts with one ("7even").
+static bool whole_number(const char* t, float& v) {
+    bool ok = false;
+    v = parse_float(t, 0, &ok);
+    for (; ok && *t; t++) ok = is_digit(*t) || *t == '.' || *t == '-' || *t == '+' || *t == 'e' || *t == 'E';
+    return ok;
+}
+
+static bool same_number(float x, float y) { return f_abs(x - y) <= 1e-4f * rt_max(1.0f, f_abs(x)); }
+
 bool q4_value_eq(const char* a, const char* b) {
     if (str_eq(a, b)) return true;
-    bool oka = false, okb = false;
-    float fa = parse_float(a, 0, &oka), fb = parse_float(b, 0, &okb);
-    if (oka && okb) return f_abs(fa - fb) <= 1e-4f * rt_max(1.0f, f_abs(fa));
-    // vectors such as "1 1 1 1" vs "1.0 1.0 1.0 1.0"
+    float x, y;
+    if (whole_number(a, x) && whole_number(b, y)) return same_number(x, y);   // most values, asked for every row and frame
+    // number by number: "1 1 1 1" is "1.0 1.0 1.0 1.0" but not "1 0 0 1"
     Vec<Str> ta, tb;
     q4_tokenize(a, ta); q4_tokenize(b, tb);
-    if (ta.n < 2 || ta.n != tb.n) return str_ieq(a, b);
+    if (!ta.n || ta.n != tb.n) return str_ieq(a, b);
     for (int i = 0; i < ta.n; i++) {
-        float x = parse_float(ta[i].c(), 0, &oka), y = parse_float(tb[i].c(), 0, &okb);
-        if (!oka || !okb) return str_ieq(a, b);
-        if (f_abs(x - y) > 1e-4f) return false;
+        if (!whole_number(ta[i].c(), x) || !whole_number(tb[i].c(), y)) return str_ieq(a, b);
+        if (!same_number(x, y)) return false;
     }
     return true;
+}
+
+static int hex_digit(char c) {   // the game knows lower case only
+    return c >= '0' && c <= '9' ? c - '0' : (c >= 'a' && c <= 'f' ? c - 'a' + 10 : 0);
+}
+
+static int key_char(const char* k) {   // -1: a name such as SPACE
+    if (k[0] && !k[1]) return (u8)k[0];
+    return k[0] == '0' && k[1] == 'x' && str_len(k) == 4 ? hex_digit(k[2]) * 16 + hex_digit(k[3]) : -1;
+}
+
+bool q4_key_eq(const char* a, const char* b) {
+    int x = key_char(a), y = key_char(b);
+    return x >= 0 || y >= 0 ? x == y : str_ieq(a, b);
 }
 
 static Str join_from(const Vec<Str>& t, int from) {
@@ -56,6 +84,14 @@ static bool is_set_cmd(const char* c) {
            str_ieq(c, "setu") || str_ieq(c, "sett");
 }
 
+// "//" starts a comment only where a word ends. In http://host the game reads on (after a number it does end).
+static bool word_ends(const char* p, int i) {
+    int b = i;
+    while (b > 0 && (u8)p[b - 1] > ' ' && p[b - 1] != '"' && p[b - 1] != ';') b--;
+    for (; b < i; b++) if (!is_digit(p[b]) && p[b] != '.' && p[b] != '-') return false;
+    return true;
+}
+
 // Split one line into commands at ';' outside quotes; strip a // comment.
 static void split_line(const Str& line, Vec<Str>& cmds, Str& comment) {
     cmds.clear(); comment.clear();
@@ -65,7 +101,7 @@ static void split_line(const Str& line, Vec<Str>& cmds, Str& comment) {
     for (int i = 0; i < line.n; i++) {
         char ch = p[i];
         if (ch == '"') q = !q;
-        else if (!q && ch == '/' && i + 1 < line.n && p[i + 1] == '/') {
+        else if (!q && ch == '/' && i + 1 < line.n && p[i + 1] == '/' && word_ends(p, i)) {
             comment = line.sub(i);
             Str c = line.sub(start, i - start).trim();
             if (!c.empty()) cmds.push(mv(c));
@@ -207,7 +243,7 @@ void Q4Cfg::remove_cvar(const char* name) {
 
 int Q4Cfg::find_bind(const char* key) const {
     for (int i = e.n - 1; i >= 0; i--)
-        if ((e[i].kind == CfgEntry::BIND || e[i].kind == CfgEntry::UNBIND) && e[i].name.ieq(key))
+        if ((e[i].kind == CfgEntry::BIND || e[i].kind == CfgEntry::UNBIND) && q4_key_eq(e[i].name.c(), key))
             return e[i].kind == CfgEntry::BIND ? i : -1;
     return -1;
 }
@@ -229,7 +265,7 @@ void Q4Cfg::binds(Vec<KeyBind>& out) const {
         if (x.kind == CfgEntry::UNBINDALL) { out.clear(); continue; }
         if (x.kind != CfgEntry::BIND && x.kind != CfgEntry::UNBIND) continue;
         int f = -1;
-        for (int j = 0; j < out.n; j++) if (out[j].key.ieq(x.name.c())) { f = j; break; }
+        for (int j = 0; j < out.n; j++) if (q4_key_eq(out[j].key.c(), x.name.c())) { f = j; break; }
         if (x.kind == CfgEntry::UNBIND) { if (f >= 0) out.remove(f); continue; }
         if (f >= 0) out[f].cmd = x.value;
         else { KeyBind& kb = out.push(); kb.key = x.name; kb.cmd = x.value; }
@@ -244,7 +280,7 @@ void Q4Cfg::clear_binds() {
 
 void Q4Cfg::set_bind(const char* key, const char* cmd) {
     for (int i = e.n - 1; i >= 0; i--)
-        if ((e[i].kind == CfgEntry::BIND || e[i].kind == CfgEntry::UNBIND) && e[i].name.ieq(key)) e.remove(i);
+        if ((e[i].kind == CfgEntry::BIND || e[i].kind == CfgEntry::UNBIND) && q4_key_eq(e[i].name.c(), key)) e.remove(i);
     if (!cmd || !*cmd) return;
     // insert after the last bind (or after unbindall, or at the top)
     int at = 0;

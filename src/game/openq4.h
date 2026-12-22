@@ -5,7 +5,6 @@
 #include "game/oqpacks.h"
 
 #define OQ_CLIENT "openQ4-client_x64.exe"
-#define OQ_RELEASES "https://github.com/themuffinator/openQ4/releases/latest"
 
 enum {
     OQ_API, OQ_SHADOWS, OQ_OCCLUSION, OQ_SMAA, OQ_BLOOM, OQ_BLUR,
@@ -69,7 +68,7 @@ struct OqCheck {
     bool matches() const { return reported && actual == expected; }
 };
 struct OqTest {
-    bool benchmark = false;
+    bool benchmark = false, cancelled = false, stopped = false;
     Str capture;
     HANDLE process = 0;
     double start = 0, seconds = 0;

@@ -1,4 +1,4 @@
-// Play hub state shared by the Home shortcut, the modal and session tracking.
+// Play hub state shared by Home, the hub's own page and session tracking.
 #include "app/hub.h"
 #include "core/fs.h"
 #include "resource.h"
@@ -56,7 +56,8 @@ Str scopeKey() {
 }
 Str playtime() {
     int t = app.ini.get_int("playtime", scopeKey().c());
-    return Str::fmt("%dh %02dm", t / 3600, t / 60 % 60);
+    if (t < 60) return Str();     // a launcher that closes when the game starts can't tell
+    return t < 3600 ? Str::fmt("%d min played", t / 60) : Str::fmt("%d h %02d min played", t / 3600, t / 60 % 60);
 }
 Str saveDir(bool backup, const Str& id) {
     if (backup) return join(location("Save backups"), scopeKey());
@@ -67,10 +68,7 @@ Str saveDir(bool backup, const Str& id) {
     return path_dir(q4_user_file(app.inst, file.c(), hub_mod().c()).c());
 }
 void notify(const Str& message, bool error) {
-    h.status = message;
-    h.color = error ? th::warn : th::good;
-    if (app.modal != MODAL_HUB) app_toast(message.c(), h.color);
-    ui.request_frames();
+    app_toast(message.c(), error ? th::warn : th::good);
 }
 bool ready() {
     if (!app_writes_allowed()) return false;
@@ -97,18 +95,22 @@ int mission(const Str& id) {
     }
     return -1;
 }
-Str progress() {
-    int current = -1;
+int reached() {
     for (const auto& save : h.saves)
-        if ((current = mission(save.id)) >= 0) break;
+        if (mission(save.id) >= 0) return mission(save.id);
+    return -1;
+}
+Str progress() {
+    int current = reached();
     return current < 0 ? Str() : Str::fmt("%02d / %02d   ", current + 1, levelCount) + levels[current];
 }
 void scanSaves() {
     h.key = scopeKey();
     h.nextScan = sys_time() + 15;
     h.saves.clear();
-    if (app.docs || !app.inst.ok) return;
-    scan(app.inst, data(), app.oq.active, hub_mod(), false, h.saves);
+    if (!app.inst.ok) return;
+    if (app.docs) docs_saves(h.saves);
+    else scan(app.inst, data(), app.oq.active, hub_mod(), false, h.saves);
     for (auto& e : h.saves) {
         int i = mission(e.id);
         if (i >= 0) e.name = levels[i];
@@ -127,18 +129,14 @@ static void scanDirectory(const char* which, Vec<Str>& list, const char* extensi
 }
 void refresh() {
     h.confirm = false;
-    h.selected = h.compare = 0;
+    h.selected = 0;
+    h.compare = -1;
     h.scroll = 0;
-    for (int i = 0; i < 2; i++) {
-        h.images[i].clear();
-        h.textures[i] = Image();
-    }
-    h.engine = oq_inspect(app.oq.dir.c());
+    h.engine = !app.docs ? oq_inspect(app.oq.dir.c()) : app.oq.dir.empty() ? OqInstall() : docs_engine();
     if (!app.copy.thread && !app.remaster && !work.thread) app_packs_refresh();
     h.mods.clear();
     h.loadedMod.clear();
     h.archive.clear();
-    h.archived = 0;
     h.available = 0;
     if (!app.docs) fs_free_space(data().c(), &h.available);
     if (h.tab == MODS && !app.docs) archives(app.inst, h.archive);
@@ -156,7 +154,7 @@ void refresh() {
         return x != y ? x > y : str_icmp(a.title.c(), b.title.c()) < 0;
     });
     for (int i = 0; i < h.mods.n; i++)
-        if (h.mods[i].folder.ieq((h.mod.empty() ? recent : h.mod).c())) h.selected = i;
+        if (h.mods[i].folder.ieq((h.mod.empty() ? recent : h.mod).c())) h.selected = i + 1;   // 0 is the campaign
     if (h.tab != MODS) h.selected = 0;
     h.groups.clear();
     for (const auto& p : app.packs.packs) {
@@ -179,10 +177,22 @@ void refresh() {
         h.groups[idx].ids.push(p.id);
     }
     scanSaves();
-    if (h.tab == PROFILES) scanDirectory(location("PlayProfiles").c(), h.profiles, ".q4r");
-    if (h.tab == SHOTS && !app.docs) {
-        scan(app.inst, data(), app.oq.active, h.mod, true, h.shots);
-        if (h.shots.n > 1) h.compare = 1;
+    if (h.tab == PROFILES) {
+        if (app.docs) docs_profiles(h.profiles, h.profileNotes);
+        else {
+            scanDirectory(location("PlayProfiles").c(), h.profiles, ".q4r");
+            h.profileNotes.clear();
+            for (const Str& name : h.profiles) h.profileNotes.push(profileNote(name));
+        }
+    }
+    if (app.docs) {   // only for the benchmark's own page: the remaster page shows these pictures too
+        if (h.tab == BENCH) docs_benchmark(h.captures, h.samples);
+        else for (int i = 0; i < 2; i++) { h.captures[i].clear(); h.samples[i] = Sample(); }
+    }
+    if (h.tab == SHOTS) {
+        h.shots.clear();
+        if (app.docs) docs_shots(h.shots);
+        else scan(app.inst, data(), app.oq.active, h.mod, true, h.shots);
     }
     if (h.tab == SAVES) {
         h.backups.clear();
@@ -209,13 +219,16 @@ void selectMap() {
     h.lighting = rt_clamp(app.ini.get_int("mapLighting", maps[h.map]), 0, 3);
 }
 void choose(int tab) {
+    bool first = h.edition < 0;
     h.tab = rt_clamp(tab, 0, (int)COUNT - 1);
-    h.status.clear();
     h.name.clear();
     h.source = 0;
-    if (h.edition < 0) h.edition = recommended();
-    selectMap();
     refresh();
+    if (first) {
+        h.edition = recommended();
+        h.map = rt_max(0, reached());
+    }
+    selectMap();
 }
 int recommended() {
     if (app.esrganWhyNot || oq_unsupported()) return 0;
@@ -249,7 +262,7 @@ bool original();
 static bool activate(const Vec<Str>& ids) {
     OqSettings s = app.oq;
     s.active = true;
-    if (!h.wizardDir.empty()) s.dir = h.wizardDir;
+    if (!h.wizardDir.empty() && path_ieq(s.dir.c(), h.wizardFrom.c())) s.dir = h.wizardDir;   // or another was connected
     if (!oq_inspect(s.dir.c()).ok()) {
         notify("Build finished. Connect the engine in Engine setup.", true);
         return false;
@@ -300,7 +313,7 @@ void wizard() {
         notify(oq_game_data(app.inst), true);
         return;
     }
-    h.wizardDir = app.oq.dir;
+    h.wizardDir = h.wizardFrom = app.oq.dir;
     if (!supported()) {
         h.release = 0;
         h.wizardDir = join(location("Engines"), h.feed[0].tag);
@@ -326,7 +339,7 @@ void wizard() {
             if (!h.confirm || h.task != str_from_int(scale)) {
                 h.task = str_from_int(scale);
                 h.confirm = true;
-                notify("This replaces the existing Everything pack. Select Build again to confirm.", true);
+                notify("This replaces the Everything pack you have. Press Replace and build to go ahead.", true);
                 return;
             }
         }
@@ -350,8 +363,7 @@ void wizard() {
     app.rmAI = true;
     app.rmScale = scale;
     app.rmStyle = RM_REFINED;
-    app.rmPreset = RM_EVERYTHING;
-    app.rmExcluded.clear();
+    app.rmPreset = RM_EVERYTHING;              // textures skipped in Material Studio stay skipped
     h.buildVolumes = h.volumes;
     if (const char* why = app_remaster_blocked()) {
         notify(why, true);
@@ -366,7 +378,7 @@ void wizard() {
 
 using namespace hub;
 bool hub_busy() {
-    return h.test.process || work.thread || h.pending;
+    return h.test.process || (work.thread && work.job != CHECK) || h.pending;   // the check at start-up only reads GitHub
 }
 Str hub_mod() {
     if (!app.inst.ok || app.oq.active) return Str();
@@ -377,9 +389,15 @@ void hub_installed() {
     if (h.building && app.rmPendingPreset == RM_EVERYTHING) activate(app.rmPendingIds);
     h.building = false;
 }
+void hub_enter() {
+    choose(h.tab);
+}
 void hub_open(int tab) {
-    if (app.modal != MODAL_HUB) open_tool(MODAL_HUB);
-    if (app.modal == MODAL_HUB) choose(tab);
+    if (tool_modal()) close_tool();
+    if (app.modal) return;                   // a question waits for its answer
+    if (tab >= 0) h.tab = rt_clamp(tab, 0, (int)COUNT - 1);
+    if (app.page == P_HUB) hub_enter();
+    else app_go_to(P_HUB);
 }
 bool hub_offer(const Str& zip) {
     if (path_ext(zip.c()) != ".zip" || !app_writes_allowed()) return false;

@@ -7,8 +7,9 @@ Makes:
   Quake4Reborn-<version>.zip.sha256  its checksum
   notes.md                           release notes: the version's CHANGELOG.md section and the checksum
 
-The version comes from res/resource.h. With --tag the tag must be v<version>,
-so a release can't ship with a different version inside.
+The version comes from res/resource.h. With --tag the tag must be v<version>.
+The version numbers next to it, the manifest and the exe must agree with it
+too, so a release can't ship with a different version inside.
 
 The zip has no top folder: Windows' "Extract All" already makes one. Text
 files get CRLF line endings, because Notepad before Windows 10 shows LF-only
@@ -19,6 +20,8 @@ import glob
 import hashlib
 import os
 import re
+import struct
+import subprocess
 import sys
 import time
 import zipfile
@@ -34,6 +37,29 @@ def define(name):
     if not m:
         sys.exit("res/resource.h has no %s" % name)
     return m.group(1)
+
+
+def check_versions(version, exe):
+    """The version is written down in four places, one of them the built exe."""
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    if not m:
+        sys.exit("res/resource.h: version %s doesn't start with three numbers" % version)
+    want = m.group(0)
+    header = read_text(os.path.join(ROOT, "res", "resource.h"))
+    numbers = [re.search(r"#define\s+Q4R_VERSION_%s\s+(\d+)" % part, header) for part in ("MAJOR", "MINOR", "PATCH")]
+    found = {"the numbers in res/resource.h": ".".join(n.group(1) if n else "?" for n in numbers)}
+    m = re.search(r'<assemblyIdentity\s+version="([^"]*)"', read_text(os.path.join(ROOT, "res", "app.manifest")))
+    found["res/app.manifest"] = re.sub(r"\.0$", "", m.group(1)) if m else "?"
+    data = open(exe, "rb").read()
+    at = data.find(struct.pack("<II", 0xFEEF04BD, 0x10000))      # VS_FIXEDFILEINFO
+    if at >= 0:
+        high, low = struct.unpack_from("<II", data, at + 8)
+        found["build/Quake4Reborn.exe"] = "%d.%d.%d" % (high >> 16, high & 0xFFFF, low >> 16)
+    if at < 0 or version.encode("utf-16le") not in data:
+        found["build/Quake4Reborn.exe"] = "another version"
+    wrong = ["%s: %s" % (where, v) for where, v in found.items() if v != want]
+    if wrong:
+        sys.exit("version %s, but %s. Update it and run build.cmd again." % (version, "; ".join(wrong)))
 
 
 def changelog(version):
@@ -62,11 +88,16 @@ def main():
     exe = os.path.join(BUILD, "Quake4Reborn.exe")
     if not os.path.isfile(exe):
         sys.exit("build first: build.cmd")
+    check_versions(version, exe)
+    # also after a "build.cmd nocheck"
+    if subprocess.run([sys.executable, os.path.join(ROOT, "tools", "check_xp.py"), exe]).returncode:
+        sys.exit("the exe would not start on Windows XP")
     # Local previews can use the working notes. Publishing a tag still
     # requires its own dated release entry.
-    notes = changelog("Unreleased" if version.endswith("-dev") and not args.tag else version)
+    section = "Unreleased" if version.endswith("-dev") and not args.tag else version
+    notes = changelog(section)
     if not notes:
-        sys.exit("CHANGELOG.md has no section for %s" % version)
+        sys.exit("CHANGELOG.md has no text under [%s]" % section)
 
     os.makedirs(OUT, exist_ok=True)
     name = "Quake4Reborn-%s.zip" % version

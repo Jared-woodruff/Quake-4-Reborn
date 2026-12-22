@@ -201,7 +201,8 @@ void comparison(const RectF& v) {
         ed.split = f_clamp01((ui.in.mx-v.x)/v.w);
         if (!ui.in.down[0]) ui.active = 0;
     }
-    if (hover && ui.in.dbl) ed.split = 0.5f;
+    if (hover && ui.in.dbl) { ed.split = 0.5f; ui.active = 0; }
+    ui_split(id, v, &ed.split);
     RectF dst = v;
     if (ed.mode) {
         float k = rt_min(v.w/src.w, v.h/src.h);
@@ -231,15 +232,12 @@ void comparison(const RectF& v) {
 void controls(float x, float y, float w) {
     Canvas& c = app.canvas;
     ui_section(x,y+S(8),w-S(50),"Light profiles");
-    draw_text_in(c,F(FACE_MONO,13),RectF(x,y-S(4),w,S(24)),"1 - 4",th::textFaint,ALIGN_RIGHT);
+    draw_text_in(c,F(FACE_MONO,13),RectF(x,y+S(2),w,S(24)),"1 - 4",th::textFaint,ALIGN_RIGHT);
     for (int i = 0; i < LIGHT_LOOK_COUNT; ++i) {
         const LightLook& look = LIGHT_LOOKS[i];
         RectF row(x,y+S(28.0f+i*56),w,S(52));
-        bool hover = ui.hover(row);
-        if (hover) {
-            ui.cursor = 1;
-            if (ui.in.pressed[0]) { ed.mix = look.mix; ui.request_frames(); }
-        }
+        bool hover;
+        if (ui_hit(ui_id("light_look",i),row,&hover)) { ed.mix = look.mix; ui.request_frames(); }
         bool sel = ed.mix == look.mix;
         float a = ui.approach(ui_id("light_profile",i),0,hover ? 1.0f : 0.0f,15);
         c.fill_chamfer(row,S(6),sel ? rgba(42,55,26) : col_lerp(rgba(25,31,29),rgba(39,49,43),a));
@@ -332,8 +330,10 @@ void draw_atmosphere(const RectF& r) {
         const KeyEvent& k = ui.in.keys[i];
         if (!k.down) continue;
         if (k.vk == VK_ESCAPE) { close_tool(); return; }
-        if (ed.maps.n && (k.vk == VK_LEFT || k.vk == VK_RIGHT))
+        if (ed.maps.n && !(ui.keyNav && ui.key) && (k.vk == VK_LEFT || k.vk == VK_RIGHT)) {
             ed.index = (ed.index+ed.maps.n+(k.vk == VK_LEFT ? -1 : 1)) % ed.maps.n;
+            ui.in.keys[i].down = false;
+        }
         if (k.vk >= '1' && k.vk <= '4' && !k.ctrl) ed.mix = LIGHT_LOOKS[k.vk-'1'].mix;
     }
     Canvas& c = app.canvas;

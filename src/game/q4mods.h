@@ -8,6 +8,8 @@
 //   mods\q4base\zzz_q4reborn.pk4 the in-game badge (q4badge.h), not a pack
 //   mods\disabled\NNN_<id>.pk4   packs that are off
 //   mods\incoming\               copies in progress
+//   ...pk4.replacing             a pack in the moment its new copy moves in
+//   ...pk4.old, .old2, ...       replaced packs that couldn't go to the Recycle Bin
 //
 // NNN is the load order, shared by both folders so a pack keeps its place
 // when it is switched off and on. Quake 4 sorts the pk4 names of a folder and
@@ -20,6 +22,7 @@
 
 static const int PACK_MAX_ORDER = 999;
 #define PACK_BADGE_FILE "zzz_q4reborn.pk4"
+#define PACK_REPLACING ".replacing"
 
 struct PackInfo {
     Str path;            // full path of the .pk4
@@ -57,7 +60,8 @@ void pack_library_init(PackLibrary& lib, const char* dataDir);
 // Reads both folders. With fix (only when nothing else may be using the
 // files): gives packs whose names Quake 4 can't open a plain name, switches
 // off packs that would break the game, makes ids unique, numbers packs that
-// have no order prefix (as the top ones) and removes unfinished copies.
+// have no order prefix (as the top ones), removes unfinished copies and puts
+// back a pack whose replacement was cut off.
 void pack_scan(PackLibrary& lib, bool fix);
 
 // Reads a pack's table of contents and manifest. False when it can't be

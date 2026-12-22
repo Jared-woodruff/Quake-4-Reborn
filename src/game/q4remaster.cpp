@@ -253,11 +253,7 @@ static void normalize_all(Normals& n) {
 }
 
 // R_HeightmapToNormalMap: grey = (r + g + b) / 3, two three-point gradients, wrapping.
-static void heightmap_normals(const Image& h, float scale, Normals& out) {
-    int W = h.w, H = h.h;
-    Vec<float> d;
-    d.resize(W * H);
-    for (int i = 0; i < W * H; i++) d[i] = (float)(int)grey_of(h.px.d[i]);
+static void heightmap_normals(const float* d, int W, int H, float scale, Normals& out) {
     float s = scale / 256.0f;
     out.alloc(W, H);
     float* o = out.v.d;
@@ -351,7 +347,8 @@ static bool raw_write(const char* path, const Image& im) {
     if (f == INVALID_HANDLE_VALUE) return false;
     u32 hdr[3] = { 0x48523451u, (u32)im.w, (u32)im.h };
     DWORD w1 = 0, w2 = 0, n = (DWORD)im.px.n * 4;
-    bool ok = WriteFile(f, hdr, sizeof(hdr), &w1, 0) && w1 == sizeof(hdr) && WriteFile(f, im.px.d, n, &w2, 0) && w2 == n;
+    bool ok = WriteFile(f, hdr, sizeof(hdr), &w1, 0) && w1 == sizeof(hdr) && WriteFile(f, im.px.d, n, &w2, 0) && w2 == n &&
+              FlushFileBuffers(f);   // a power cut mustn't leave an empty image that counts as made
     CloseHandle(f);
     if (ok) ok = MoveFileExW(WBuf(part), WBuf(path), MOVEFILE_REPLACE_EXISTING) != 0;
     if (!ok) fs_delete(part.c());
@@ -403,7 +400,16 @@ struct Game {
         Vec<Pk4*> addons, regular;
         for (int i = list.n - 1; i >= 0; i--) {
             Pk4* p = new Pk4();
-            if (!p->open(list[i].c())) { delete p; continue; }
+            if (!p->open(list[i].c())) {
+                DWORD e = GetLastError();
+                delete p;
+                log_write("remaster: %s couldn't be read", list[i].c());
+                if (e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION || e == ERROR_ACCESS_DENIED) {
+                    err = Str::fmt("%s couldn't be read: ", path_file(list[i].c()).c()) + sys_error_text(e);
+                    return false;
+                }
+                continue;   // damaged: the game skips it too
+            }
             (p->find("addon.conf") >= 0 ? addons : regular).push(p);
         }
         for (int i = 0; i < addons.n; i++) paks.push(addons[i]);
@@ -524,6 +530,7 @@ struct Node {
     int w = 0, h = 0;     // OP_IMAGE: its size
     int orient = 0;       // OP_IMAGE: how a cube face is stored
     bool cube = false;
+    bool alpha = false;   // OP_IMAGE: a 32-bit .tga, which can have alpha
     int src = -1;         // OP_IMAGE: index into the plan's sources
 };
 
@@ -575,6 +582,8 @@ static int image_node(Game& g, Plan& p, const Str& stem, bool needSource = false
     Node n;
     n.file = src;
     if (!g.dims(src, n.w, n.h)) return -1;
+    Vec<u8> head;
+    n.alpha = src.ends_with(".tga") && g.head(g.find(src.c()), 18, head) && head.n == 18 && head[16] == 32;
     return add_node(p, n);
 }
 
@@ -600,7 +609,7 @@ static int program(Game& g, Plan& p, const Vec<Str>& chain, int ci, const Str& r
         int n;
         if (!strip_num(rest, stem, n)) return -1;
         int sub = inner(g, p, chain, ci, stem);
-        if (sub < 0) return -1;
+        if (sub < 0 || (f == "heightmap" && p.nodes[sub].op != OP_IMAGE)) return -1;   // a height map is an image file
         Node node;
         node.op = f == "downsize" ? OP_DOWNSIZE : OP_HEIGHTMAP;
         node.n = n;
@@ -660,6 +669,7 @@ static int recipe(Game& g, Plan& p, const Str& target) {
         if (s < 0) break;
         Str head = rest.sub(0, s), tail = rest.sub(s + 1);
         if (!is_program(head) || tail.empty()) break;
+        if (chain.n >= 16) return -1;   // as deep as the material reader goes
         chain.push(head);
         rest = tail;
     }
@@ -867,7 +877,11 @@ static void add_job(Plan& p, const RemasterOptions& o, ScanStats& st, Job& job) 
     job.h = nh * f;
     st.ops[p.nodes[job.root].op]++;
     st.bytesGame += dds_bytes(job.gw, job.gh, job.fmt);   // a .tga the game keeps uncompressed: DDS_RGBA
-    job.bytes = job.tga ? (u64)job.w * job.h * 4 + 18 : dds_bytes(job.w, job.h, job.fmt);
+    int fmt = job.fmt;   // build_dds makes a load-time image with alpha DXT5
+    if (fmt == DDS_DXT1 && job.gameFmt == DDS_UNKNOWN && !job.opaque)
+        for (int k = 0; k < imgs.n; k++)
+            if (p.nodes[imgs[k]].alpha || p.nodes[job.root].op == OP_MAKEALPHA) fmt = DDS_DXT5;
+    job.bytes = job.tga ? (u64)job.w * job.h * 4 + 18 : dds_bytes(job.w, job.h, fmt);
     st.bytesOut += job.bytes;
     p.jobs.push(job);
     int ji = p.jobs.n - 1;
@@ -1078,6 +1092,24 @@ bool Loader::load(const Node& node, Image& out) const {
     return true;
 }
 
+// A height map as floats. One the launcher enlarges itself never goes back to 8 bits: between
+// two levels of a gentle slope that would make steps, and the normal map would show ridges.
+static bool load_heights(const Loader& L, const Node& node, Vec<float>& d, int& w, int& h) {
+    const Source& s = L.p->sources[node.src];
+    bool enlarge = !L.raw && !s.ai, alpha;
+    Image im;
+    if (enlarge ? !load_prepared(*L.g, s, im, &alpha) : !L.load(node, im)) return false;
+    w = im.w; h = im.h;
+    d.resize(w * h);
+    for (int i = 0; i < w * h; i++) d[i] = (float)(int)grey_of(im.px.d[i]);
+    if (enlarge && (s.hw != w || s.hh != h)) {
+        Vec<float> big;
+        resample_f(d.d, w, h, 1, s.hw, s.hh, RS_LANCZOS, big);
+        d = mv(big); w = s.hw; h = s.hh;
+    }
+    return true;
+}
+
 static bool evaluate(const Loader& L, int node, int w, int h, bool exact, Result& r) {
     const Node& n = L.p->nodes[node];
     switch (n.op) {
@@ -1099,10 +1131,11 @@ static bool evaluate(const Loader& L, int node, int w, int h, bool exact, Result
         return true;
     case OP_HEIGHTMAP: {
         const Node& src = L.p->nodes[n.a];
-        Image hm;
-        if (!L.load(src, hm)) return false;
-        float scale = (float)n.n * (float)hm.w / (float)src.w;   // the same slope at any resolution
-        heightmap_normals(hm, scale, r.n);
+        Vec<float> hm;
+        int hw, hh;
+        if (!load_heights(L, src, hm, hw, hh)) return false;
+        float scale = (float)n.n * (float)hw / (float)src.w;   // the same slope at any resolution
+        heightmap_normals(hm.d, hw, hh, scale, r.n);
         resize_normals(r.n, w, h, exact);
         r.normal = true;
         return true;
@@ -1189,7 +1222,7 @@ struct Remaster {
     volatile LONG stop = 0;
     volatile LONG scanned = 0, scanTotal = 0;
     volatile LONG finished = 0;
-    double t0 = 0;
+    double t0 = 0, tWork = 0;
 
     Game game;
     Plan plan;
@@ -1326,7 +1359,12 @@ static Str slot_dir(Remaster* r, int slot, const char* sub) {
 static void run_build(Remaster* r, int j) {
     Job& job = r->plan.jobs[j];
     if (job.state == 3) return;
-    int mb = (int)(((i64)job.w * job.h * (job.fmt == DDS_RXGB ? 56 : 24)) >> 20) + 2;
+    i64 px = (i64)job.w * job.h, need = px * (job.fmt == DDS_RXGB ? 56 : 24);
+    for (int k = 0; k < job.srcs.n; k++) {   // a height map can be bigger than the normal map it goes into
+        const Source& s = r->plan.sources[job.srcs[k]];
+        if (s.role == ROLE_HEIGHT) need = rt_max(need, (i64)s.hw * s.hh * 28 + px * 16);
+    }
+    int mb = (int)(need >> 20) + 2;
     if (!budget_take(r, mb)) return;
     Vec<u8> dds;
     int fmt = job.fmt;
@@ -1366,7 +1404,10 @@ static bool finish_source(Remaster* r, int s, int slot, int k, int pad, bool alp
             if (ok) for (int i = 0; i < rgb.px.n; i++) rgb.px.d[i] = (rgb.px.d[i] & 0xFFFFFF) | (((a.px.d[i] >> 16) & 255) << 24);
         }
     }
-    if (ok) ok = raw_write(src.hdPath.c(), rgb);
+    if (ok && !raw_write(src.hdPath.c(), rgb)) {
+        fail(r, "An enlarged image couldn't be saved. Is the drive full?");
+        return false;
+    }
     return ok;
 }
 
@@ -1378,7 +1419,7 @@ static void run_finish(Remaster* r, int s, int slot, int k, int pad, bool alpha)
     bool ok = finish_source(r, s, slot, k, pad, alpha);
     budget_give(r, mb);
     if (ok) source_ready(r, s);
-    else if (!r->stop) source_failed(r, s, "Real-ESRGAN's result couldn't be read");
+    else if (!r->stop) fail(r, "An image Real-ESRGAN made couldn't be read. Is the drive full?");
 }
 
 static DWORD WINAPI worker_main(LPVOID arg) {
@@ -1423,6 +1464,16 @@ static Str esrgan_log_tail(const char* path) {
     return out;
 }
 
+// ncnn only prints a failed Vulkan call and carries on: the images come out black or as
+// noise, and Real-ESRGAN still ends with 0.
+static bool esrgan_gpu_error(const char* path) {
+    static const char* const CALLS[] = { "vkQueueSubmit failed", "vkWaitForFences failed", "vkAllocateMemory failed" };
+    Str text;
+    if (!fs_read_text(path, text)) return false;
+    for (int i = 0; i < COUNTOF(CALLS); i++) if (text.find(CALLS[i]) >= 0) return true;
+    return false;
+}
+
 static bool prepare_batch(Remaster* r, Batch& b) {
     Str in = slot_dir(r, b.slot, "in"), out = slot_dir(r, b.slot, "out");
     wipe_dir(slot_dir(r, b.slot, "").c());
@@ -1448,6 +1499,17 @@ static bool prepare_batch(Remaster* r, Batch& b) {
         }
     }
     return true;
+}
+
+// Ends the processes in it when the launcher ends, however it ends.
+static HANDLE kill_on_close_job() {
+    HANDLE job = CreateJobObjectW(0, 0);
+    if (!job) return 0;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+    memset(&li, 0, sizeof(li));
+    li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof(li));
+    return job;
 }
 
 static bool start_esrgan(Remaster* r, const Batch& b) {
@@ -1533,10 +1595,15 @@ static bool wait_esrgan(Remaster* r, const Batch& b, float mpBefore) {
         fail(r, msg.c());
         return false;
     }
+    Str logPath = slot_dir(r, b.slot, "esrgan.log");
+    if (esrgan_gpu_error(logPath.c())) {
+        fail(r, ("The graphics driver failed while Real-ESRGAN worked, so its images can't be used. It said: " + esrgan_log_tail(logPath.c())).c());
+        return false;
+    }
     return true;
 }
 
-static void write_ini(Remaster* r, bool packed, const Vec<Str>* packs) {
+static bool write_ini(Remaster* r, bool packed, const Vec<Str>* packs) {
     Ini ini;
     ini.set("run", "preset", rm_preset(r->o.preset).key);
     ini.set_int("run", "scale", r->o.scale);
@@ -1546,6 +1613,7 @@ static void write_ini(Remaster* r, bool packed, const Vec<Str>* packs) {
     rm_write_exclusions(ini, r->o.excluded);
     ini.set_bool("run", "ai", !r->o.esrganExe.empty());
     ini.set("run", "game", r->o.gameDir.c());
+    ini.set("run", "lang", r->o.lang.c());
     ini.set("run", "include", r->include.c());
     EnterCriticalSection(&r->cs);
     int done = r->built + r->kept;
@@ -1554,7 +1622,7 @@ static void write_ini(Remaster* r, bool packed, const Vec<Str>* packs) {
     ini.set_int("run", "done", done);
     ini.set_bool("run", "packed", packed);
     if (packs) for (int i = 0; i < packs->n; i++) ini.set("packs", str_from_int(i).c(), path_file((*packs)[i].c()).c());
-    ini.save(path_join(r->o.workDir.c(), "remaster.ini").c());
+    return ini.save(path_join(r->o.workDir.c(), "remaster.ini").c());
 }
 
 // Zips the built textures into packs of at most packLimit bytes each.
@@ -1569,7 +1637,10 @@ static bool make_packs(Remaster* r, Vec<Str>& packs) {
         for (int j = 0; j < r->plan.jobs.n; j++) {
             if (r->plan.jobs[j].state != 2 || r->plan.jobs[j].tga != (pass == 0)) continue;
             u64 sz = 0;
-            if (!fs_file_size(r->plan.jobs[j].outPath.c(), &sz)) continue;
+            if (!fs_file_size(r->plan.jobs[j].outPath.c(), &sz)) {
+                fail(r, "A finished texture has gone from the work folder. Carry on makes it again.");
+                return false;
+            }
             files.push(j);
             sizes.push((u32)sz);
             total += sz;
@@ -1644,7 +1715,7 @@ static void update_status(Remaster* r) {
     float jf = todo > 0 ? (float)(r->built + r->failed) / (float)todo : 1.0f;
     if (r->mpTotal > 0.01f) frac = 0.85f * (r->mpDone / r->mpTotal) + 0.15f * jf;
     else frac = jf;
-    s.eta = (s.phase == RM_WORKING && frac > 0.02f) ? s.seconds * (1.0f - frac) / frac : -1.0f;
+    s.eta = (s.phase == RM_WORKING && frac > 0.02f) ? (float)(sys_time() - r->tWork) * (1.0f - frac) / frac : -1.0f;
     LeaveCriticalSection(&r->cs);
 }
 
@@ -1663,6 +1734,7 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
               o.esrganExe.empty() ? "without Real-ESRGAN" : o.esrganExe.c());
     Str err;
     // an earlier run with other settings can't be reused
+    bool packed = false;
     {
         Ini ini;
         Str iniPath = path_join(o.workDir.c(), "remaster.ini");
@@ -1670,11 +1742,15 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
         bool same = had && ini.get_int("run", "scale") == o.scale && ini.get_int("run", "max") == o.maxSize &&
                     ini.get_int("run", "pipeline") == pipeline(o.style) && path_ieq(ini.get("run", "game"), o.gameDir.c()) &&
                     ini.get_int("run", "style") == o.style && ini.get_bool("run", "ai") == !o.esrganExe.empty();
+        packed = same && ini.get_bool("run", "packed");
         if (!same && fs_dir_exists(o.workDir.c())) {
             if (had)
                 log_write("remaster: starting over: the work folder held a run at %dx (max %d)%s", ini.get_int("run", "scale"),
                           ini.get_int("run", "max"), ini.get_bool("run", "ai") == !o.esrganExe.empty() ? "" : " with another upscaler");
             wipe_dir(o.workDir.c());
+            Vec<Str> left;   // the folder leads to another one, or a program has a file open
+            if (fs_list(path_join(o.workDir.c(), "out").c(), left, false) && left.n)
+                fail(r, "Files of an earlier remaster couldn't be deleted. Delete the remaster folder in the launcher's data folder, then try again.");
         }
     }
     r->workHd = path_join(o.workDir.c(), "hd");
@@ -1684,6 +1760,7 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
     if (!fs_mkdirs(r->workHd.c()) || !fs_mkdirs(r->workOut.c()) || !fs_mkdirs(r->workTmp.c())) {
         fail(r, "The remaster's work folder couldn't be made.");
     }
+    if (!packed) wipe_dir(r->workPack.c());   // parts of a pack that was never finished: made again
     set_phase(r, RM_SCANNING);
     if (!r->stop && !r->game.open(o.gameDir.c(), o.lang.c(), err)) fail(r, err.c());
     ScanStats st;
@@ -1772,6 +1849,7 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
             if (h) r->workers.push(h);
         }
         if (!r->work || !r->workers.n) fail(r, "Could not start the texture workers.");
+        r->tWork = sys_time();
         set_phase(r, RM_WORKING);
         for (int j = 0; j < p.jobs.n; j++) {
             Job& job = p.jobs[j];
@@ -1782,13 +1860,7 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
         }
         // Real-ESRGAN on the graphics card while the workers build what is ready
         if (batches.n && !r->stop) {
-            r->jobObject = CreateJobObjectW(0, 0);
-            if (r->jobObject) {
-                JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
-                memset(&li, 0, sizeof(li));
-                li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                SetInformationJobObject(r->jobObject, JobObjectExtendedLimitInformation, &li, sizeof(li));
-            }
+            r->jobObject = kill_on_close_job();
             float mpBefore = 0;
             bool okRun = prepare_batch(r, batches[0]) && start_esrgan(r, batches[0]);
             for (int b = 0; okRun && b < batches.n && !r->stop; b++) {
@@ -1833,9 +1905,10 @@ static DWORD WINAPI remaster_main(LPVOID arg) {
         set_phase(r, RM_PACKING);
         Vec<Str> packs;
         if (make_packs(r, packs)) {
-            write_ini(r, true, &packs);
-            wipe_dir(r->workOut.c());
-            wipe_dir(r->workHd.c());
+            if (write_ini(r, true, &packs)) {   // else a later Carry on still needs them
+                wipe_dir(r->workOut.c());
+                wipe_dir(r->workHd.c());
+            }
             EnterCriticalSection(&r->cs);
             r->st.packs = packs;
             LeaveCriticalSection(&r->cs);
@@ -1918,6 +1991,8 @@ bool remaster_saved(const char* workDir, RemasterSaved& out) {
     if (out.preset < 0) return false;
     out.style = rt_clamp(ini.get_int("run", "style"), 0, (int)RM_STRONG);
     out.ai = ini.get_bool("run", "ai", true);
+    out.game = ini.get("run", "game");
+    out.lang = ini.get("run", "lang");
     rm_read_exclusions(ini, out.excluded);
     out.scale = ini.get_int("run", "scale", 2);
     out.maxSize = ini.get_int("run", "max", 2048);
@@ -2195,6 +2270,16 @@ static bool browse_ai(RmBrowser* b, const Job& job) {
         batch.mp += mp_of(src.w, src.h);
     }
     if (!batch.items.n) return true;
+    if (!r->jobObject) r->jobObject = kill_on_close_job();
+    Vec<Str> old;   // folders of a launcher that ended during a preview
+    Str mine = Str::fmt("preview-%u-", GetCurrentProcessId());
+    if (fs_list(r->o.workDir.c(), old, true))
+        for (int i = 0; i < old.n; i++) {
+            if (!old[i].starts_with("preview-") || old[i].starts_with(mine.c())) continue;
+            Str dir = path_join(r->o.workDir.c(), old[i].c());
+            wipe_dir(dir.c());
+            RemoveDirectoryW(WBuf(dir));
+        }
     static volatile LONG serial = 0;
     Str temp = path_join(r->o.workDir.c(), Str::fmt("preview-%u-%u", GetCurrentProcessId(),
                          (unsigned)InterlockedIncrement(&serial)).c());
@@ -2317,6 +2402,7 @@ void rm_close(RmBrowser* b) {
         WaitForSingleObject(b->r.thread, INFINITE);
         CloseHandle(b->r.thread);
     }
+    if (b->r.jobObject) CloseHandle(b->r.jobObject);
     DeleteCriticalSection(&b->r.cs);
     delete b;
 }

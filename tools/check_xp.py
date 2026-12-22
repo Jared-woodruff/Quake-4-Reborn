@@ -10,7 +10,8 @@ message, when:
   * it imports a DLL that XP does not have (api-ms-win-*, the VC++ runtime
     DLLs, dwmapi, ...);
   * its load-config directory has a size the XP loader does not accept;
-  * its manifest is malformed, or uses the asm.v3 trustInfo namespace.
+  * its manifest is malformed, asks for an assembly XP lacks, or uses the
+    asm.v3 trustInfo namespace.
 
 Functions that only exist on newer Windows must be loaded at run time with
 sys_fn() (GetProcAddress), so they never appear in the import table.
@@ -20,8 +21,10 @@ checked against XP SP3's DLLs. A new import fails the check until it has
 been verified and added.
 
 It also disassembles the exe (dumpbin, from the MSVC tools that build.cmd
-puts on PATH) and fails on any SSE2-or-later instruction: the build targets
-/arch:SSE so Athlon XP / Pentium III machines can run it.
+puts on PATH) and fails on any instruction newer than SSE1: the build targets
+/arch:SSE so Athlon XP / Pentium III machines can run it, but intrinsics such
+as __popcnt or _mm_mfence compile whatever /arch says. Without dumpbin that
+part is skipped, and the last line says so.
 
 Usage:
     python tools/check_xp.py build/Quake4Reborn.exe
@@ -29,8 +32,13 @@ Usage:
 
 Plain Python 3, no packages needed. Exit code 0 = OK, 1 = problems found.
 """
+import os
+import re
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 import xml.dom.minidom
 
 # ---------------------------------------------------------------------------
@@ -45,7 +53,7 @@ ALLOWED = {
     "kernel32.dll": _names("""
         CloseHandle CopyFileW CreateDirectoryW CreateEventW CreateFileW CreateMutexW
         CreateFileMappingW MapViewOfFile FlushViewOfFile UnmapViewOfFile
-        FileTimeToLocalFileTime FileTimeToSystemTime
+        FileTimeToSystemTime SystemTimeToTzSpecificLocalTime GetSystemTimeAsFileTime
         CreateProcessW CreateThread CreateToolhelp32Snapshot DeleteFileW ExitProcess
         ExpandEnvironmentStringsW FindClose FindFirstFileW FindNextFileW FindResourceW
         FlushFileBuffers FormatMessageW GetCommandLineW GetCurrentProcess GetDriveTypeW
@@ -55,7 +63,7 @@ ALLOWED = {
         GetSystemInfo GetTickCount GetVersionExW GlobalAlloc GlobalFree GlobalLock GlobalMemoryStatusEx GlobalUnlock
         HeapAlloc HeapFree HeapReAlloc LoadLibraryW LoadResource LocalFree LockResource
         MoveFileExW MultiByteToWideChar OutputDebugStringA Process32FirstW Process32NextW
-        QueryPerformanceCounter QueryPerformanceFrequency ReadFile SetEnvironmentVariableW
+        QueryPerformanceCounter QueryPerformanceFrequency ReadFile ReleaseMutex SetEnvironmentVariableW
         SetErrorMode SetEvent SetFileAttributesW SetFilePointer SetThreadPriority
         SizeofResource WaitForSingleObject WideCharToMultiByte WriteFile lstrcmpiW
         Sleep GetCurrentProcessId GetCurrentThreadId OpenProcess TerminateProcess ResetEvent
@@ -78,11 +86,12 @@ ALLOWED = {
         SetCapture SetCursor SetForegroundWindow SetWindowLongW SetWindowPos ShowWindow
         SystemParametersInfoW TrackMouseEvent TranslateMessage UpdateWindow
         InvalidateRect GetCursorPos ClientToScreen SetTimer KillTimer EmptyClipboard
+        GetKeyboardLayout MapVirtualKeyExA OffsetRect GetDoubleClickTime GetMessageTime
         SetClipboardData SetWindowTextW GetForegroundWindow
     """),
     "gdi32.dll": _names("""
         AddFontMemResourceEx BitBlt ChoosePixelFormat CreateCompatibleDC CreateDIBSection
-        CreateFontW DeleteObject GetDeviceCaps GetGlyphOutlineW GetTextExtentPoint32W
+        CreateFontW DeleteObject GetDeviceCaps GetGlyphIndicesW GetGlyphOutlineW GetTextExtentPoint32W
         GetTextMetricsW SelectObject SetPixelFormat RemoveFontMemResourceEx StretchDIBits
         DeleteDC SwapBuffers
     """),
@@ -175,10 +184,20 @@ SSE1_XMM = set("""
 """.split())
 SSE1_CMP_PREFIX = ("cmp",)   # cmpeqss, cmpltps, cmpnless ...: the ps/ss forms are SSE1
 
+# Newer instructions that need no xmm register. Everything on ymm and zmm, and
+# every other mnemonic that starts with v, is AVX.
+LATER = set("""
+    paddq psubq pmuludq movnti mfence lfence clflush clflushopt clwb fisttp monitor mwait
+    pabsb pabsw pabsd palignr phaddw phaddd phaddsw phsubw phsubd phsubsw pmaddubsw pmulhrsw
+    pshufb psignb psignw psignd popcnt lzcnt tzcnt crc32 movbe andn bextr blsi blsmsk blsr bzhi
+    mulx pdep pext rorx sarx shlx shrx adcx adox rdtscp rdrand rdseed xgetbv xsetbv xsave xrstor
+    aesenc aesdec pclmulqdq prefetchw prefetchwt1
+""".split())
+
 # DLLs that do not exist on XP at all.
 BAD_DLL_PREFIXES = ("api-ms-win-", "ext-ms-win-", "vcruntime", "msvcp", "ucrtbase",
-                    "msvcr", "concrt", "dwmapi", "shcore", "uxtheme", "d2d1", "dwrite",
-                    "d3d11", "dxgi", "bcrypt", "ncrypt", "propsys", "powrprof")
+                    "msvcr1", "msvcr7", "msvcr8", "msvcr9", "concrt", "dwmapi", "shcore",
+                    "d2d1", "dwrite", "d3d11", "dxgi", "bcrypt", "ncrypt", "propsys")
 
 # ---------------------------------------------------------------------------
 class PE:
@@ -268,61 +287,101 @@ class PE:
         return out
 
     def resources(self, want_type):
-        """Raw bytes of every resource of the given integer type."""
+        """[(id, bytes), ...] of every resource of the given integer type."""
         base, size = self.dirs[2]
         if not base:
             return []
         found = []
 
-        def walk(dir_off, level, type_ok):
+        def walk(dir_off, level, name):
             nnamed, nid = struct.unpack_from("<HH", self.d, self.off(base + dir_off) + 12)
             for i in range(nnamed + nid):
                 ident, target = struct.unpack_from("<II", self.d, self.off(base + dir_off) + 16 + 8 * i)
-                ok = type_ok
-                if level == 0:
-                    ok = not (ident & 0x80000000) and ident == want_type
-                    if not ok:
-                        continue
+                if level == 0 and ident != want_type:
+                    continue
                 if target & 0x80000000:
-                    walk(target & 0x7FFFFFFF, level + 1, ok)
-                elif ok:
+                    walk(target & 0x7FFFFFFF, level + 1, ident if level == 1 else name)
+                else:
                     drva, dsize = struct.unpack_from("<II", self.d, self.off(base + target))
                     o = self.off(drva)
-                    found.append(self.d[o:o + dsize])
+                    found.append((name, self.d[o:o + dsize]))
 
-        walk(0, 0, False)
+        walk(0, 0, None)
         return found
 
 
-def check_instructions(path, problems, notes):
-    """Disassemble with dumpbin (from the MSVC tools) and reject SSE2+ instructions."""
-    import shutil
-    import subprocess
+def newer_instruction(line):
+    """The mnemonic if this line of a disassembly needs more than SSE1, else None."""
+    m = re.match(r"\s*[0-9A-F]{8}: ([a-z]\w*)", line)
+    if not m:
+        return None                      # labels, and data shown as hex bytes
+    ins = m.group(1)
+    if ins in LATER or "ymm" in line or "zmm" in line or (ins[0] == "v" and ins not in ("verr", "verw")):
+        return ins
+    if "xmm" in line and ins not in SSE1_XMM and not (ins.startswith(SSE1_CMP_PREFIX) and ins.endswith(("ps", "ss"))):
+        return ins
+    return None
+
+
+def check_instructions(pe, problems, notes):
+    """Disassemble with dumpbin (from the MSVC tools) and reject anything newer than SSE1.
+    Returns False when that wasn't possible."""
     dumpbin = shutil.which("dumpbin")
     if not dumpbin:
-        notes.append("dumpbin not on PATH: instruction-set check skipped (run from build.cmd)")
+        notes.append("dumpbin not on PATH: instruction set not checked (build.cmd checks it)")
+        return False
+    # A copy without its debug directory: dumpbin would look every address up in
+    # the PDB, which takes half a minute.
+    exe = bytearray(pe.d)
+    struct.pack_into("<II", exe, pe.opt + 96 + 8 * 6, 0, 0)
+    with tempfile.TemporaryDirectory(prefix="q4r_xp_", ignore_cleanup_errors=True) as tmp:
+        copy = os.path.join(tmp, "check.exe")
+        with open(copy, "wb") as f:
+            f.write(exe)
+        run = subprocess.run([dumpbin, "/nologo", "/disasm:nobytes", copy],
+                             capture_output=True, text=True, errors="replace")
+    count, bad = 0, {}
+    for line in run.stdout.splitlines():
+        if re.match(r"\s*[0-9A-F]{8}: [a-z]", line):
+            count += 1
+            ins = newer_instruction(line)
+            if ins:
+                bad.setdefault(ins, line.strip())
+    if run.returncode or not count:
+        problems.append("dumpbin could not disassemble the exe (exit code %d): %s"
+                        % (run.returncode, (run.stdout + run.stderr).strip()[-200:]))
+        return False
+    notes.append("%d instructions%s" % (count, "" if bad else ", none newer than SSE1"))
+    for ins, example in sorted(bad.items()):
+        problems.append("instruction %s needs a newer CPU than an Athlon XP, e.g. %s" % (ins, example))
+    return True
+
+
+def check_manifest(ident, text, problems):
+    """What XP's side-by-side loader (and today's) refuses to start."""
+    if ident != 1:
+        problems.append("manifest has resource id %s; Windows reads only id 1 from an exe" % ident)
+    try:
+        doc = xml.dom.minidom.parseString(text)
+    except Exception as e:  # noqa: BLE001 - any parse error is a problem
+        problems.append("manifest is not well-formed XML: %s" % e)
         return
-    out = subprocess.run([dumpbin, "/nologo", "/disasm:nobytes", path],
-                         capture_output=True, text=True, errors="replace").stdout
-    bad = {}
-    count = 0
-    for line in out.splitlines():
-        if "xmm" not in line:
-            continue
-        parts = line.split(":", 1)
-        if len(parts) < 2:
-            continue
-        ins = parts[1].split()
-        if not ins:
-            continue
-        mnem = ins[0].lower()
-        count += 1
-        ok = mnem in SSE1_XMM or (mnem.startswith(SSE1_CMP_PREFIX) and mnem.endswith(("ps", "ss")))
-        if not ok:
-            bad.setdefault(mnem, line.strip())
-    notes.append("%d SSE instructions, all SSE1" % count if not bad else "%d SSE instructions" % count)
-    for mnem, example in sorted(bad.items()):
-        problems.append("SSE2+ instruction %s (needs a newer CPU than an Athlon XP), e.g. %s" % (mnem, example))
+    for el in doc.getElementsByTagNameNS("*", "assemblyIdentity"):
+        name, version = el.getAttribute("name"), el.getAttribute("version")
+        if not re.fullmatch(r"\d{1,5}(\.\d{1,5}){3}", version):
+            problems.append('manifest: %s has version "%s"; it takes four numbers, such as 1.5.0.0' % (name, version))
+        if el.getAttribute("processorArchitecture").lower() != "x86":
+            problems.append('manifest: %s is for "%s", not x86' % (name, el.getAttribute("processorArchitecture")))
+        if el.parentNode.localName == "dependentAssembly" and \
+                (name != "Microsoft.Windows.Common-Controls" or version != "6.0.0.0"):
+            problems.append("manifest asks for %s %s, which XP does not have" % (name, version))
+    for el in doc.getElementsByTagNameNS("*", "requestedExecutionLevel"):
+        if el.getAttribute("level") not in ("asInvoker", "highestAvailable", "requireAdministrator"):
+            problems.append('manifest: "%s" is no execution level' % el.getAttribute("level"))
+    # XP before SP3 can restart the PC over a trustInfo in the asm.v3 namespace
+    for el in doc.getElementsByTagNameNS("*", "trustInfo"):
+        if el.namespaceURI == "urn:schemas-microsoft-com:asm.v3":
+            problems.append("manifest trustInfo uses asm.v3; use urn:schemas-microsoft-com:asm.v2 for XP")
 
 
 def main(argv):
@@ -360,7 +419,7 @@ def main(argv):
     # This build has none (no CRT), so this only matters if one is added later.
     lc_rva, lc_size = pe.dirs[10]
     if lc_rva and lc_size != 64:
-        notes.append("load-config directory is %d bytes; XP expects 64 for x86 - test on XP" % lc_size)
+        problems.append("load-config directory is %d bytes; XP takes only 64 for x86" % lc_size)
     notes.append("load config: %s" % ("%d bytes" % lc_size if lc_rva else "none"))
 
     # ---- TLS callbacks run before the entry point; fine on XP for an exe, but note them
@@ -385,22 +444,14 @@ def main(argv):
             elif fn not in allowed:
                 problems.append("%s!%s is not in the XP allowlist: check that XP SP3 exports it, then add it" % (dll, fn))
 
-    # ---- manifest: XP's side-by-side loader rejects a manifest that is not well-formed XML
+    # ---- manifest
     manifests = pe.resources(24)
     if not manifests:
         notes.append("no manifest (no visual styles, no DPI awareness)")
-    for m in manifests:
-        try:
-            doc = xml.dom.minidom.parseString(m)
-        except Exception as e:  # noqa: BLE001 - any parse error is a problem
-            problems.append("manifest is not well-formed XML: %s" % e)
-            continue
-        # XP before SP3 fails to start an exe whose trustInfo uses the asm.v3 namespace
-        for el in doc.getElementsByTagNameNS("*", "trustInfo"):
-            if el.namespaceURI == "urn:schemas-microsoft-com:asm.v3":
-                problems.append("manifest trustInfo uses asm.v3; use urn:schemas-microsoft-com:asm.v2 for XP")
+    for ident, text in manifests:
+        check_manifest(ident, text, problems)
 
-    check_instructions(path, problems, notes)
+    checked = check_instructions(pe, problems, notes)
 
     nfun = sum(len(f) for _, f in imports + delay)
     print("check_xp: %s" % path)
@@ -413,7 +464,8 @@ def main(argv):
     if problems:
         print("check_xp: FAILED (%d problem%s)" % (len(problems), "" if len(problems) == 1 else "s"))
         return 1
-    print("check_xp: OK - loads on Windows XP SP3 and newer")
+    print("check_xp: OK - loads on Windows XP SP3 and newer" if checked else
+          "check_xp: OK as far as checked, but NOT the instruction set (run build.cmd for that)")
     return 0
 
 

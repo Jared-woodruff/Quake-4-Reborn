@@ -43,8 +43,9 @@ It also sets `image_useCompression`, `image_useNormalCompression`,
 `image_lodbias`, `g_brassTime`, `bse_scale`, `r_skipNewAmbient`, `g_decals`,
 `g_projectileLights`, `com_purgeAll` and `s_maxSoundsPerShader`. So touching
 Video Quality silently drops a widescreen resolution back to 4:3 and turns
-anti-aliasing off. The launcher reports these as "reset by the in-game Video
-Quality option" after a session and offers to restore them.
+anti-aliasing off. The session report recognises that pattern ("The in-game
+Video Quality option resets resolution and anti-aliasing.") and proposes to
+restore those settings.
 
 ### 2. Modern video cards are mistaken for tiny ones
 
@@ -56,11 +57,13 @@ machine-spec code then turns on `image_downSize` and lowers the
 `image_downSize*Limit` cvars, which makes textures blurry.
 
 Detection (`setMachineSpec`, "detects system capabilities and sets
-com_machineSpec") runs when `config.spec` is missing. The launcher writes an
-empty `config.spec` when it applies settings, so detection never runs, and it
-keeps `image_downSize 0` in the profile. `com_videoRam` ("holds the last
-amount of detected video ram") only matters when detection runs, so the
-launcher does not manage it.
+com_machineSpec") runs when `config.spec` is missing. When it is, the launcher
+writes an empty one as it applies settings, so detection never runs. The
+profile keeps `image_downSize 0`, unless the player picks the Low preset or
+Low textures, which switch it on for old cards. `com_videoRam` ("holds the
+last amount of detected video ram") only matters when detection runs. It is an
+advanced setting on the Graphics page, *Video Memory Hint (MB)*, with no
+recommendation.
 
 ### 3. `g_fov` is not archived
 
@@ -73,9 +76,11 @@ of view at every restart. Settings with the `SF_NOARCHIVE` flag
 1. `profile.cfg` in the launcher's data folder is the source of truth.
 2. Before every launch, `q4_apply` (`src/game/q4profile.cpp`) merges the
    profile into `Quake4Config.cfg`: managed cvars and binds are replaced,
-   everything else in the file is kept. A dated backup is made first (the
-   very first config is also kept as `Quake4Config-original.cfg`), a
-   snapshot of the result is stored, and `config.spec` is created.
+   everything else in the file is kept. A dated backup comes first, unless the
+   file is still what the launcher wrote or what the newest backup holds. The
+   last 30 are kept, and the very first config stays for good as
+   `Quake4Config-original.cfg`. Then a snapshot of the result is stored, and
+   `config.spec` is created if it is missing.
 3. The game starts with `+set` arguments for the settings flagged
    `SF_CMDLINE` or `SF_NOARCHIVE` (video mode, custom size, aspect ratio,
    fullscreen, refresh rate, MSAA, field of view), plus `r_skipDownsize 1`
@@ -88,7 +93,9 @@ of view at every restart. Settings with the `SF_NOARCHIVE` flag
    off removes both lines again.
 5. After the game exits, its config is compared with the snapshot. Changes
    are handled by the "After you play" policy: ask (session report), restore
-   or keep.
+   or keep. The same check runs after a game that was started without the
+   launcher, at once when the launcher is open and otherwise at its next
+   start.
 
 A mod started from the Mods page gets the same, in its own config (see
 "Mods (`fs_game`)").
@@ -355,8 +362,11 @@ install folder itself, but on a scratch base folder:
 - To try a mod, put its folder next to `q4base` in the scratch base, add
   `+set fs_game <folder>`, and give the mod's save folder its own empty
   `config.spec` too.
-- Only `+set` works on the command line (`+exec`, `+map` and `+quit` are
-  ignored), and it is applied after the configs. Commands go in an
+- Only `+set` works on the command line of such a base, and it is applied
+  after the configs. `+exec`, `+map` and `+quit` are ignored because the base
+  has no `quake4key`: id Tech 4 drops start-up commands without a valid key
+  (`idCommonLocal::Init` in the Doom 3 source). An installed game has its key,
+  which is what *Continue campaign* (`+loadGame`) counts on. Commands go in an
   `autoexec.cfg` in the scratch base, with `wait` between them. It runs
   before the game has started up (`map` is still an unknown command then),
   so it starts with a `wait` too, e.g. `wait 30`, `map game/airdefense2`,
@@ -482,6 +492,22 @@ install folder itself, but on a scratch base folder:
   `crosshair_q3_*` ones are 64x64 white with the shape in alpha, the weapon
   ones 32x32). The in-game picker runs `chooseCrosshair`; the launcher sets
   `g_crosshairCustom 1` and `g_crosshairCustomFile`.
-- **Background art.** The launcher shows the 12 loading screens from
-  `pak001.pk4` (`gfx/guis/loadscreens/*.tga`, 512x512 images of 4:3 art),
-  decoded at run time from the user's own install.
+- **Safe mode is saved.** When the game can't open its window it falls back
+  to `r_mode 3` without anti-aliasing, with refresh rate and aspect ratio 0,
+  and writes that to its config at exit. The session report recognises the
+  pattern and proposes to restore all four.
+- **Refresh rates.** `r_displayRefresh` takes 0 to 200 (the range in the
+  Doom 3 source), so the launcher doesn't offer rates above 200 Hz. 0 leaves
+  the choice to Windows.
+- **Key names.** The game names letters and digits by their virtual key and
+  other keys by the character they type without Shift, so the names follow
+  the player's keyboard layout. The key left of 1 always opens the console. A
+  one-character name is case-sensitive: `bind "F"` doesn't bind the F key,
+  which the game calls `f`.
+- **Save names.** The game turns spaces and punctuation in a save's file name
+  into `_` (`ScrubSaveGameFileName` in the Doom 3 source). The launcher
+  names its copies the same way, or the game couldn't load them.
+- **Background art.** Behind the settings pages the launcher shows the 12
+  loading screens from `pak001.pk4` (`gfx/guis/loadscreens/*.tga`, 512x512
+  images of 4:3 art), decoded at run time from the user's own install. Home
+  and the first run use the launcher's own [illustrations](../assets/ART.md).

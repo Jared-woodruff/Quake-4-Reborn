@@ -196,7 +196,7 @@ static Str replace_all(const Str& s, const Str& from, const Str& to) {
     if (from.empty()) return s;
     Str out;
     int i = 0;
-    for (int k; (k = s.find(from.c(), i)) >= 0; i = k + from.n) {
+    for (int k; out.n < (1 << 20) && (k = s.find(from.c(), i)) >= 0; i = k + from.n) {   // no template's text comes near 1 MB
         out.append(s.c() + i, k - i);
         out += to;
     }
@@ -215,7 +215,11 @@ static bool expand(MtrScan& ms, const Tok& name, const Vec<Str>& args, Str& out)
     for (int i = 0; i < g.params.n && i < args.n; i++) order.push(i);
     vec_sort(order, [&](int a, int b) { return g.params[a].n > g.params[b].n; });
     out = g.body;
-    for (int i = 0; i < order.n; i++) out = replace_all(out, g.params[order[i]], args[order[i]]);
+    for (int i = 0; i <= order.n; i++) {
+        ms.work += out.n + 256;
+        if (ms.work > (1 << 30)) return false;   // a file made to nest templates without end, or nearly
+        if (i < order.n) out = replace_all(out, g.params[order[i]], args[order[i]]);
+    }
     ms.expanded++;
     return true;
 }
@@ -229,9 +233,9 @@ void MtrScan::add_guides(const char* text, int len) {
         Str name = tok_str(t[i + 1]).lower();
         int j = i + 3;
         for (; j < t.n && !tok_ch(t[j], ')'); j++)
-            if (!tok_ch(t[j], ',')) g.params.push(tok_str(t[j]));
+            if (!tok_ch(t[j], ',') && g.params.n < 64) g.params.push(tok_str(t[j]));
         j++;
-        if (j >= t.n || !tok_ch(t[j], '{')) continue;
+        if (j >= t.n || !tok_ch(t[j], '{')) { i = j - 1; continue; }   // no template: go on after it, not inside it
         int e = block_end(t, j);
         const char* from = t[j].p + 1;
         const char* to = e - 1 > j && tok_ch(t[e - 1], '}') ? t[e - 1].p : text + len;

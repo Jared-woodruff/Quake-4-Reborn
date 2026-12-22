@@ -4,6 +4,10 @@
 // without touching the game: the config is only read, and everything else
 // happens in a fake install under <dir>. Results go to <dir>\selftest.log;
 // the exit code is the number of failed checks.
+//
+// After the basics come groups that need nothing from each other: --only
+// packs,remaster runs just those, so they can also run side by side, each run
+// in a folder of its own.
 #include "app/app.h"
 #include "app/tools.h"
 #include "app/hub.h"
@@ -255,7 +259,31 @@ static void pack_checks(const Str& root, const Q4Install& in, Profile& p) {
         bool done = pack_finish_add(lib, path_join(root.c(), "missing.part").c(), gone, true, 0, err);
         int gi2 = pack_index(lib, "good");
         check(!done && gi2 >= 0 && lib.packs[gi2].path == before && fs_exists(before.c()) && lib.packs[gi2].enabled &&
-              !fs_exists((before + ".old").c()), "a replacement that fails keeps the old pack", err.c());
+              !fs_exists((before + ".old").c()) && !fs_exists((before + PACK_REPLACING).c()),
+              "a replacement that fails keeps the old pack", err.c());
+    }
+    {   // a crash during a replacement, with older copies of the pack (1.2) still in the folder
+        auto version = [&]() { int i = pack_index(lib, "good"); return i >= 0 ? lib.packs[i].version : Str("no pack"); };
+        Str cur = path_join(lib.onDir.c(), "002_good.pk4"), other = path_join(lib.onDir.c(), "007_good.pk4.old");
+        Str kept = cur + ".old", cut = cur + PACK_REPLACING, got;
+        fs_copy(good.c(), kept.c(), true);
+        fs_copy(good.c(), other.c(), true);
+        fs_move(cur.c(), cut.c());                       // before the new copy moved in: back to the one in use
+        pack_scan(lib, true);
+        got = version();
+        bool back = got == "2.0" && fs_exists(cur.c()) && !fs_exists(cut.c());
+        fs_copy(good.c(), cut.c(), true);                // after it: the new copy stays, the replaced one is kept too
+        pack_scan(lib, true);
+        got += ", " + version();
+        bool stays = version() == "2.0" && lib.packs.n == 3 && !fs_exists(cut.c()) && fs_exists((kept + "2").c());
+        check(back && stays, "a crash while a pack is replaced brings back the one in use", got.c());
+        err.clear();
+        bool again = add_pack(lib, good2.c(), err);
+        check(again && version() == "2.0" && fs_exists(kept.c()) && fs_exists((kept + "2").c()) && fs_exists(other.c()) &&
+              !fs_exists((kept + "3").c()) && !fs_exists(cut.c()), "replacing a pack leaves the copies you kept alone", err.c());
+        fs_delete(kept.c());
+        fs_delete((kept + "2").c());
+        fs_delete(other.c());
     }
 
     // removing
@@ -285,7 +313,8 @@ static void pack_checks(const Str& root, const Q4Install& in, Profile& p) {
         fs_copy(good.c(), odd.c(), true);
         bool needs = !path_ansi_safe(path_file(odd.c()).c());   // no ANSI code page has emoji, but UTF-8 has all
         pack_scan(lib, true);
-        int oi = pack_index(lib, needs ? "Texture__Pack" : "Texture\xF0\x9F\x98\x80 Pack");
+        int oi = needs ? -1 : pack_index(lib, "Texture\xF0\x9F\x98\x80 Pack");
+        for (int i = 0; needs && i < lib.packs.n; i++) if (lib.packs[i].id.starts_with("Texture__Pack_")) oi = i;   // and a hash of the full name
         check(oi >= 0 && lib.packs[oi].enabled && lib.packs[oi].problem.empty() && path_ansi_safe(lib.packs[oi].file.c()),
               "a pack whose name Quake 4 can't open is renamed",
               oi >= 0 ? lib.packs[oi].file.c() : "missing");
@@ -309,7 +338,7 @@ static void pack_checks(const Str& root, const Q4Install& in, Profile& p) {
           Str::fmt("top %d of %d packs", top, lib.packs.n).c());
 
     // names and text
-    check(pack_make_id("C:\\x\\012_foo.pk4") == "foo" && pack_make_id("D:\\\xC3\x9C ber.zip") == "__ber", "pack names from file names",
+    check(pack_make_id("C:\\x\\012_foo.pk4") == "foo" && pack_make_id("D:\\\xC3\x9C ber.zip").starts_with("__ber_"), "pack names from file names",
           pack_make_id("D:\\\xC3\x9C ber.zip").c());
     check(pack_size_text(3u << 20) == "3 MB" && pack_size_text((u64)1536 << 20) == "1.5 GB" && pack_size_text(100) == "1 KB",
           "pack sizes", pack_size_text((u64)1536 << 20).c());
@@ -1325,13 +1354,18 @@ static void studio_checks(const Str& root, const Q4Install& in, const char* aiDi
     check(!fs_dir_exists(o.workDir.c()),"a cancelled preview leaves no work files");
 }
 
-static void remaster_checks(const Str& root, const Q4Install& in) {
-    say("---- texture remaster (Real-ESRGAN not used)");
+static RemasterOptions weapons_remaster(const Str& root, const Q4Install& in) {
     RemasterOptions o;
     o.gameDir = in.dir;
     o.lang = "english";
     o.workDir = path_join(root.c(), "remaster");
     o.preset = RM_WEAPONS;
+    return o;
+}
+
+static void remaster_plan_checks(const Str& root, const Q4Install& in) {
+    say("---- texture remaster: what it finds in the game");
+    RemasterOptions o = weapons_remaster(root, in);
     RemasterPlanInfo pi;
     Str err, planWeapons;
     bool plannedWeapons = remaster_plan(o, pi, err, &planWeapons);
@@ -1416,7 +1450,12 @@ static void remaster_checks(const Str& root, const Q4Install& in) {
     Str report;
     int bad = remaster_verify(o, 30, report);
     check(bad == 0, "rebuilt at the game's own size, they match the game's files", bad ? report.c() : "30 checked");
+}
 
+static void remaster_checks(const Str& root, const Q4Install& in) {
+    say("---- texture remaster (Real-ESRGAN not used)");
+    RemasterOptions o = weapons_remaster(root, in);
+    Str err;
     // a small run from start to pack, stopped once on the way and carried on; packs of
     // 4 MB, so it's split into several
     o.include = "models/weapons/blaster/*;models/weapons/grenadelauncher/*";
@@ -1741,7 +1780,7 @@ int badge_cli_main(const char* dir) {
 }
 
 // --remaster <work dir> [--preset key] [--include globs] [--esrgan exe] [--rscale 2|4] [--rmax n]
-//                       [--workers n] [--plan] [--verify n]
+//                       [--finish classic|refined|strong] [--workers n] [--plan] [--verify n]
 // Runs the texture remaster headless against the first Quake 4 install found
 // (only read), for testing. The log is <work dir>\remaster-cli.log.
 int remaster_cli_main(const Vec<Str>& args) {
@@ -1753,7 +1792,7 @@ int remaster_cli_main(const Vec<Str>& args) {
         const Str& a = args[i];
         bool more = i + 1 < args.n;
         if (a.ieq("--remaster") && more) work = args[++i];
-        else if (a.ieq("--preset") && more) o.preset = rt_max(0, rm_preset_find(args[++i].c()));
+        else if (a.ieq("--preset") && more) { if ((o.preset = rm_preset_find(args[++i].c())) < 0) return 100; }
         else if (a.ieq("--include") && more) o.include = args[++i];
         else if (a.ieq("--esrgan") && more) o.esrganExe = args[++i];
         else if (a.ieq("--finish") && more) {
@@ -1888,6 +1927,17 @@ static void recovery_checks(const Q4Install& in) {
     o.game = "..";
     check(!q4_apply(in, p, o).ok && fs_read_text(cfg.c(), data) && data == before,
           "a mod name must be a single folder");
+    // what a virus scanner does with a file that was just written
+    Str busy = path_join(paths.dir.c(), "busy.txt");
+    fs_write_text(busy.c(), "old");
+    HANDLE scan = CreateFileW(WBuf(busy), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    HANDLE closer = CreateThread(0, 0, [](LPVOID h) -> DWORD { Sleep(60); CloseHandle((HANDLE)h); return 0; }, scan, 0, 0);
+    bool wrote = fs_write_text(busy.c(), "new");
+    if (closer) { WaitForSingleObject(closer, INFINITE); CloseHandle(closer); }
+    check(scan != INVALID_HANDLE_VALUE && wrote && fs_read_text(busy.c(), data) && data == "new", "a file another program has open for a moment is still written");
+    Str why = sys_error_text(ERROR_BAD_EXE_FORMAT, "Quake4.exe");
+    check(why.find("%1") < 0 && why.len() > 12, "Windows' error texts name the file", why.c());
+    fs_delete(busy.c());
     Str probe = path_join(paths.dir.c(), ".q4r-write-test");
     if (!fs_exists(probe.c())) {
         fs_write_text(probe.c(), "keep");
@@ -2291,6 +2341,12 @@ static void hub_checks(const Str& root, const Q4Install& game) {
     Vec<Release> feed;
     releases(json, feed);
     check(feed.n == 1 && feed[0].hash == digest, "engine feed requires the exact release and its digest");
+    Str early = json.sub(0, 23) + "\"prerelease\": true," + json.sub(23);
+    Str stable = json.sub(0, 23) + "\"prerelease\":false," + json.sub(23);
+    releases(early, feed);
+    int testing = feed.n;
+    releases(stable, feed);
+    check(!testing && feed.n == 1, "releases marked as early are not offered");
     json.p[json.find("github.com")] = 'x';
     releases(json, feed);
     check(!feed.n, "engine feed rejects alternate hosts");
@@ -2467,10 +2523,769 @@ static void hub_checks(const Str& root, const Q4Install& game) {
     check(!hub::complete(group), "an incomplete collection cannot be reused by the wizard");
     app.oq = oq;
     app.packs = packs;
+
+    // ---- a play profile, loaded for real and taken back in one step
+    {
+        bool wasHeadless = app.headless;
+        Ini wasIni = app.ini;
+        Q4Install wasInst = app.inst;
+        Profile wasProfile = app.profile;
+        app.headless = false;                    // it writes to the made-up game and the test's data folder
+        app.inst = game;
+        app.modal = MODAL_NONE;
+        app.oq.active = false;
+        app_packs_refresh();
+        app.profile.set("g_fov", "91");
+        app.profile.set("sensitivity", "7");
+        app.profile.set("ui_name", "Sender");
+        app_save_now();
+        history_reset();
+        history_frame();
+        hub::h.mod = Str();
+        hub::h.tab = hub::PROFILES;
+        hub::h.name = "Wide";
+        app.profile.set("g_fov", "110");
+        hub::profileSave(true);                  // for a friend
+        Str sent = join(hub::location("Exports"), "Wide.q4r");
+        Ini shared;
+        SavedPreset theirs;
+        bool ownLeftOut = shared.load(sent.c()) && hub::profileRead(shared, theirs, chosen, engine, order, err) &&
+                          !theirs.setup.profile.get("ui_name") && !theirs.setup.profile.get("sensitivity") &&
+                          !theirs.setup.profile.get("r_customWidth") && theirs.setup.profile.ivalue("g_fov") == 110;
+        check(ownLeftOut, "a profile made to share leaves out the name, mouse and resolution", err.c());
+        fs_mkdirs(hub::location("PlayProfiles").c());
+        fs_copy(sent.c(), join(hub::location("PlayProfiles"), "Wide.q4r").c(), true);
+        app.profile.set("g_fov", "91");
+        app.profile.set("sensitivity", "3");
+        app.profile.set("ui_name", "Friend");
+        app_save_now();
+        history_reset();
+        history_frame();
+        Vec<Str> packsBefore;
+        for (const auto& p : app.packs.packs) packsBefore.push(Str(p.enabled ? "1" : "0") + p.id);
+        hub::refresh();
+        int at = -1;
+        for (int i = 0; i < hub::h.profiles.n; i++) if (hub::h.profiles[i] == "Wide") at = i;
+        Str note = at >= 0 && at < hub::h.profileNotes.n ? hub::h.profileNotes[at] : Str();
+        check(note.starts_with("Quake 4") && note.find("AA") > 0 && note.find("\xC3\x97") < 0,
+              "the list says what a profile holds, and a shared one names no resolution", note.c());
+        hub::h.selected = rt_max(0, at);
+        hub::profileLoad();
+        bool loaded = at >= 0 && app.profile.ivalue("g_fov") == 110 && app.profile.value("ui_name") == "Friend" &&
+                      app.profile.value("sensitivity") == "3" && hub::h.profiles[hub::h.selected] == "Wide";
+        check(loaded, "loading it keeps the player's own name and mouse, and the profile stays selected",
+              Str::fmt("%s, %s", app.profile.value("ui_name").c(), app.profile.value("g_fov").c()).c());
+        hub::setMod("OtherMod");                 // whatever happened since, Undo brings back all of it
+        history_step(-1);
+        bool same = packsBefore.n == app.packs.packs.n;
+        for (int i = 0; same && i < packsBefore.n; i++) same = packsBefore[i] == Str(app.packs.packs[i].enabled ? "1" : "0") + app.packs.packs[i].id;
+        check(app.profile.ivalue("g_fov") == 91 && hub_mod().empty() && !app.oq.active && same,
+              "Undo after loading a play profile brings back the settings, engine, mod and packs", hub_mod().c());
+        history_reset();
+        app.toasts.clear();
+        app.headless = wasHeadless;
+        app.ini = wasIni;
+        app.inst = wasInst;
+        app.profile = wasProfile;
+        app.profileDirty = false;
+        app.oq = oq;
+        app.packs = packs;
+    }
 }
 
-int selftest_main(const char* dir, const char* aiDir) {
+// ---------------------------------------------------------------- a made-up game for the remaster
+// One gentle slope as a height map, and files made to break the reader. Nothing
+// here comes from the game.
+static void remaster_sample_checks(const Str& root) {
+    say("---- texture remaster on made-up files");
+    Str dir = path_join(root.c(), "sample-game"), base = path_join(dir.c(), "q4base");
+    fs_mkdirs(base.c());
+    const int N = 64;
+    Image flat, slope;
+    flat.alloc(N, N);
+    slope.alloc(N, N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        flat.row(y)[x] = 0xFF8080FFu;
+        u32 g = 60 + rt_min(x, N - 1 - x);        // one level a pixel, up and down again
+        slope.row(y)[x] = 0xFF000000u | g << 16 | g << 8 | g;
+    }
+    Vec<Pk4File> v;
+    auto tga = [&](const char* name, const Image& im) { Pk4File& f = v.push(); f.name = name; tga_encode(im, false, f.data); };
+    tga("textures/n_local.tga", flat);
+    tga("textures/h.tga", slope);
+    tga("textures/a.tga", slope);
+    Vec<Image> one;
+    one.push(flat);
+    Pk4File& made = v.push();
+    made.name = "progimg/addnormals/textures/n_local_heightmap__textures_h_4.dds";
+    bool encoded = dds_encode(one, DDS_RXGB, made.data);
+    // a height map of a program, and more programs in one another than the stack holds
+    add_file(v, "progimg/heightmap/downsize/textures/a_1_4.dds", "x");
+    Str deep = "progimg/";
+    for (int i = 0; i < 6400; i++) deep += "makealpha/";
+    add_file(v, (deep + "textures/a.dds").c(), "x");
+    pk4_write_stored(path_join(base.c(), "pak001.pk4").c(), v);
+
+    RemasterOptions o;
+    o.gameDir = dir;
+    o.lang = "english";
+    o.workDir = path_join(root.c(), "sample-work");
+    o.include = "*";
+    o.scale = 4;
+    o.maxSize = rm_max_size(4);
+    o.workers = 2;
+    RemasterPlanInfo info;
+    Str err;
+    check(encoded && remaster_plan(o, info, err) && info.textures > 0, "image programs nested without end or misused in a pack are skipped",
+          err.empty() ? Str::fmt("%d textures", info.textures).c() : err.c());
+
+    o.include = "*n_local*";
+    Remaster* r = remaster_start(o);
+    double t0 = sys_time();
+    while (!remaster_finished(r) && sys_time() - t0 < 60) Sleep(5);
+    RemasterStatus st;
+    remaster_status(r, st);
+    remaster_free(r);
+    // the tilt across the rising half: the same everywhere, no steps between the grey levels
+    int lo = 255, hi = 0;
+    Pk4 pk;
+    Vec<u8> data;
+    Image big;
+    if (st.packs.n && pk.open(st.packs[0].c()) && pk.read(pk.find(made.name.c()), data) && dds_decode(data.d, data.n, big) && big.w == N * 4)
+        for (int x = big.w / 8; x < big.w * 3 / 8; x++) {
+            int nx = (big.row(big.h / 2)[x] >> 16) & 255;
+            lo = rt_min(lo, nx);
+            hi = rt_max(hi, nx);
+        }
+    check(st.phase == RM_DONE && hi - lo <= 4 && hi < 128 && lo > 118, "a gentle slope in a height map stays even when it is enlarged",
+          Str::fmt("%s, %d to %d", st.error.empty() ? "done" : st.error.c(), lo, hi).c());
+    pk.close();
+    remaster_discard(o.workDir.c());
+
+    // carrying on needs the folder the run was made from; its language goes with it
+    o.workers = 1;
+    r = remaster_start(o);
+    remaster_stop(r);
+    while (!remaster_finished(r)) Sleep(5);
+    remaster_free(r);
+    r = remaster_start(o);
+    while (!remaster_finished(r)) Sleep(5);
+    remaster_free(r);
+    RemasterSaved sv;
+    check(remaster_saved(o.workDir.c(), sv) && path_ieq(sv.game.c(), dir.c()) && sv.lang == "english",
+          "a remaster remembers its Quake 4 folder and language", sv.game.c());
+    remaster_discard(o.workDir.c());
+
+    // templates that use templates: a few hundred bytes that would unfold to gigabytes
+    Str bomb = "guide t0 ( a ) { a a a a a a a a a a a a }\n";
+    for (int i = 1; i < 8; i++) bomb += Str::fmt("guide t%d ( a ) { guide x t%d ( \"a a a a a a a a a a a a\" ) }\n", i, i - 1);
+    Str use = "guide textures/bomb t7 ( \"textures/a textures/a textures/a\" )\n", open;
+    for (int i = 0; i < 16000; i++) open += "guide a ( ";
+    t0 = sys_time();
+    MtrScan ms;
+    ms.add_guides(bomb.c(), bomb.len());
+    ms.add_guides(open.c(), open.len());
+    ms.add_materials(use.c(), use.len());
+    ms.finish();
+    double sec = sys_time() - t0;
+    check(sec < 8, "a template file made to unfold without end is given up on", Str::fmt("%.2f s", sec).c());
+}
+
+// ---------------------------------------------------------------- settings: import, change report, optimizer
+// Made-up installs with a small config each. The app's own state is put back at the end.
+static void settings_checks(const Str& root) {
+    say("---- settings: import, the change report and the optimizer");
+    const DataPaths& P = q4r_paths();
+    static const char* const BASE =
+        "unbindall\r\nbind \"w\" \"_forward\"\r\nbind \"SPACE\" \"_moveup\"\r\nbind \"MOUSE1\" \"_attack\"\r\n"
+        "seta com_machineSpec \"3\"\r\nseta r_mode \"17\"\r\nseta r_displayRefresh \"120\"\r\nseta r_aspectRatio \"1\"\r\n"
+        "seta r_fullscreen \"1\"\r\nseta r_multiSamples \"8\"\r\nseta sensitivity \"5\"\r\nseta s_volume \"0.5\"\r\nseta ui_name \"bob\"\r\n";
+    bool wasHeadless = app.headless;
+    int wasPolicy = app.policy;
+    Q4Install wasInst = app.inst;
+    Vec<KeyBind> wasBinds = app.defaultBinds;
+    Str cfg, ae;
+    auto start = [&](const char* name, const char* config, const char* autoexec) {
+        // the launcher as on its first start, with an install of its own
+        Str dir = path_join(root.c(), name), base = path_join(dir.c(), "q4base");
+        fs_mkdirs(base.c());
+        wipe(base.c());
+        fs_write_text(path_join(dir.c(), "Quake4.exe").c(), Str("x"));
+        fs_write_text(path_join(base.c(), "pak001.pk4").c(), Str("x"));
+        cfg = path_join(base.c(), "Quake4Config.cfg");
+        ae = path_join(base.c(), "autoexec.cfg");
+        if (config) fs_write_text(cfg.c(), Str(config));
+        if (autoexec) fs_write_text(ae.c(), Str(autoexec));
+        Q4Install in;
+        q4_validate(dir.c(), in, "Manual");
+        in.protectedDir = in.runAsAdmin = false;
+        app.profile = Profile();
+        app.modal = MODAL_NONE;
+        app.changes.clear();
+        app.keep.clear();
+        app.policy = POLICY_ASK;
+        app.profileDirty = app.applyAfterPlay = app.externalPlay = false;
+        app.ini = Ini();
+        app.defaultBinds.clear();
+        app.inst = in;
+        const Str* const saved[] = { &P.snapshot, &P.modSnapshot, &P.snapshotGame, &P.profile, &P.ini };
+        for (int i = 0; i < COUNTOF(saved); i++) fs_delete(saved[i]->c());
+        return in;
+    };
+    auto in_game = [&](const char* id) { Q4Cfg c; c.load(cfg.c()); return Str(c.cvar(id) ? c.cvar(id) : "(none)"); };
+    auto game_sets = [&](const char* id, const char* value) { Q4Cfg c; c.load(cfg.c()); c.set_cvar(id, value); c.save(cfg.c()); };
+    app.headless = false;
+
+    // ---- keys
+    Str z = q4_key_from_vk('Z', 0x15 << 16), one = q4_key_from_vk('1', 0x02 << 16);     // Z where a US board has Y
+    check(z == "z" && one == "1" && !q4_key_from_vk(VK_OEM_3, 0x29 << 16) && q4_key_display("SEMICOLON") == ";",
+          "a key is named by what it types in the player's layout, as in Quake 4");
+    Q4Cfg keys;
+    keys.parse("unbindall\r\nbind \"F\" \"kill\"\r\nbind \"f\" \"_impulse50\"\r\n");
+    Vec<KeyBind> kb;
+    keys.binds(kb);
+    check(kb.n == 2 && Str(keys.bind("f")) == "_impulse50" && q4_key_eq("SPACE", "space") && !q4_key_eq("F", "f"),
+          "bind \"F\" is not the F key, which Quake 4 calls \"f\"");
+
+    // ---- importing
+    start("cfg-import", BASE, "seta sensitivity 3\r\nbind \"x\" \"vstr zoom\"\r\nseta net_serverDlBaseURL http://example.com/q4\r\n"
+                              "seta ui_name 'Bob Smith' // mine\r\n");
+    bool ok = app_import_from_game();
+    const char* x = app.profile.cfg.bind("x");
+    check(ok && app.profile.value("sensitivity") == "3" && app.profile.value("ui_name") == "Bob Smith" && x && Str(x) == "vstr zoom" &&
+              Str(app.profile.cfg.bind("SPACE")) == "_moveup",
+          "the first import takes settings and keys from autoexec.cfg as well", app.profile.value("ui_name").c());
+    app.profile.set("g_fov", "105");
+    app.profile.set("sensitivity", "6");
+    ok = app_save_now();
+    Str text;
+    fs_read_text(ae.c(), text);
+    check(ok && text.find("http://example.com/q4") >= 0 && text.find("exec q4reborn.cfg") >= 0 && in_game("sensitivity") == "6",
+          "the guard's line leaves a web address in autoexec.cfg whole");
+    ok = app_import_from_game();
+    check(ok && app.profile.value("g_fov") == "105" && app.profile.value("sensitivity") == "6",
+          "importing again keeps the field of view and passes over lines the guard overrides", app.profile.value("sensitivity").c());
+    app_save_now();
+    u8 zeros[600] = {};
+    fs_write(cfg.c(), zeros, sizeof(zeros));       // what a power cut can leave
+    ok = app_save_now();
+    check(ok && app.modal == MODAL_NONE && in_game("sensitivity") == "6", "a config left full of zeros is written again");
+    fs_delete(cfg.c());
+    fs_delete(ae.c());
+    ok = app_import_from_game();
+    check(!ok && app.profile.value("sensitivity") == "6" && app.profile.cfg.bind("x"), "a missing game config never empties the profile");
+
+    // ---- played without the launcher watching
+    start("cfg-outside", BASE, 0);
+    app_import_from_game();
+    app_save_now();
+    {
+        Q4Cfg c;
+        c.load(cfg.c());
+        c.set_cvar("sensitivity", "7.5");
+        c.set_bind("e", "_impulse50");
+        c.save(cfg.c());
+    }
+    app.profile.set("s_volume", "0.8");
+    app_mark_dirty("Volume");
+    app_save_now();
+    bool asked = app.modal == MODAL_REPORT && app.changes.n == 2 && in_game("sensitivity") == "7.5";
+    app_report_apply(2);
+    const char* e = app.profile.cfg.bind("e");
+    check(asked && app.modal == MODAL_NONE && app.profile.value("sensitivity") == "7.5" && e && Str(e) == "_impulse50" && in_game("s_volume") == "0.8",
+          "what changed in a game started elsewhere is offered before the next save", Str::fmt("%d changes", app.changes.n).c());
+    fs_write_text(cfg.c(), Str("unbindall\r\nbind \"w\" \"_forward\"\r\nbind \"SPA"));
+    ok = app_save_now();
+    check(ok && app.modal == MODAL_NONE && Str(app.profile.cfg.bind("MOUSE1")) == "_attack" && in_game("sensitivity") == "7.5",
+          "a config the game couldn't finish writing unbinds nothing");
+    app.policy = POLICY_RESTORE;
+    game_sets("sensitivity", "1");
+    app_save_now();
+    check(app.modal == MODAL_NONE && in_game("sensitivity") == "7.5", "\"always restore\" applies to a game started elsewhere too");
+    start("cfg-new", 0, 0);                        // set up before Quake 4 ever ran
+    app_import_from_game();
+    app.profile.set("r_mode", "17");
+    app_save_now();
+    game_sets("s_volume", "0.5");                  // the first session writes the rest
+    game_sets("in_alwaysRun", "1");
+    app_save_now();
+    bool learned = app.modal == MODAL_NONE && app.profile.value("s_volume") == "0.5" && app.profile.get("in_alwaysRun");
+    game_sets("s_volume", "0.1");
+    app_save_now();
+    asked = app.modal == MODAL_REPORT;
+    app_report_apply(1);
+    check(learned && asked && in_game("s_volume") == "0.5", "a profile older than the game's config learns the rest and can restore it",
+          in_game("s_volume").c());
+
+    // ---- another Quake 4 folder
+    Q4Install b = start("cfg-second", "unbindall\r\nbind \"w\" \"_back\"\r\nseta sensitivity \"2\"\r\nseta r_mode \"5\"\r\nseta r_multiSamples \"0\"\r\n", 0);
+    Q4Install a = start("cfg-first", BASE, 0);
+    app.ini.set("game", "dir", a.dir.c());
+    app_import_from_game();
+    app_save_now();
+    bool guarded = q4_hook_installed(a), moved = app_set_install(b, false);
+    app_save_now();
+    check(guarded && moved && app.modal == MODAL_NONE && !q4_hook_installed(a) && q4_hook_installed(b),
+          "changing the Quake 4 folder reports nothing, and the guard moves with it");
+
+    // ---- what the report proposes
+    Q4Cfg was, now;
+    was.parse(BASE);
+    Profile mine;
+    q4_import(mine, was, 0);
+    Vec<Change> ch;
+    now.parse(BASE);
+    now.set_cvar("r_mode", "3");                   // the game couldn't open its window
+    now.set_cvar("r_multiSamples", "0");
+    now.set_cvar("r_displayRefresh", "0");
+    now.set_cvar("r_aspectRatio", "0");
+    q4_diff(was, now, mine, ch);
+    int restore = 0;
+    for (int i = 0; i < ch.n; i++) if (ch[i].restore) restore++;
+    check(ch.n >= 3 && restore == ch.n, "a window the game couldn't open is proposed for restore", Str::fmt("%d of %d", restore, ch.n).c());
+    now.parse(BASE);
+    now.set_cvar("ui_name", "Bob");
+    q4_diff(was, now, mine, ch);
+    check(ch.n == 1 && ch[0].id == "ui_name", "a name that differs only in case is a change");
+
+    // ---- the optimizer
+    SysInfo si;
+    si.desktop.w = 2560; si.desktop.h = 1440; si.desktop.hz = 144; si.desktop.bpp = 32;
+    static const int HZ[] = { 60, 120, 144, 240 };
+    for (int i = 0; i < COUNTOF(HZ); i++) { DisplayMode& m = si.modes.push(); m.w = 2560; m.h = 1440; m.hz = HZ[i]; m.bpp = 32; }
+    si.openal = true;
+    Vec<int> rates;
+    q4_refresh_rates(si, 2560, 1440, rates);
+    check(rates.n == 3 && rates[2] == 144, "refresh rates Quake 4 can't set aren't offered", Str::fmt("%d rates", rates.n).c());
+    auto finds = [&](const Profile& p, const char* id, const char* cvar) {
+        Vec<Issue> is;
+        q4_analyze(p, false, si, is);
+        for (int i = 0; i < is.n; i++) {
+            if (id && is[i].id == id) return true;
+            for (int k = 0; cvar && k < is[i].fixes.n; k++) if (is[i].fixes[k].cvar.ieq(cvar)) return true;
+        }
+        return false;
+    };
+    Profile medium = mine, low = mine;
+    q4_bundle_apply(medium, Q4_PRESETS[PRESET_MEDIUM]);
+    q4_bundle_apply(low, Q4_PRESETS[PRESET_LOW]);
+    check(!finds(medium, "textures", 0) && finds(low, "textures", 0), "Medium isn't reported as shrunken textures, Low is");
+    Profile plain = mine;
+    plain.set("r_multiSamples", "0");
+    bool unknownCard = finds(plain, 0, "r_multiSamples");
+    si.gpuKnown = si.gpu.ok = true;
+    si.gpu.windowMsaa = si.gpu.maxSamples = 8;
+    si.gpu.maxAniso = 16;
+    si.gpu.vramMB = 4096;
+    check(!unknownCard && finds(plain, 0, "r_multiSamples"), "anti-aliasing is only proposed for a card that is known to have it");
+    Profile odd = mine;
+    DisplaySel ds;
+    ds.w = 1152; ds.h = 864; ds.mode = DM_FULLSCREEN;
+    q4_display_set(odd, ds);
+    odd.set("r_aspectRatio", "1");
+    Vec<Issue> is;
+    q4_analyze(odd, false, si, is);
+    for (int i = 0; i < is.n; i++) q4_apply_fix(odd, is[i]);
+    check(!finds(odd, "aspect", 0) && !finds(odd, "res_unsupported", 0) && odd.ivalue("r_aspectRatio") == 1,
+          "fixing an unsupported resolution doesn't leave the old shape behind");
+
+    // ---- backups while the clock is wrong
+    start("cfg-clock", BASE, 0);
+    app_import_from_game();
+    Vec<Str> made;
+    for (int i = 0; i < 31; i++) {
+        made.push(path_join(P.backups.c(), Str::fmt("Quake4Config-20991201-0000%02d.cfg", i).c()));
+        fs_write_text(made[i].c(), Str("seta a \"1\"\r\n"));
+    }
+    Profile next = app.profile;
+    next.set("sensitivity", "9");
+    ApplyResult res = q4_apply(app.inst, next, ApplyOptions());
+    check(res.ok && !res.backupPath.empty() && fs_exists(res.backupPath.c()), "the newest backup is kept even when the clock is set back");
+    for (int i = 0; i < made.n; i++) if (fs_exists(made[i].c())) fs_delete(made[i].c());
+
+    app.headless = wasHeadless;
+    app.policy = wasPolicy;
+    app.inst = wasInst;
+    app.defaultBinds = wasBinds;
+    app.modal = MODAL_NONE;
+    app.profile = Profile();
+    app.ini = Ini();
+    app.profileDirty = app.applyAfterPlay = false;
+    history_reset();
+}
+
+// The whole window, driven by mouse and keyboard, with the made-up data of the README's pictures.
+static void window_checks() {
+    say("---- the window, driven by mouse and keyboard");
+    app.headless = app.docs = true;
+    app.modal = MODAL_NONE;
+    app.toasts.clear();
+    app.ini = Ini();
+    ui.in = Input();
+    Image screen;
+    screen.alloc(BASE_W, BASE_H);
+    app.canvas.bind(screen);
+    app.bw = BASE_W;
+    app.bh = BASE_H;
+    app_set_dpi(96);
+    app_init_state();
+    app.animations = false;
+    ui_key_name_fn = q4_key_from_vk;
+    ui_mouse_name_fn = q4_key_from_mouse;
+    auto frame = [&](int n = 1) {
+        while (n-- > 0) {
+            app_update(1 / 60.0f);
+            app_frame(1 / 60.0f);
+            for (int b = 0; b < 5; b++) ui.in.pressed[b] = ui.in.released[b] = false;
+            ui.in.wheel = 0;
+            ui.in.dbl = false;
+            ui.in.keys.clear();
+            ui.in.chars.clear();
+        }
+    };
+    auto key = [&](UINT vk, bool ctrl = false, bool shift = false) {
+        ui.in.keys.push({ vk, 0, true, ctrl, shift });
+        frame();
+        for (int i = 0; i < 12 && ui.keyWait; i++) frame();      // a list scrolls to the next control
+    };
+    auto type = [&](const char* text) {
+        while (*text) ui.in.chars.push(utf8_decode(text));
+        frame();
+    };
+    auto click = [&](float x, float y) {
+        ui.in.mx = x;
+        ui.in.my = y;
+        frame();
+        ui.in.down[0] = ui.in.pressed[0] = true;
+        frame();
+        ui.in.down[0] = false;
+        ui.in.released[0] = true;
+        frame();
+    };
+    auto go = [&](int page) {
+        app.modal = MODAL_NONE;
+        app.toasts.clear();
+        app.scroll[page] = 0;
+        app_go_to(page);
+        ui.in.mx = ui.in.my = -1;
+        ui.key = 0;
+        frame(4);
+    };
+    auto stop = [&](u32 id) {
+        for (int i = 0; i < ui.stops.n; i++) if (ui.stops[i].id == id) return ui.stops[i].r;
+        return RectF();
+    };
+    auto press = [&](u32 id) { RectF r = stop(id); if (r.w > 0) click(r.cx(), r.cy()); return r.w > 0; };
+
+    // ---- every control can be reached with Tab, and the settings one by one with the arrows
+    Str lost;
+    int reached = 0;
+    for (int p = 0; p < P_COUNT; p++) {
+        go(p);
+        Vec<u32> seen;
+        bool round = false;
+        for (int i = 0; i < 400 && !round; i++) {
+            key(VK_TAB);
+            if (!ui.key) { lost += Str::fmt("page %d: the focus is lost after %d; ", p, seen.n); break; }
+            for (u32 k : seen) if (k == ui.key) round = true;
+            if (!round) seen.push(ui.key);
+            if (ui.keyRect.y < 0 || ui.keyRect.b() > app.bh) frame(2);      // it scrolls into view
+            if (ui.keyRect.x < 0 || ui.keyRect.y < 0 || ui.keyRect.x >= app.bw || ui.keyRect.y >= app.bh) {
+                lost += Str::fmt("page %d: control %d is out of sight at %d,%d; ", p, seen.n, f_iround(ui.keyRect.x), f_iround(ui.keyRect.y));
+                break;
+            }
+            if (ui.focus) key(VK_ESCAPE);                 // a text field starts to type
+        }
+        if (!round || seen.n < 14) lost += Str::fmt("page %d: %d controls; ", p, seen.n);
+        reached += seen.n;
+    }
+    check(lost.empty(), "Tab visits every control of every page and comes round", lost.empty() ? Str::fmt("%d controls", reached).c() : lost.c());
+    static const struct { int page, settings; } LISTS[] = { { P_GRAPHICS, PG_GRAPHICS }, { P_AUDIO, PG_AUDIO }, { P_CONTROLS, PG_CONTROLS }, { P_GAMEPLAY, PG_GAMEPLAY } };
+    lost.clear();
+    for (const auto& l : LISTS) {
+        go(l.page);
+        Vec<const Setting*> rows;
+        for (int i = 0; i < Q4_SETTING_COUNT; i++) {
+            const Setting& s = Q4_SETTINGS[i];
+            if (s.page == l.settings && !(s.flags & (SF_ADVANCED | SF_HIDDEN)) && s.kind != SK_COLOR) rows.push(&s);
+        }
+        ui.key = ui_id(rows[0]->id, 3);
+        ui.keyNav = true;
+        frame();
+        int at = 1;
+        for (int i = 0; i < 60 && at < rows.n; i++) {
+            key(VK_DOWN);
+            if (ui.key == ui_id(rows[at]->id, 3)) at++;
+        }
+        if (at < rows.n) lost += Str::fmt("page %d stops before %s, at %d,%d; ", l.page, rows[at]->id, f_iround(ui.keyRect.x), f_iround(ui.keyRect.y));
+    }
+    check(lost.empty(), "the Down key walks through the settings in their order", lost.c());
+
+    // ---- a value only changes when it is meant to
+    go(P_CONTROLS);
+    app.profile.set("sensitivity", "3.75");
+    ui.key = ui_id("sensitivity", 3);
+    ui.keyNav = true;
+    frame(3);
+    bool kept = app.profile.value("sensitivity") == "3.75";
+    key(VK_RIGHT);
+    check(kept && ui.key == ui_id("sensitivity", 3) && f_abs(app.profile.fvalue("sensitivity") - 3.85f) < 0.06f,
+          "the focus leaves a slider's value alone, the arrows move it by a step", app.profile.value("sensitivity").c());
+
+    // ---- notices
+    go(P_GRAPHICS);
+    app_toast("A notice that is long enough to lie over some of the switches of the list on this page, as after Reset everything", th::good);
+    frame(20);
+    int covered = 0;
+    Str before = app.profile.cfg.text();
+    RectF notice = ui.over.n ? ui.over[0] : RectF();
+    for (int i = 0; i < ui.stops.n && notice.w > 0; i++) {
+        RectF r = ui.stops[i].r;
+        float x = rt_max(r.x, notice.x) + 4, y = rt_max(r.y, notice.y) + 4;
+        if (r.contains(x, y) && notice.contains(x, y)) { covered++; click(x, y); break; }
+    }
+    int up = 0;
+    while (app.toasts.n && up < 120) { frame(); up++; }        // the pointer stays on it
+    check(covered && before == app.profile.cfg.text() && up < 60, "a click on a notice puts it away and presses nothing beneath it",
+          Str::fmt("%d control beneath, gone after %d frames", covered, up).c());
+    go(P_GRAPHICS);
+    app_toast("Nothing changed", th::good, true);
+    bool plain = !app.toasts[0].undo;
+    app.profile.set("g_decals", app.profile.ivalue("g_decals") ? "0" : "1");
+    app_mark_dirty("Decals");
+    app_toast("Something changed", th::good, true);
+    check(plain && app.toasts[1].undo == history_mark(), "a notice offers Undo only for a change that was made");
+    app.toasts.clear();
+
+    // ---- text fields
+    go(P_GAMEPLAY);
+    ui.key = ui_id("g_gun_x", 3);
+    app.scroll[P_GAMEPLAY] = 1e5f;
+    frame(3);
+    u32 name = ui_id("ui_name", 3);
+    press(name);
+    float at = app.scroll[P_GAMEPLAY];
+    key(VK_HOME);
+    type("X");
+    check(at > 0 && ui.focus == name && app.scroll[P_GAMEPLAY] == at && app.profile.value("ui_name").starts_with("X"),
+          "Home in a text field moves the caret, not the page", app.profile.value("ui_name").c());
+    key(VK_ESCAPE);
+
+    // ---- key bindings
+    go(P_CONTROLS);
+    u32 slot = 0;
+    for (int i = 0; i < 60 && !slot; i++) {
+        key(VK_NEXT);
+        frame(2);
+        if (stop(ui_id2(ui_id("_forward", 50), 100)).w > 0) slot = ui_id2(ui_id("_forward", 50), 100);
+    }
+    ui.key = slot;
+    ui.keyNav = true;
+    frame();
+    key(VK_RETURN);
+    bool waiting = ui.capturing == slot;
+    ui.in.keys.push({ 'J', 0x24 << 16, true });
+    frame(2);
+    const char* bound = app.profile.cfg.bind("j");
+    check(slot && waiting && bound && Str(bound) == "_forward" && ui.key == slot, "a new key is bound and the keyboard keeps its place",
+          Str::fmt("slot %d, waiting %d, bound to %s, place kept %d", slot != 0, waiting, bound ? bound : "nothing", ui.key == slot).c());
+    key(VK_RETURN);
+    ui.in.keys.push({ VK_CONTROL, 0x1D << 16, true, true });
+    ui.in.keys.push({ VK_MENU, (0x38 << 16) | (1 << 24), true, false });
+    frame(2);
+    bool ctrl = false;
+    Vec<KeyBind> binds;
+    app.profile.binds(binds);
+    for (const KeyBind& b : binds) if (b.cmd == "_forward" && b.key.upper().find("CTRL") >= 0) ctrl = true;
+    check(!ctrl && !ui.capturing, "Right Alt with AltGr isn't taken for Ctrl");
+
+    // ---- lists that open, and lists that scroll
+    hub_open(hub::PROFILES);
+    frame(4);
+    u32 list = ui_id("profile_mod");
+    press(list);
+    frame(5);
+    bool open = ui.popupId == list && ui.popupItems.n > 2;
+    key(VK_DOWN);
+    key(VK_DOWN);
+    key(VK_RETURN);
+    frame(2);
+    check(open && !ui.popupId && !hub::h.mod.empty(), "a list in the Play Hub stays open and takes the choice", hub::h.mod.c());
+    hub_open(hub::HELP);
+    frame(4);
+    ui.in.mx = 700;
+    ui.in.my = 500;
+    for (int i = 0; i < 8; i++) { ui.in.wheel = -3; frame(2); }
+    float down = hub::h.scroll;
+    press(ui_id("help_filter"));
+    type("the");
+    frame(6);
+    check(down > 0 && hub::h.scroll == 0, "a new filter shows the first match", Str::fmt("%d, then %d", f_iround(down), f_iround(hub::h.scroll)).c());
+    key(VK_ESCAPE);
+    app.ini.set("playMod", hub::folderKey().c(), "nightops");
+    hub_open(hub::MODS);
+    frame(3);
+    int sel = hub::h.selected;
+    check(sel > 0 && sel <= hub::h.mods.n && hub::h.mods[sel - 1].folder == "nightops", "the Mods tab selects the mod that Play starts",
+          Str::fmt("%d of %d", sel, hub::h.mods.n).c());
+    app.ini.set("playMod", hub::folderKey().c(), "");
+
+    // ---- the search
+    go(P_HOME);
+    key('K', true);
+    frame(3);
+    bool found = app.modal == MODAL_FIND;
+    type("muzzle flash");
+    frame(2);
+    key(VK_RETURN);
+    frame(6);
+    check(found && app.modal == MODAL_NONE && app.page == P_GRAPHICS && stop(ui_id("g_muzzleFlash", 3)).w > 0, "Ctrl+K finds a setting and shows its row");
+    key('K', true);
+    type("aqueducts annex");
+    frame(2);
+    key(VK_RETURN);
+    frame(4);
+    check(app.modal == MODAL_NONE && app.page == P_HUB && hub::h.tab == hub::LEVELS && str_ieq(hub::levels[hub::h.map], "Aqueducts Annex"),
+          "Ctrl+K finds a mission and selects it", hub::levels[hub::h.map]);
+    key('K', true);
+    type("interiorhangar");
+    frame(2);
+    key(VK_RETURN);
+    frame(4);
+    check(app.modal == MODAL_NONE && str_ieq(hub::levels[hub::h.map], "Interior Hangar"), "a name written as one word is found as well",
+          hub::levels[hub::h.map]);
+    key('K', true);
+    frame(2);
+    key(VK_ESCAPE);
+    check(app.modal == MODAL_NONE && app.page == P_HUB, "Esc closes the search and stays on the page");
+
+    // ---- questions
+    auto reset = [&](UINT answer) {
+        app.profile.set("r_multiSamples", "0");
+        app_open_confirm("Reset everything", "Every setting goes back to the recommended value.", "Reset", CONFIRM_RESET_ALL);
+        frame(4);
+        key(answer);
+        frame(2);
+        return app.modal == MODAL_NONE;
+    };
+    app.sys.gpu.windowMsaa = 4;
+    bool no = reset(VK_ESCAPE) && app.profile.ivalue("r_multiSamples") == 0;
+    bool yes = reset(VK_RETURN) && app.profile.ivalue("r_multiSamples") == 4;
+    check(no && yes, "Esc leaves a question, Enter answers it, and Reset asks for no more anti-aliasing than the card has",
+          app.profile.value("r_multiSamples").c());
+    app.sys.gpuKnown = false;
+    yes = reset(VK_RETURN) && !app.profile.get("r_multiSamples");
+    check(yes, "Reset leaves the anti-aliasing of an unknown card to the game", app.profile.value("r_multiSamples").c());
+    app.sys.gpuKnown = true;
+    app.sys.gpu.windowMsaa = 8;
+
+    // ---- the size of the window
+    app_resize(2480, 1520);
+    bool large = app.s == 1.5f;
+    app_resize(1040, 640);
+    bool small = app.s == 1;
+    app_resize(BASE_W, BASE_H);
+    check(large && small && app.s == 1, "the interface grows by half of the room a large window has");
+    ui.in = Input();
+}
+
+// Starting Quake 4 without a UAC prompt: a copy of Quake4.exe is started
+// suspended and ended at once, so none of the game's code runs.
+static void launch_checks(const Str& root, const Q4Install& game) {
+    check(q4_invoker_layers("HighDpiAware", "~ HIGHDPIAWARE RUNASADMIN") == "RunAsInvoker HighDpiAware" &&
+          q4_invoker_layers("", "WINXPSP3  DISABLEDXMAXIMIZEDWINDOWEDMODE") == "RunAsInvoker WINXPSP3 DISABLEDXMAXIMIZEDWINDOWEDMODE",
+          "starting as the user keeps the game's compatibility layers", q4_invoker_layers("HighDpiAware", "~ HIGHDPIAWARE RUNASADMIN").c());
+    say("INFO  compatibility layers on Quake4.exe: %s%s", game.compatLayers.empty() ? "none" : game.compatLayers.c(),
+        game.runAsAdmin ? " (run as administrator)" : "");
+    {   // the user's own layers and the ones for all users both count; the same value isn't repeated
+        Q4Install ca, cb;
+        q4_set_compat(ca, "~ HIGHDPIAWARE", " ~ RUNASADMIN ");
+        q4_set_compat(cb, "HIGHDPIAWARE", "highdpiaware");
+        check(ca.runAsAdmin && ca.compatLayers == "~ HIGHDPIAWARE ~ RUNASADMIN" && !cb.runAsAdmin && cb.compatLayers == "HIGHDPIAWARE",
+              "\"Run as administrator\" set for all users is seen", ca.compatLayers.c());
+    }
+    {
+        Str dirL = path_join(root.c(), "launch");
+        fs_mkdirs(dirL.c());
+        Q4Install li = game;
+        li.dir = dirL;
+        li.exe = path_join(dirL.c(), "Quake4.exe");
+        li.runAsAdmin = false;
+        bool copied = fs_copy(game.exe.c(), li.exe.c(), true);
+        PROCESS_INFORMATION pi;
+        DWORD le = 0;
+        bool invoker = false;
+        bool started = copied && q4_create_process(li, Str("\"") + li.exe + "\"", true, CREATE_SUSPENDED, pi, le, &invoker);
+        if (started) {
+            TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 5000);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        Str how = !copied ? Str("Quake4.exe couldn't be copied")
+                : !started ? Str::fmt("error %u", (unsigned)le)
+                : Str(invoker ? "Windows asked for administrator rights; started as the user" : "no rights asked for");
+        check(started, "Quake4.exe starts without a UAC prompt", how.c());
+        fs_delete(li.exe.c());
+    }
+    {   // Play in a headless run (screenshots, recordings, the --docs pictures) starts nothing.
+        // This install's Quake4.exe isn't there, so a Play that went on could only fail.
+        bool wasHeadless = app.headless;
+        Q4Install wasInst = app.inst;
+        app.headless = true;
+        app.inst = game;
+        app.inst.dir = path_join(root.c(), "noexe");
+        app.inst.exe = path_join(app.inst.dir.c(), "Quake4.exe");
+        app_launch();
+        Str said = app.toasts.n ? app.toasts[app.toasts.n - 1].text : Str();
+        check(!q4_session_active(app.session) && said.find("test run") >= 0, "Play doesn't start the game in a headless run",
+              said.c());
+        app.oq.active = true;
+        app_launch();
+        check(!app.session.process && app.modal != MODAL_ENGINE && app.toasts.n &&
+              app.toasts[app.toasts.n-1].text.find("test run") >= 0, "headless openQ4 Play stops before setup or launch");
+        app.oq.active = false;
+        app.inst = wasInst;
+        app.headless = wasHeadless;
+    }
+
+    {
+        // A newly started game must win over a cached negative process
+        // check, including the interval before the exit handler runs.
+        bool headless = app.headless;
+        app.headless = false;
+        app.gameRunning = false;
+        app.gameRunningAt = sys_time();
+        app.session.process = GetCurrentProcess();
+        app.session.openQ4 = true;
+        check(app_packs_blocked() != 0,"a new openQ4 session blocks pack edits immediately");
+        app.session.openQ4 = false;
+        app.session.process = 0;
+        app.gameRunningAt = -100;
+        app.headless = headless;
+    }
+}
+
+int selftest_main(const char* dir, const char* aiDir, const char* only) {
     if (!dir || !*dir) return 100;
+    // Groups can run side by side, each in a process of its own. "launch" has a process called
+    // Quake4.exe for a moment, and the launcher rightly saves nothing while the game runs, so
+    // that group and the ones that save take turns.
+    HANDLE turn = CreateMutexW(0, FALSE, L"Quake4Reborn-selftest");
+    auto group = [&](const char* name, auto run) {
+        Str key = Str(",") + name + ",";
+        if (only && *only && (Str(",") + only + ",").find(key.c()) < 0) return;
+        bool takesTurns = Str(",packs,launch,openq4,mods,visuals,studio,settings,recovery,tools,hub,").find(key.c()) >= 0;
+        if (takesTurns) {
+            WaitForSingleObject(turn, 120000);
+            if (q4_game_running() || q4_game_running(0, OQ_CLIENT))
+                say("INFO  a game is running: close it, or the checks that save settings will fail");
+        }
+        double since = sys_time();
+        run();
+        say("TIME  %s: %.1f s", name, sys_time() - since);
+        if (takesTurns) ReleaseMutex(turn);
+    };
     Str root = fs_full_path(dir);
     fs_mkdirs(root.c());
     g_logPath = path_join(root.c(), "selftest.log");
@@ -2828,101 +3643,31 @@ int selftest_main(const char* dir, const char* aiDir) {
     check(onlyDisplay && plan.display.w == 3440 && plan.hz == 60, "a new display changes only the display settings",
           Str::fmt("%d changes, %dx%d at %d Hz", plan.fixes.n, plan.display.w, plan.display.h, plan.hz).c());
 
-    // ---- 8. asset packs (sample packs made here)
-    pack_checks(root, in, p);
+    // ---- 8. asset packs (sample packs made here), and starting the game
+    group("packs", [&] { pack_checks(root, in, p); });
+    group("launch", [&] { launch_checks(root, found[0]); });
 
-    // ---- 9. starting Quake 4 without a UAC prompt: a copy of Quake4.exe is
-    // started suspended and ended at once, so none of the game's code runs
-    check(q4_invoker_layers("HighDpiAware", "~ HIGHDPIAWARE RUNASADMIN") == "RunAsInvoker HighDpiAware" &&
-          q4_invoker_layers("", "WINXPSP3  DISABLEDXMAXIMIZEDWINDOWEDMODE") == "RunAsInvoker WINXPSP3 DISABLEDXMAXIMIZEDWINDOWEDMODE",
-          "starting as the user keeps the game's compatibility layers", q4_invoker_layers("HighDpiAware", "~ HIGHDPIAWARE RUNASADMIN").c());
-    say("INFO  compatibility layers on Quake4.exe: %s%s", found[0].compatLayers.empty() ? "none" : found[0].compatLayers.c(),
-        found[0].runAsAdmin ? " (run as administrator)" : "");
-    {   // the user's own layers and the ones for all users both count; the same value isn't repeated
-        Q4Install ca, cb;
-        q4_set_compat(ca, "~ HIGHDPIAWARE", " ~ RUNASADMIN ");
-        q4_set_compat(cb, "HIGHDPIAWARE", "highdpiaware");
-        check(ca.runAsAdmin && ca.compatLayers == "~ HIGHDPIAWARE ~ RUNASADMIN" && !cb.runAsAdmin && cb.compatLayers == "HIGHDPIAWARE",
-              "\"Run as administrator\" set for all users is seen", ca.compatLayers.c());
-    }
-    {
-        Str dirL = path_join(root.c(), "launch");
-        fs_mkdirs(dirL.c());
-        Q4Install li = found[0];
-        li.dir = dirL;
-        li.exe = path_join(dirL.c(), "Quake4.exe");
-        li.runAsAdmin = false;
-        bool copied = fs_copy(found[0].exe.c(), li.exe.c(), true);
-        PROCESS_INFORMATION pi;
-        DWORD le = 0;
-        bool invoker = false;
-        bool started = copied && q4_create_process(li, Str("\"") + li.exe + "\"", true, CREATE_SUSPENDED, pi, le, &invoker);
-        if (started) {
-            TerminateProcess(pi.hProcess, 1);
-            WaitForSingleObject(pi.hProcess, 5000);
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-        }
-        Str how = !copied ? Str("Quake4.exe couldn't be copied")
-                : !started ? Str::fmt("error %u", (unsigned)le)
-                : Str(invoker ? "Windows asked for administrator rights; started as the user" : "no rights asked for");
-        check(started, "Quake4.exe starts without a UAC prompt", how.c());
-        fs_delete(li.exe.c());
-    }
-    {   // Play in a headless run (screenshots, recordings, the --docs pictures) starts nothing.
-        // This install's Quake4.exe isn't there, so a Play that went on could only fail.
-        bool wasHeadless = app.headless;
-        Q4Install wasInst = app.inst;
-        app.headless = true;
-        app.inst = found[0];
-        app.inst.dir = path_join(root.c(), "noexe");
-        app.inst.exe = path_join(app.inst.dir.c(), "Quake4.exe");
-        app_launch();
-        Str said = app.toasts.n ? app.toasts[app.toasts.n - 1].text : Str();
-        check(!q4_session_active(app.session) && said.find("test run") >= 0, "Play doesn't start the game in a headless run",
-              said.c());
-        app.oq.active = true;
-        app_launch();
-        check(!app.session.process && app.modal != MODAL_ENGINE && app.toasts.n &&
-              app.toasts[app.toasts.n-1].text.find("test run") >= 0, "headless openQ4 Play stops before setup or launch");
-        app.oq.active = false;
-        app.inst = wasInst;
-        app.headless = wasHeadless;
-    }
+    // ---- 9. openQ4, and full mods in folders next to q4base (fs_game)
+    group("openq4", [&] { engine_checks(root, in); });
+    group("mods", [&] { mod_checks(in, p); });
 
-    {
-        // A newly started game must win over a cached negative process
-        // check, including the interval before the exit handler runs.
-        bool headless = app.headless;
-        app.headless = false;
-        app.gameRunning = false;
-        app.gameRunningAt = sys_time();
-        app.session.process = GetCurrentProcess();
-        app.session.openQ4 = true;
-        check(app_packs_blocked() != 0,"a new openQ4 session blocks pack edits immediately");
-        app.session.openQ4 = false;
-        app.session.process = 0;
-        app.gameRunningAt = -100;
-        app.headless = headless;
-    }
+    // ---- 10. remastering the game's textures (the game's paks are only read)
+    group("images", [&] { image_checks(root, found[0]); });
+    group("visuals", [&] { visual_pack_checks(root, in); });
+    group("materials", [&] { material_checks(); });
+    group("plans", [&] { remaster_plan_checks(root, found[0]); });
+    group("remaster", [&] { remaster_checks(root, found[0]); });
+    group("samples", [&] { remaster_sample_checks(root); });
+    group("studio", [&] { studio_checks(root, found[0], aiDir); });
+    group("atmosphere", [&] { atmosphere_checks(root, found[0]); });
 
-    // ---- 10. full mods in folders next to q4base (fs_game)
-    engine_checks(root, in);
-    mod_checks(in, p);
-
-    // ---- 11. remastering the game's textures (the game's paks are only read)
-    image_checks(root, found[0]);
-    visual_pack_checks(root,in);
-    material_checks();
-    remaster_checks(root, found[0]);
-    studio_checks(root, found[0], aiDir);
-    atmosphere_checks(root, found[0]);
-
-    // ---- 12. the in-game badge (the game's menus are only read)
-    badge_checks(root, found[0]);
-    recovery_checks(in);
-    profile_tools_checks(root);
-    hub_checks(root, in);
+    // ---- 11. the in-game badge (the game's menus are only read), then the launcher itself
+    group("badge", [&] { badge_checks(root, found[0]); });
+    group("settings", [&] { settings_checks(root); });
+    group("recovery", [&] { recovery_checks(in); });
+    group("tools", [&] { profile_tools_checks(root); });
+    group("hub", [&] { hub_checks(root, in); });
+    group("window", [&] { window_checks(); });      // last: what follows would see the made-up data
 
     say("%d passed, %d failed", g_pass, g_fail);
     fs_write_text(path_join(root.c(), "selftest.log").c(), g_log);

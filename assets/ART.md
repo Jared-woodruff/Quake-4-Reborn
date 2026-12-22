@@ -6,11 +6,13 @@ The [wordmark](logo.png) and [Q4 emblem](emblem.png) use original vector letteri
 
 The launcher uses Orbitron, Rajdhani and Share Tech Mono under the SIL Open Font License 1.1. The [font directory](fonts) includes their licence texts.
 
-## Repository artwork
+## The field terminal
 
-[![A marine overlooks an industrial city beneath an eclipse](../docs/media/social-preview.jpg)](eclipse.png)
+[![A rugged field terminal with the launcher on its screen, in front of a window with a burning eclipse](../docs/media/social-preview.jpg)](../docs/media/cover.svg)
 
-The [eclipse panorama](eclipse.png) was generated with the built-in OpenAI image generation tool, using [the original marine](marine.png) as the design reference. The [README cover](../docs/media/eclipse-banner.svg) and [1280 × 640 social card](../docs/media/social-preview.jpg) use separate compositions. [The media generator](../tools/docs/make_media.py) adds the vector lettering and interface details.
+The [README cover](../docs/media/cover.svg) and the [social card](../docs/media/social-preview.jpg) show a machine that exists only as code. [One Python script](../tools/docs/terminal.py) builds the console, its keyboard, the crates and the window in Blender, without downloaded models or textures. It renders the scene once for each of five launcher screens. [The media generator](../tools/docs/make_media.py) then adds the lettering, the scan line and the sparks.
+
+The view outside the window is the [eclipse panorama](eclipse.png). It was generated with the built-in OpenAI image generation tool, using [the original marine](marine.png) as the design reference.
 
 <details>
 <summary><b>Panorama prompt</b></summary>
@@ -31,7 +33,7 @@ The [eclipse panorama](eclipse.png) was generated with the built-in OpenAI image
 
 [The marine illustration](marine.png) was created with the built-in OpenAI image generation tool without reference images or game artwork. Home, first-run setup and the documentation header use this illustration. The executable embeds it as IDR_MARINE.
 
-The launcher anchors the crop near the helmet. Keep the left side clear for the wordmark and controls. The native decoder accepts non-interlaced 8-bit RGB and RGBA PNGs.
+The launcher anchors the crop near the helmet. Keep the left side clear for the wordmark and controls. The native decoder accepts non-interlaced 8-bit PNGs: RGB, RGBA, greyscale with or without alpha, and palette.
 
 <details>
 <summary><b>Marine prompt</b></summary>
@@ -43,6 +45,12 @@ The launcher anchors the crop near the helmet. Keep the left side clear for the 
 
 </details>
 
+## The freight bay
+
+[![The setting previews: a freight bay drawn with and without a setting](../docs/media/screens/previews.gif)](../docs/media/screens/previews.gif)
+
+The room behind the setting previews isn't a picture either. [The launcher's own renderer](../src/gfx/scene.cpp) draws its walls, crates, cables and light on the processor, every time a setting changes. It uses no texture from the game or anywhere else. The sample saves and screenshots in the documentation show the same room.
+
 ## Screenshots
 
-The screenshots and recordings show the actual launcher in its documentation mode with a fictional PC, sample installation and code-drawn settings backdrop. The launcher reads the rotating backgrounds, crosshairs and default bindings from each player's own copy of Quake 4 at runtime. The repository contains no game files.
+The screenshots and recordings show the actual launcher in its documentation mode, with a fictional PC, a sample installation and a code-drawn settings backdrop. For players, the launcher reads the rotating backgrounds, crosshairs and default bindings from their own copy of Quake 4. The repository contains no game files.

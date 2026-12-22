@@ -66,16 +66,18 @@ const char* q4_key_canonical(const char* key) {
     return 0;
 }
 
-// US-layout scan code -> key, matching the engine's DirectInput scan-code table.
-static const char* scan_key(int sc) {
-    static const char* const row[0x36] = {
-        0, 0, "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", 0, 0,          // 00-0F
-        "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", 0, 0, "a", "s",      // 10-1F
-        "d", "f", "g", "h", "j", "k", "l", "SEMICOLON", "APOSTROPHE", "`", 0, "BACKSLASH", // 20-2B
-        "z", "x", "c", "v", "b", "n", "m", ",", ".", "/",                                // 2C-35
-    };
-    if (sc >= 0 && sc < 0x36) return row[sc];
-    return 0;
+// Quake 4 names letters and digits by their virtual key and other keys by the character they
+// type without Shift, so by the player's keyboard layout (its MapKey asks MapVirtualKeyEx too).
+static const char* char_key(UINT vk) {
+    static char name[2];
+    UINT ch = (vk >= 'A' && vk <= 'Z') ? vk + 32 : (vk >= '0' && vk <= '9') ? vk
+            : (MapVirtualKeyExA(vk, 2 /* MAPVK_VK_TO_CHAR */, GetKeyboardLayout(0)) & 0xFF);
+    if (ch == ';') return "SEMICOLON";
+    if (ch == '\'') return "APOSTROPHE";
+    if (ch == '\\') return "BACKSLASH";
+    if (ch <= ' ' || ch == '"' || ch == 127) return 0;
+    name[0] = (char)ch;
+    return name;
 }
 
 const char* q4_key_from_vk(UINT vk, LPARAM lp) {
@@ -135,7 +137,13 @@ const char* q4_key_from_vk(UINT vk, LPARAM lp) {
         static const char* const fk[] = { "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12" };
         return fk[vk - VK_F1];
     }
-    return scan_key(sc);
+    if (sc == 0x29) return 0;   // the key left of 1 is always the console's: a binding on it never runs
+    return char_key(vk);
+}
+
+const char* q4_key_from_scan(int scan) {
+    UINT vk = MapVirtualKeyExA(scan, 1 /* MAPVK_VSC_TO_VK */, GetKeyboardLayout(0));
+    return vk ? q4_key_from_vk(vk, (LPARAM)scan << 16) : 0;
 }
 
 const char* q4_key_from_mouse(int button) {
@@ -163,7 +171,7 @@ Str q4_key_display(const char* key) {
     };
     for (int i = 0; i < COUNTOF(map); i++)
         if (str_ieq(map[i][0], key)) return Str(map[i][1]);
-    if (str_len(key) == 1) return Str(key).upper();
+    if (str_len(key) == 1) return str_from_acp(key).upper();   // a letter such as \xD6 is an ANSI byte
     return Str(key);
 }
 
@@ -312,7 +320,7 @@ static const Choice CH_CONSOLE[] = { { "0", "Ctrl+Alt+~" }, { "1", "~ key" }, { 
 static const Choice CH_DOWNLOAD[] = { { "0", "Never" }, { "1", "Ask" }, { "2", "Always" }, { 0, 0 } };
 static const Choice CH_SPEC[] = { { "0", "Low" }, { "1", "Medium" }, { "2", "High" }, { "3", "Ultra" }, { 0, 0 } };
 static const Choice CH_NORMALCOMP[] = { { "0", "Uncompressed" }, { "1", "Palettized" }, { "2", "RXGB (DXT5)" }, { 0, 0 } };
-static const Choice CH_EARSEP[] = { { "0", "Automatic" }, { "1", "Legacy" }, { 0, 0 } };
+static const Choice CH_EARSEP[] = { { "0", "Automatic" }, { "1", "Legacy" }, { "2", "New" }, { 0, 0 } };
 static const Choice CH_LIMIT[] = { { "64", "64" }, { "128", "128" }, { "256", "256" }, { "512", "512" }, { "1024", "1024" }, { "2048", "2048" }, { 0, 0 } };
 
 #define S_TOGGLE SK_TOGGLE
@@ -326,13 +334,13 @@ const Setting Q4_SETTINGS[] = {
       .page = PG_DISPLAY, .kind = SK_CHOICE, .flags = SF_CMDLINE | SF_ATLEAST, .group = "Image", .def = "0", .rec = "8", .choices = CH_MSAA, .perf = 2 },
     { .id = "r_alphaToCoverage", .label = "Alpha to Coverage",
       .desc = "With MSAA on, also smooths the cut-out edges of grates, fences and cables.",
-      .page = PG_DISPLAY, .kind = SK_TOGGLE, .flags = 0, .group = "Image", .def = "0", .rec = "1", .perf = 1 },
+      .page = PG_DISPLAY, .kind = SK_TOGGLE, .flags = 0, .group = "Image", .def = "1", .rec = "1", .perf = 1 },
     { .id = "g_fov", .label = "Field of View",
       .desc = "Horizontal field of view in degrees, measured for a 4:3 screen; widescreen modes widen it automatically. Quake 4 never saves this setting, so it resets to 90 every launch. The launcher passes it on the command line instead.",
       .page = PG_DISPLAY, .kind = SK_SLIDER, .flags = SF_NOARCHIVE | SF_CMDLINE | SF_INT, .group = "View", .def = "90", .rec = "", .minv = 70, .maxv = 130, .step = 1, .perf = 1 },
     { .id = "r_brightness", .label = "Brightness",
-      .desc = "Overall brightness multiplier. 1.0 is the game's intended look.",
-      .page = PG_DISPLAY, .kind = SK_SLIDER, .flags = 0, .group = "View", .def = "1", .rec = "", .minv = 0.5f, .maxv = 2.0f, .step = 0.05f },
+      .desc = "Overall brightness multiplier. Quake 4 starts at 1.2.",
+      .page = PG_DISPLAY, .kind = SK_SLIDER, .flags = 0, .group = "View", .def = "1.2", .rec = "", .minv = 0.5f, .maxv = 2.0f, .step = 0.05f },
     { .id = "r_gamma", .label = "Gamma",
       .desc = "Gamma curve applied through the display's gamma ramp. Raise it to see into Quake 4's very dark corridors without washing out the highlights.",
       .page = PG_DISPLAY, .kind = SK_SLIDER, .flags = 0, .group = "View", .def = "1", .rec = "", .minv = 0.5f, .maxv = 2.5f, .step = 0.05f },
@@ -345,7 +353,7 @@ const Setting Q4_SETTINGS[] = {
 
     // ------------------------------------------------------------ GRAPHICS
     { .id = "preset", .label = "Quality Preset",
-      .desc = "Sets textures, filtering and effects in one go. Unlike the in-game Video Quality option, these presets never reset your resolution or anti-aliasing and never shrink textures.",
+      .desc = "Sets textures, filtering and effects in one go. Unlike the in-game Video Quality option, these presets never reset your resolution or anti-aliasing, and only Low shrinks textures.",
       .page = PG_GRAPHICS, .kind = SK_BUNDLE, .flags = 0, .group = "Quality", .def = "", .rec = "Ultra", .bundle = Q4_PRESETS, .perf = 3 },
     { .id = "textures", .label = "Texture Quality",
       .desc = "How textures are stored on the graphics card. Ultra loads every texture uncompressed at full size, including the weapons and monsters Quake 4 otherwise halves. It can take 1.2 GB of video memory, so Max out picks it on cards with 2 GB or more.",
@@ -418,7 +426,7 @@ const Setting Q4_SETTINGS[] = {
       .page = PG_GRAPHICS, .kind = SK_TOGGLE, .flags = SF_ADVANCED, .group = "Advanced Texture Control", .def = "0", .rec = "0" },
     { .id = "image_downSizeLimit", .label = "Downsize Limit",
       .desc = "Maximum texture size when downsizing is on.",
-      .page = PG_GRAPHICS, .kind = SK_CHOICE, .flags = SF_ADVANCED, .group = "Advanced Texture Control", .def = "256", .rec = "", .choices = CH_LIMIT },
+      .page = PG_GRAPHICS, .kind = SK_CHOICE, .flags = SF_ADVANCED, .group = "Advanced Texture Control", .def = "64", .rec = "", .choices = CH_LIMIT },
     { .id = "image_downSizeSpecular", .label = "Downsize Specular Maps",
       .desc = "Shrinks specular maps.",
       .page = PG_GRAPHICS, .kind = SK_TOGGLE, .flags = SF_ADVANCED, .group = "Advanced Texture Control", .def = "0", .rec = "0" },
@@ -438,10 +446,10 @@ const Setting Q4_SETTINGS[] = {
     // ------------------------------------------------------------ AUDIO
     { .id = "s_volume", .label = "Master Volume",
       .desc = "Overall game volume.",
-      .page = PG_AUDIO, .kind = SK_SLIDER, .flags = SF_PERCENT, .group = "Volume", .def = "1", .rec = "", .minv = 0, .maxv = 2, .step = 0.05f },
+      .page = PG_AUDIO, .kind = SK_SLIDER, .flags = SF_PERCENT, .group = "Volume", .def = "0.5", .rec = "", .minv = 0, .maxv = 2, .step = 0.05f },
     { .id = "s_musicVolume", .label = "Music Volume",
       .desc = "Volume of the soundtrack.",
-      .page = PG_AUDIO, .kind = SK_SLIDER, .flags = SF_PERCENT, .group = "Volume", .def = "1", .rec = "", .minv = 0, .maxv = 1, .step = 0.05f },
+      .page = PG_AUDIO, .kind = SK_SLIDER, .flags = SF_PERCENT, .group = "Volume", .def = "0.5", .rec = "", .minv = 0, .maxv = 1, .step = 0.05f },
     { .id = "s_radioChatterFraction", .label = "Radio Chatter",
       .desc = "Volume of squad radio chatter relative to other sounds.",
       .page = PG_AUDIO, .kind = SK_SLIDER, .flags = SF_PERCENT, .group = "Volume", .def = "0.9", .rec = "", .minv = 0, .maxv = 1, .step = 0.05f },
@@ -474,7 +482,7 @@ const Setting Q4_SETTINGS[] = {
       .page = PG_AUDIO, .kind = SK_SLIDER, .flags = SF_ADVANCED | SF_PERCENT, .group = "Sound System", .def = "0.5", .rec = "", .minv = 0, .maxv = 1, .step = 0.05f },
     { .id = "s_voiceVolume", .label = "Voice Chat Volume",
       .desc = "Volume of other players' voice chat.",
-      .page = PG_AUDIO, .kind = SK_SLIDER, .flags = SF_MP | SF_PERCENT, .group = "Voice Chat", .def = "1", .rec = "", .minv = 0, .maxv = 2, .step = 0.05f },
+      .page = PG_AUDIO, .kind = SK_SLIDER, .flags = SF_MP | SF_PERCENT, .group = "Voice Chat", .def = "1", .rec = "", .minv = 0, .maxv = 1, .step = 0.05f },
     { .id = "s_voiceChatSend", .label = "Send Voice",
       .desc = "Transmit your microphone in multiplayer.",
       .page = PG_AUDIO, .kind = SK_TOGGLE, .flags = SF_MP, .group = "Voice Chat", .def = "1", .rec = "" },
@@ -484,7 +492,7 @@ const Setting Q4_SETTINGS[] = {
 
     // ------------------------------------------------------------ CONTROLS (mouse)
     { .id = "sensitivity", .label = "Mouse Sensitivity",
-      .desc = "Mouse speed. Lost-setting victims take note: the launcher re-applies this every launch.",
+      .desc = "How far the view turns when the mouse moves. Quake 4 is known for losing this one; Settings Guard puts it back at every start.",
       .page = PG_CONTROLS, .kind = SK_SLIDER, .flags = 0, .group = "Mouse", .def = "5", .rec = "", .minv = 0.5f, .maxv = 30, .step = 0.1f },
     { .id = "m_smooth", .label = "Mouse Smoothing",
       .desc = "Averages mouse movement over several frames. Off gives the most direct, lag-free aim.",
@@ -500,7 +508,7 @@ const Setting Q4_SETTINGS[] = {
       .page = PG_CONTROLS, .kind = SK_SLIDER, .flags = SF_INT, .group = "Mouse", .def = "100", .rec = "", .minv = 10, .maxv = 100, .step = 5 },
     { .id = "in_alwaysRun", .label = "Always Run",
       .desc = "Run by default; the Walk key slows you down instead.",
-      .page = PG_CONTROLS, .kind = SK_TOGGLE, .flags = 0, .group = "Movement", .def = "0", .rec = "" },
+      .page = PG_CONTROLS, .kind = SK_TOGGLE, .flags = 0, .group = "Movement", .def = "1", .rec = "" },
     { .id = "in_toggleCrouch", .label = "Toggle Crouch",
       .desc = "Press crouch once to stay crouched.",
       .page = PG_CONTROLS, .kind = SK_TOGGLE, .flags = 0, .group = "Movement", .def = "0", .rec = "" },
@@ -576,7 +584,7 @@ const Setting Q4_SETTINGS[] = {
     { .id = "r_displayRefresh", .label = "Refresh Rate", .desc = "", .page = PG_DISPLAY, .kind = SK_TEXT, .flags = SF_HIDDEN | SF_CMDLINE, .group = "", .def = "0", .rec = "" },
     { .id = "m_pitch", .label = "Mouse Pitch", .desc = "", .page = PG_CONTROLS, .kind = SK_TEXT, .flags = SF_HIDDEN, .group = "", .def = "0.022", .rec = "" },
     { .id = "image_downSizeSpecularLimit", .label = "", .desc = "", .page = PG_GRAPHICS, .kind = SK_TEXT, .flags = SF_HIDDEN, .group = "", .def = "64", .rec = "" },
-    { .id = "image_downSizeBumpLimit", .label = "", .desc = "", .page = PG_GRAPHICS, .kind = SK_TEXT, .flags = SF_HIDDEN, .group = "", .def = "256", .rec = "" },
+    { .id = "image_downSizeBumpLimit", .label = "", .desc = "", .page = PG_GRAPHICS, .kind = SK_TEXT, .flags = SF_HIDDEN, .group = "", .def = "64", .rec = "" },
     { .id = "g_crosshairCustomFile", .label = "", .desc = "", .page = PG_GAMEPLAY, .kind = SK_TEXT, .flags = SF_HIDDEN, .group = "", .def = "", .rec = "" },
 };
 const int Q4_SETTING_COUNT = COUNTOF(Q4_SETTINGS);

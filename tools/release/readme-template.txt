@@ -7,73 +7,65 @@ A launcher for Quake 4 that keeps your settings the way you set them.
 Start
 -----
 
-Run Quake4Reborn.exe. It finds Quake 4 (GOG and Steam installs are found
-automatically), imports your settings and key bindings, and offers to max
-everything out for your PC. Then press Play.
+Run Quake4Reborn.exe. It finds the GOG and Steam editions by itself, imports
+your settings and key bindings, and shows what it would change to get the best
+picture from your PC. Choose Max out or Keep my settings, then press Play.
 
-Press F3 for Play Hub. Build a 2x or 4x remaster, install full mod ZIPs,
-save and share play profiles or continue a campaign. Engines downloads
-verified Windows x64 packages. Benchmark compares two in-game runs.
-For the full guide see {repo}/blob/v{version}/docs/player-guide.md
+There is no installer. The launcher runs on Windows XP SP3 through Windows 11,
+32-bit or 64-bit.
 
-Press F1 for the keyboard shortcut guide or Ctrl+S to save now.
-Use Ctrl+1 through Ctrl+9 to go straight to a page in sidebar order.
-Ctrl+Tab and Ctrl+Shift+Tab cycle through pages. Esc closes an open
-menu or returns to Home when you are browsing settings.
 
-Ctrl+F finds settings and bindings. Click a star or press Ctrl+D to pin
-a result. Ctrl+P saves and compares named presets. To keep your current
-keys when loading, clear Include bindings in the preview.
+Things to try
+-------------
 
-Ctrl+Z undoes the last edit and Ctrl+Y redoes it. Even Max out and loading
-a preset take just one step. Reborn keeps up to 32 edits per session.
+Point at a setting. The panel on the right draws the difference it makes.
 
-Try Mods > Remaster Textures > Local to work offline. Choose Effects or
-Reflections, select Refined and open Preview. Drag the divider to compare,
-or choose Sphere to rotate both samples. Apply saves your choices. Start
-remaster builds the pack. Real-ESRGAN is optional and needs Vulkan.
+Press Ctrl+K and type what you want: fov, canyon, max out. Enter takes you to
+the setting or the mission, or does it.
 
-To adjust the lighting, go to Graphics > Atmosphere > Edit lighting.
-Press 1 through 4 to change profiles. Drag to compare, then select Build
-pack. Switch Atmosphere off in Graphics or Mods to restore the lights
-on your next retail launch. For openQ4, select the lighting pack in
-Engine setup > Visual packs.
+Press F3 for the Play Hub: the campaign as a route of 29 missions, your saves
+and screenshots, a mod library, play profiles to share, a 2x or 4x remaster of
+the whole game and a benchmark.
 
-The launcher and retail features run on Windows XP SP3 through Windows 11,
-32-bit or 64-bit. The launcher needs no installer.
+Drop a .pk4 or .zip on the window to add a texture pack or a mod.
 
-Optional openQ4 support targets the full Windows x64 package of openQ4
-0.15.0 on 64-bit Windows 7 or newer. Select openQ4 in the sidebar or
-press Ctrl+E. Check the detected installation or browse to the extracted
-folder. Keep your original Quake 4 folder selected for the game data.
-Try Enhanced for soft shadows, GTAO, Ultra SMAA and bloom.
-Select Advanced for Balanced (85% scale) or Cinematic (native scale
-with reflections and bounced light). Temporal AA takes priority over
-SMAA when active. Volumetric lighting, reflections and bounced light
-are experimental.
-Reset on Advanced clears that panel. Reset in Engine setup clears
-all visual overrides and the renderer. Select Quake 4 and Apply to
-return to retail settings, mod folders and Settings Guard.
+Open Mods > Remaster Textures. Choose Weapons and Local to work offline, then
+select Preview to compare. Real-ESRGAN is optional and needs a Vulkan graphics
+card and 64-bit Windows 7 or newer.
 
-Before applying changes, select Test setup > Run test. Reborn starts
-the selected client in a hidden window with a separate test profile.
-Check the renderer, GPU, visual overrides and pack order. View values
-compares your choices with the client's startup settings. Show log opens
-the folder containing the latest report. Return to settings and choose
-Apply, then Play openQ4.
+Open Graphics > Atmosphere > Edit lighting to change the light in the whole
+game with one small pack. Switch it off there to get the original light back.
 
-Experimental openQ4 support for packs is off by default. Under Engine
-setup > Visual packs, add a DDS or TGA texture pack from Mods. The top
-pack wins for matching paths. Apply saves your selection. This uses
-temporary hard links on NTFS. Avoid editing linked archives during play.
-Turn Use visual packs off to compare without losing your selection.
 
-To check the download, run this command in PowerShell in the download folder.
+Keys
+----
 
-    Get-FileHash .\Quake4Reborn-{version}.zip -Algorithm SHA256
+Ctrl+K            find anything, and do it
+Ctrl+1 to Ctrl+9  Home, Play Hub, Optimize, Display, Graphics, Audio,
+and Ctrl+0        Controls, Gameplay, Mods and Launcher
+Ctrl+Z, Ctrl+Y    undo and redo, up to 32 steps
+Ctrl+P            presets
+Ctrl+S            save now (the launcher also saves by itself)
+Ctrl+E            engine setup
+F3                Play Hub
+F1                all shortcuts
+Esc               close, or go Home
 
-Compare the result with the SHA-256 on the GitHub release page. If they
-differ, discard the ZIP.
+
+openQ4 (optional)
+-----------------
+
+openQ4 is an independent engine that plays your copy of Quake 4 with Vulkan,
+soft shadows and modern lighting. It needs 64-bit Windows 7 or newer.
+
+1. Press F3, open Engines and select Download. Or press Ctrl+E and browse to
+   a copy you already have.
+2. Try the Classic or Enhanced look. Advanced has more, such as volumetric
+   light and temporal anti-aliasing.
+3. Test setup > Run test starts the engine out of sight and shows what it
+   really uses.
+4. Apply switches the Play button to openQ4. To go back, select Quake 4 and
+   Apply. Each engine keeps its own settings and saves.
 
 
 Where things are kept
@@ -84,26 +76,54 @@ The launcher's own files are in %APPDATA%\Quake 4 Reborn.
 Portable mode: put an empty file named portable.txt next to the exe, and the
 launcher keeps its files in a Q4R-Data folder next to the exe instead.
 
-In the game's q4base folder the launcher writes Quake4Config.cfg (after a
-backup) and config.spec. With "Guard outside the launcher" on, it also
-writes autoexec.cfg and q4reborn.cfg.
+In your Quake 4 folder the launcher writes:
+
+  q4base\Quake4Config.cfg    your settings, after a backup
+  q4base\config.spec         only if it is missing
+  q4base\autoexec.cfg        one line, and
+  q4base\q4reborn.cfg        this file, with Guard Outside the Launcher on
+  a mod's own folder         mods you install, and the config of mods you play
+  Reborn-archive             earlier versions of those mods
+  savegames folders          save copies you ask for
+
+It never changes Quake4.exe or the game's original archives, and never reads
+your CD key.
 
 
 Removing it
 -----------
 
-Turn off "Guard outside the launcher" on the Launcher page first. That takes
-the launcher's line back out of autoexec.cfg and deletes q4reborn.cfg. Then
-back up the openQ4 subfolder in the launcher data folder to keep your
-openQ4 settings and saves. You can now delete the exe and data folder.
-Your original game config is in
-backups\Quake4Config-original.cfg in the data folder.
+1. Turn off Guard Outside the Launcher on the Launcher page. That takes the
+   launcher's line back out of autoexec.cfg and deletes q4reborn.cfg.
+2. To get your first config back, select Restore beside Original config under
+   Config Backups on the same page.
+3. Copy what you want to keep out of the launcher's folder: presets, mods
+   (your packs), Save backups, and openQ4 (that engine's settings and saves).
+4. Close the launcher, then delete the exe and the launcher's folder.
+
+Mods you installed, Reborn-archive and config.spec stay in the Quake 4 folder.
+Delete them by hand if you no longer want them.
+
+
+Checking the download
+---------------------
+
+Run this in PowerShell in the download folder:
+
+    Get-FileHash .\Quake4Reborn-{version}.zip -Algorithm SHA256
+
+Compare the result with the SHA-256 on the GitHub release page. If they
+differ, discard the ZIP.
 
 
 More
 ----
 
-Help, source code and updates: {repo}
+The full guide:
+{repo}/blob/v{version}/docs/player-guide.md
+
+Help, source code and updates:
+{repo}
 
 Quake 4 Reborn is free software under the GNU General Public License v3
 (LICENSE.txt). It is an unofficial fan project, not affiliated with or

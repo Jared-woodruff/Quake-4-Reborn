@@ -151,7 +151,7 @@ bool Pk4::read_head(int idx, int n, Vec<u8>& out) {
     out.resize((int)want);
     if (!want) return true;
     if (e.method == 0) return read_at(f, data, out.d, want);
-    if (e.method != 8) return false;
+    if (e.method != 8 || e.csize > (65u << 20)) return false;   // read()'s limit
     // a few KB of compressed data hold the first bytes; read more only when they don't
     for (u32 take = rt_min<u32>(e.csize, 4096 + want);; take = e.csize) {
         Vec<u8> comp;

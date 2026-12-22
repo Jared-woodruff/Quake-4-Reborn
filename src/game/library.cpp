@@ -80,6 +80,11 @@ static bool modFile(const Str& file) {
     return lower == "description.txt" || lower == "version.txt" || lower == "cover.png" || lower == "cover.tga" ||
            lower == "readme.txt" || lower == "readme.md" || lower == "license.txt" || lower.ends_with(".pk4");
 }
+// A Mac adds these to its ZIPs: "__MACOSX/Mod/._pak001.pk4" and ".DS_Store".
+static bool macJunk(const Str& name) {
+    Str leaf = path_file(name.c());
+    return name.istarts_with("__MACOSX/") || leaf.starts_with("._") || leaf == ".DS_Store";
+}
 static bool readEntry(Pk4& zip, int i, Vec<u8>& b) {
     return zip.read(i, b) && crc32_update(0, b.d, b.n) == zip.entries[i].crc;
 }
@@ -94,7 +99,7 @@ Bundle inspect(const Q4Install& game, const Str& path) {
     bool first = true;
     for (const auto& e : z.entries) {
         Str n = canonical(e.name);
-        if (!n.lower().ends_with(".pk4")) continue;
+        if (!n.lower().ends_with(".pk4") || macJunk(n)) continue;
         m.full = true;
         Str pre = n.sub(0, n.rfind_char('/') + 1);
         if (!first && pre != m.prefix) {
@@ -117,6 +122,7 @@ Bundle inspect(const Q4Install& game, const Str& path) {
     for (int i = 0; i < z.entries.n; i++) {
         const auto& e = z.entries[i];
         Str n = canonical(e.name);
+        if (macJunk(n)) continue;
         if (!validPath(n) || (e.flags & 1) || (e.method != 0 && e.method != 8) || e.usize > (1024u << 20)) {
             m.reason = "Unsupported ZIP entry. Use standard, unencrypted files up to 1 GB each.";
             return m;
@@ -192,7 +198,9 @@ void archives(const Q4Install& game, Vec<Archived>& out) {
         fs_file_info(marker(path).c(), &a.time, 0);
         out.push(a);
     }
-    vec_sort(out, [](const Archived& a, const Archived& b) { return a.time > b.time; });
+    // by when each was archived, the stamp after "<folder>-"; the marker's date is the install's
+    auto stamp = [](const Archived& a) { return path_file(a.path.c()).sub(a.folder.len() + 1); };
+    vec_sort(out, [&](const Archived& a, const Archived& b) { return str_cmp(stamp(a).c(), stamp(b).c()) > 0; });
 }
 bool restore(const Q4Install& game, const Archived& row, Str& err) {
     Str parent = join(game.dir, "Reborn-archive"), dir = join(game.dir, row.folder);
@@ -224,6 +232,18 @@ static void discardStage(const Str& dir, int depth) {
         }
     RemoveDirectoryW(WBuf(dir));
 }
+// Stages a crash or a power cut left behind: "<prefix>-<pid>-<tick>" and nothing else.
+// One launcher and one hub job run at a time, so none of them is in use.
+static void sweepStages(const Str& root, const Str& prefix) {
+    Vec<Str> names;
+    if (!plain(root) || !fs_list(root.c(), names, true)) return;
+    for (const auto& n : names) {
+        if (!n.starts_with((prefix + "-").c())) continue;
+        int dashes = 0, digits = 0, other = 0;
+        for (int i = prefix.len() + 1; i < n.len(); i++) (is_digit(n[i]) ? digits : n[i] == '-' ? dashes : other)++;
+        if (digits && dashes == 1 && !other) discardStage(join(root, n), 0);
+    }
+}
 struct Stage {
     Str dir;
     ~Stage() {
@@ -239,7 +259,7 @@ static bool carryUserFiles(const Str& old, const Str& stage) {
         Vec<Str> names;
         if (!plain(src) || !fs_list(src.c(), names, false) || !fs_mkdirs(dst.c())) return false;
         for (const auto& n : names) {
-            if (!i && path_ext(n.c()) != ".cfg") continue;
+            if (!i && path_ext(n.c()) != ".cfg" && !n.ieq("config.spec")) continue;
             if (!component(n) || !plain(join(src, n)) || !fs_copy(join(src, n).c(), join(dst, n).c(), false))
                 return false;
         }
@@ -254,6 +274,7 @@ bool install(const Q4Install& game, const Bundle& plan, Str& err) {
     Str target = join(game.dir, m.folder), archive;
     if (!archiveRoot(game, archive, m.folder))
         return fail(err, "Cannot write to that game folder. Check its permissions.");
+    sweepStages(path_dir(archive.c()), "Reborn-stage");
     Str staging = temporary(path_dir(archive.c()), "Reborn-stage");
     Pk4 z;
     if (!z.open(m.source.c()) || !CreateDirectoryW(WBuf(staging), 0))
@@ -263,7 +284,7 @@ bool install(const Q4Install& game, const Bundle& plan, Str& err) {
     StrMap seen;
     for (int i = 0; i < z.entries.n; i++) {
         Str n = canonical(z.entries[i].name);
-        if (n.ends_with("/") || !n.starts_with(m.prefix.c())) continue;
+        if (n.ends_with("/") || macJunk(n) || !n.starts_with(m.prefix.c())) continue;
         Str leaf = n.sub(m.prefix.len());
         if (!component(leaf) || !modFile(leaf) || seen.get(leaf.lower().c()) >= 0)
             return fail(err, "Unexpected file in mod ZIP.");
@@ -282,6 +303,7 @@ bool install(const Q4Install& game, const Bundle& plan, Str& err) {
     Ini meta;
     meta.set("install", "folder", m.folder.c());
     if (count != m.packs || !meta.save(marker(staging).c())) return fail(err, "The mod could not be verified.");
+    z.close();   // it may lie in the folder that is about to be renamed
     if (q4_game_running() || q4_game_running(0, OQ_CLIENT))
         return fail(err, "Close the game before installing a mod.");
     if (m.update &&
@@ -313,6 +335,7 @@ bool clientZip(const Str& zip, const Str& target, Str& err, volatile LONG* stop)
     }
     if (clients != 1 || !validPath(prefix + OQ_CLIENT)) return fail(err, "Missing or ambiguous Windows client.");
     Str parent = path_dir(target.c()), stage = temporary(parent, "engine");
+    sweepStages(parent, "engine");
     if (!fs_mkdirs(parent.c()) || !plain(parent) || !CreateDirectoryW(WBuf(stage), 0))
         return fail(err, "Cannot create staging folder.");
     Stage cleanup{stage};
@@ -346,6 +369,7 @@ Conflict conflicts(const Q4Install& game, const Str& mod, const PackLibrary& lib
     Conflict result;
     StrMap seen;
     Vec<Str> owners;
+    Vec<u8> counted;   // one per key of seen
     int n = 0;
     auto add = [&](const Str& file, const Str& owner) {
         Pk4 z;
@@ -362,14 +386,16 @@ Conflict conflicts(const Q4Install& game, const Str& mod, const PackLibrary& lib
                 result.partial = true;
                 break;
             }
-            int prior = seen.get(k.c());
-            if (prior < 0)
+            int slot = seen.find(k.c());
+            if (slot < 0) {
                 seen.put(k.c(), pos, false);
-            else if (owners[prior] != owner) {
+                counted.push(0);
+            } else if (!counted[slot] && owners[seen.vals[slot]] != owner) {
                 if (!result.count) {
                     result.path = k;
-                    result.winner = owners[prior];
+                    result.winner = owners[seen.vals[slot]];
                 }
+                counted[slot] = 1;
                 result.count++;
             }
         }
@@ -382,7 +408,7 @@ Conflict conflicts(const Q4Install& game, const Str& mod, const PackLibrary& lib
             if (path_ext(name.c()) == ".pk4") add(join(dir, name), mod);
     }
     for (const auto& p : lib.packs)
-        if (p.enabled) add(p.path, p.file);
+        if (p.enabled && !p.addon) add(p.path, p.file);   // add-ons load only with their own maps
     return result;
 }
 bool picture(const Str& path, Image& im) {
@@ -539,8 +565,9 @@ void releases(const Str& json, Vec<Release>& items) {
         Str row = json.sub(start, next < 0 ? json.len() - start : next - start);
         start += 10;
         Str tag = field(row, "tag_name");
-        int parts[3];
+        int parts[3], early = row.find("\"prerelease\"");
         if (!tag.starts_with("v") || !version(tag, parts)) continue;
+        if (early >= 0 && row.sub(early + 12, 6).find("t") >= 0) continue;      // : true
         Str file = "openq4-" + tag.sub(1) + "-windows-x64.zip";
         Str url = "https://github.com/themuffinator/openQ4/releases/download/" + tag + "/" + file;
         int pos = row.find(("\"" + url + "\"").c());

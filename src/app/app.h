@@ -16,13 +16,23 @@
 #include "game/q4mods.h"
 #include "game/q4remaster.h"
 
+static const int BASE_W = 1240, BASE_H = 760;     // the window at first start, in 96-DPI units
 static const int MIN_W = 1040, MIN_H = 640;
-enum Page { P_HOME, P_OPTIMIZE, P_DISPLAY, P_GRAPHICS, P_AUDIO, P_CONTROLS, P_GAMEPLAY, P_MODS, P_SETTINGS, P_COUNT };
+static const float TITLE_H = 44, FOOTER_H = 68;
+enum Page { P_HOME, P_HUB, P_OPTIMIZE, P_DISPLAY, P_GRAPHICS, P_AUDIO, P_CONTROLS, P_GAMEPLAY, P_MODS, P_SETTINGS, P_COUNT };
 enum Policy { POLICY_ASK, POLICY_RESTORE, POLICY_KEEP };
 enum AfterLaunch { AFTER_MINIMIZE, AFTER_KEEP, AFTER_CLOSE };
-enum Modal { MODAL_NONE, MODAL_WELCOME, MODAL_NOTFOUND, MODAL_REPORT, MODAL_CONFIRM, MODAL_SHORTCUTS, MODAL_HARDWARE, MODAL_FIND, MODAL_PRESETS, MODAL_STUDIO, MODAL_ATMOSPHERE, MODAL_ENGINE, MODAL_HUB };
+enum Modal { MODAL_NONE, MODAL_WELCOME, MODAL_NOTFOUND, MODAL_REPORT, MODAL_CONFIRM, MODAL_SHORTCUTS, MODAL_HARDWARE, MODAL_FIND, MODAL_PRESETS, MODAL_STUDIO, MODAL_ATMOSPHERE, MODAL_ENGINE };
 
-struct Toast { Str text; u32 col; float t; };
+struct Toast { Str text; u32 col; float t; int undo; bool closing = false; };   // undo: the history_mark it can take back
+// Work in the background, as the launch bar shows it.
+struct TaskInfo {
+    Str title, detail;
+    float part = -1;                  // 0..1, or -1 when there is no telling
+    void (*cancel)() = 0;
+    const char* cancelLabel = "Cancel";
+    int page = -1, tab = -1;          // where to see more of it
+};
 
 // A pack being copied into the library on a worker thread.
 struct PackCopy {
@@ -115,6 +125,7 @@ struct App {
     // intel side panel
     const Setting* intel = 0;
     Str intelTitle, intelText;       // custom intel (non-setting rows)
+    Str intelView;                   // and its preview (preview.h)
 
     // background art
     Image marine, cover;               // embedded illustration and the Play page's fitted copy
@@ -198,7 +209,6 @@ void app_go_to(int page);
 void app_shutdown();
 void app_resize(int w, int h);
 void app_set_dpi(UINT dpi);
-void app_toast(const char* text, u32 col = 0);
 void app_mark_dirty(const char* description, u32 edit = 0);
 bool app_save_now();
 bool app_set_guard(bool enabled);
@@ -215,9 +225,9 @@ struct ArgsFit {
 const ArgsFit& app_extra_args_fit(bool argsChanged = false);
 bool app_set_install(const Q4Install& in, bool import);
 void app_select_folder();
+void save_shortcut();                      // Ctrl+S: at once, and says so
 bool app_import_from_game();
 void app_open_confirm(const char* title, const char* text, const char* ok, int action);
-bool app_title_hit(int x, int y);          // WM_NCHITTEST: inside the draggable title bar
 bool app_save_options();
 bool app_apply_engine(const OqSettings& draft);
 void app_report_apply(int mode);           // 0 = per-row choices, 1 = restore all, 2 = keep all
@@ -255,14 +265,33 @@ void app_esrgan_download();
 void app_esrgan_cancel();
 void app_esrgan_choose();
 void docs_mod_folders(Vec<ModFolder>& out);   // --docs: made-up mod folders
+OqInstall docs_engine();                      // and an openQ4 to go with them
 
 // confirm actions
 enum { CONFIRM_REIMPORT = 1, CONFIRM_RESET_BINDS, CONFIRM_REMOVE_HOOK, CONFIRM_RESTORE_BACKUP, CONFIRM_RESET_ALL,
        CONFIRM_REPLACE_PACK, CONFIRM_REMOVE_PACK, CONFIRM_DISCARD_REMASTER, CONFIRM_RESTART_REMASTER };
 
+// chrome.cpp
+float nav_width();
+void draw_nav();
+void draw_titlebar();
+void draw_footer();
+void draw_task_line(const RectF& r);           // Home has no launch bar: what is at work, on one line
+void draw_toasts(float dt);
+bool app_title_hit(int x, int y);          // WM_NCHITTEST: inside the draggable title bar
+void app_toast(const char* text, u32 col = 0, bool undo = false);   // undo: offers to take back the last change
+void launch_summary(Str& name, Str& look); // what Play starts: "GOG 1.4.3", "1920 x 1080, 8x AA"
+bool save_problem();
+void fix_all_issues();                     // pages.cpp
+
 // pages.cpp
 void page_home(const RectF& r);
+void page_hub(const RectF& r);             // hubview.cpp
+float page_heading(const RectF& r, int p, float keep = 0);   // title and subtitle; returns the height used
+void remaster_progress(const RemasterStatus& st, Str& title, Str& detail, float& part);
 void page_optimize(const RectF& r);
+Str max_summary(const MaxPlan& m);         // "1920 x 1080 . 120 Hz . 8x AA . Ultra textures"
+Str ago_text(u64 fileTime);                // "3 h ago"
 void page_display(const RectF& r);
 void page_settings_generic(const RectF& r, int pg);
 void page_controls(const RectF& r);

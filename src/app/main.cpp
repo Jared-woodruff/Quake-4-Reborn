@@ -8,6 +8,7 @@
 #include "core/image.h"
 #include "core/prof.h"
 #include "core/sys.h"
+#include "gfx/scene.h"
 #include "resource.h"
 #include <shellapi.h>
 #include <ole2.h>
@@ -15,7 +16,6 @@
 App app;
 
 static const wchar_t* WND_CLASS = L"Quake4RebornWnd";
-static const int BASE_W = 1240, BASE_H = 760;
 
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
@@ -24,7 +24,7 @@ static const int BASE_W = 1240, BASE_H = 760;
 #define WM_MOUSEHWHEEL 0x020E
 #endif
 
-int selftest_main(const char* dataDir, const char* aiDir);   // selftest.cpp
+int selftest_main(const char* dataDir, const char* aiDir, const char* only);   // selftest.cpp
 int remaster_cli_main(const Vec<Str>& args);   // selftest.cpp
 int badge_cli_main(const char* dir);           // selftest.cpp
 
@@ -72,6 +72,19 @@ static void present(HDC dc) {
     BitBlt(dc, 0, 0, app.bw, app.bh, app.memdc, 0, 0, SRCCOPY);
 }
 
+// Pickers and questions open inside a frame and keep the messages going. A size or a scale that
+// arrives then waits: the frame that is still open uses the fonts and the picture.
+static bool g_inFrame, g_sizeLater;
+
+static void draw_now(HWND h, float dt) {
+    g_inFrame = true;
+    app_frame(dt);
+    g_inFrame = false;
+    HDC dc = GetDC(h);
+    present(dc);
+    ReleaseDC(h, dc);
+}
+
 static void render_frame() {
     double now = sys_time();
     float dt = (float)(now - app.lastTime);
@@ -79,13 +92,16 @@ static void render_frame() {
     if (dt < 0) dt = 0;
     app_update(dt);
     dt = rt_min(dt, 0.1f);   // clamp animation time only, never autosave
-    if (!app.minimized && app.hwnd) {
-        app_frame(dt);
-        HDC dc = GetDC(app.hwnd);
-        present(dc);
-        ReleaseDC(app.hwnd, dc);
-    }
+    if (!app.minimized && app.hwnd) draw_now(app.hwnd, dt);
     reset_frame_input();
+    if (g_sizeLater && !IsIconic(app.hwnd)) {
+        g_sizeLater = false;
+        RECT rc;
+        GetClientRect(app.hwnd, &rc);
+        app_set_dpi(sys_dpi_for_window(app.hwnd));
+        make_backbuffer(rc.right, rc.bottom);
+        app_resize(app.bw, app.bh);
+    }
 }
 
 // ============================================================ window
@@ -138,7 +154,7 @@ static void resize_track(HWND h, LPARAM lp) {
     POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
     ClientToScreen(h, &p);
     int dx = p.x - g_sizeStart.x, dy = p.y - g_sizeStart.y;
-    int minW = f_iround(MIN_W * app.s), minH = f_iround(MIN_H * app.s);
+    int minW = f_iround(MIN_W * app.dpi / 96.0f), minH = f_iround(MIN_H * app.dpi / 96.0f);
     RECT r = g_sizeRect;
     if (g_sizeEdges & EDGE_L) r.left = rt_min((int)r.left + dx, (int)r.right - minW);
     if (g_sizeEdges & EDGE_R) r.right = rt_max((int)r.right + dx, (int)r.left + minW);
@@ -147,8 +163,10 @@ static void resize_track(HWND h, LPARAM lp) {
     SetWindowPos(h, 0, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-static void mouse_button(int b, bool down) {
+static void mouse_button(int b, bool down, LPARAM lp) {
     Input& in = ui.in;
+    in.mx = (float)(short)LOWORD(lp);        // a pen or a remote session may press without moving first
+    in.my = (float)(short)HIWORD(lp);
     if (down) {
         in.down[b] = true;
         in.pressed[b] = true;
@@ -168,12 +186,18 @@ static void save_window_placement() {
     memset(&wp, 0, sizeof(wp));
     wp.length = sizeof(wp);
     if (!GetWindowPlacement(app.hwnd, &wp)) return;
-    RECT r = wp.rcNormalPosition;
+    RECT r = wp.rcNormalPosition;           // relative to the work area, unlike where the window is created
+    MONITORINFO mi = {};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi))
+        OffsetRect(&r, mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
+    app.ini.set_int("window", "dpi", (int)app.dpi);
     app.ini.set_int("window", "x", r.left);
     app.ini.set_int("window", "y", r.top);
     app.ini.set_int("window", "w", r.right - r.left);
     app.ini.set_int("window", "h", r.bottom - r.top);
-    app.ini.set_bool("window", "maximized", wp.showCmd == SW_SHOWMAXIMIZED);
+    app.ini.set_bool("window", "maximized", wp.showCmd == SW_SHOWMAXIMIZED ||
+                     (wp.showCmd == SW_SHOWMINIMIZED && (wp.flags & WPF_RESTORETOMAXIMIZED)));
 }
 
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -208,17 +232,14 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_SIZE:
         if (wp == SIZE_MINIMIZED) { app.minimized = true; return 0; }
         app.minimized = false;
+        if (g_inFrame) { g_sizeLater = true; return 0; }
         make_backbuffer(LOWORD(lp), HIWORD(lp));
         app_resize(app.bw, app.bh);
-        if (app.lastTime > 0) {   // keep drawing during live resize (the main loop is blocked then)
-            app_frame(0);
-            HDC dc = GetDC(h);
-            present(dc);
-            ReleaseDC(h, dc);
-        }
+        if (app.lastTime > 0) draw_now(h, 0);   // keep drawing during live resize (the main loop is blocked then)
         return 0;
     case WM_DPICHANGED: {
-        app_set_dpi(HIWORD(wp));
+        if (g_inFrame) g_sizeLater = true;
+        else app_set_dpi(HIWORD(wp));
         RECT* r = (RECT*)lp;
         SetWindowPos(h, 0, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
@@ -249,19 +270,29 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN: {
         int e = ui.popupId ? 0 : edges_at(h, (short)LOWORD(lp), (short)HIWORD(lp));
         if (e) { resize_begin(h, e, lp); return 0; }
-        mouse_button(0, true);
+        mouse_button(0, true, lp);
+        // Timed here: with CS_DBLCLKS the second of two quick presses would be another message
+        static DWORD lastDown;
+        static int lastX, lastY;
+        DWORD t = (DWORD)GetMessageTime();
+        int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
+        int rx = GetSystemMetrics(SM_CXDOUBLECLK) / 2, ry = GetSystemMetrics(SM_CYDOUBLECLK) / 2;
+        in.dbl = lastDown && t - lastDown <= GetDoubleClickTime() && x >= lastX - rx && x <= lastX + rx && y >= lastY - ry && y <= lastY + ry;
+        lastDown = in.dbl ? 0 : t;
+        lastX = x;
+        lastY = y;
         return 0;
     }
     case WM_LBUTTONUP:
         if (g_sizeEdges) { g_sizeEdges = 0; ReleaseCapture(); return 0; }
-        mouse_button(0, false);
+        mouse_button(0, false, lp);
         return 0;
-    case WM_RBUTTONDOWN: mouse_button(1, true); return 0;
-    case WM_RBUTTONUP: mouse_button(1, false); return 0;
-    case WM_MBUTTONDOWN: mouse_button(2, true); return 0;
-    case WM_MBUTTONUP: mouse_button(2, false); return 0;
-    case WM_XBUTTONDOWN: mouse_button(HIWORD(wp) == XBUTTON1 ? 3 : 4, true); return TRUE;
-    case WM_XBUTTONUP: mouse_button(HIWORD(wp) == XBUTTON1 ? 3 : 4, false); return TRUE;
+    case WM_RBUTTONDOWN: mouse_button(1, true, lp); return 0;
+    case WM_RBUTTONUP: mouse_button(1, false, lp); return 0;
+    case WM_MBUTTONDOWN: mouse_button(2, true, lp); return 0;
+    case WM_MBUTTONUP: mouse_button(2, false, lp); return 0;
+    case WM_XBUTTONDOWN: mouse_button(HIWORD(wp) == XBUTTON1 ? 3 : 4, true, lp); return TRUE;
+    case WM_XBUTTONUP: mouse_button(HIWORD(wp) == XBUTTON1 ? 3 : 4, false, lp); return TRUE;
     case WM_CAPTURECHANGED:
         if ((HWND)lp != h) {
             g_sizeEdges = 0;
@@ -273,8 +304,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
-        // A quick chord can be released before the next frame is drawn.
-        KeyEvent k = { (UINT)wp, lp, true, (GetKeyState(VK_CONTROL) & 0x8000) != 0,
+        // A quick chord can be released before the next frame is drawn. AltGr reports Ctrl as well,
+        // but it types a character: not a shortcut.
+        KeyEvent k = { (UINT)wp, lp, true, (GetKeyState(VK_CONTROL) & 0x8000) != 0 && !(GetKeyState(VK_MENU) & 0x8000),
                        (GetKeyState(VK_SHIFT) & 0x8000) != 0 };
         in.keys.push(k);
         if (m == WM_SYSKEYDOWN && (wp == VK_F4)) break;   // Alt+F4 closes
@@ -337,13 +369,13 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             if (DragQueryFileW(drop, i, buf.d, len + 1)) files.push(str_from_wide(buf.d));
         }
         DragFinish(drop);
-        if (files.n && app.modal == MODAL_HUB && files.n==1 && hub::h.tab==hub::MODS) {
+        if (files.n == 1 && app.page == P_HUB && !app.modal && hub::h.tab == hub::MODS) {
             if (!hub_offer(files[0])) { close_tool(); app_go_to(P_MODS); app_packs_add(files); }
         } else if (files.n && app.modal == MODAL_NONE) {
             app_go_to(P_MODS);
             app_packs_add(files);
             ui.request_frames();
-        }
+        } else if (files.n) app_toast("Close this dialog, then drop the files again.", th::warn);
         return 0;
     }
     case WM_CLOSE:
@@ -391,18 +423,20 @@ static bool create_window() {
     if (w > ww) w = ww;
     if (h > wh) h = wh;
     int x = work.left + (ww - w) / 2, y = work.top + (wh - h) / 2;
+    bool restored = false;
     // restore the last position if it is still on a monitor
     if (app.ini.has("window", "w")) {
         RECT r;
         r.left = app.ini.get_int("window", "x");
         r.top = app.ini.get_int("window", "y");
-        r.right = r.left + rt_max(f_iround(MIN_W * app.s), app.ini.get_int("window", "w"));
-        r.bottom = r.top + rt_max(f_iround(MIN_H * app.s), app.ini.get_int("window", "h"));
+        r.right = r.left + rt_max(400, app.ini.get_int("window", "w"));
+        r.bottom = r.top + rt_max(300, app.ini.get_int("window", "h"));
         RECT title = { r.left + 40, r.top, r.right - 120, r.top + 30 };
         HMONITOR mon = MonitorFromRect(&title, MONITOR_DEFAULTTONULL);
         MONITORINFO mi = {};
         mi.cbSize = sizeof(mi);
         if (mon && GetMonitorInfoW(mon, &mi)) {
+            restored = true;
             work = mi.rcWork;
             ww = work.right - work.left;
             wh = work.bottom - work.top;
@@ -417,15 +451,16 @@ static bool create_window() {
                                WS_POPUP | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
                                x, y, w, h, 0, 0, hi, 0);
     if (!app.hwnd) return false;
+    // This monitor's scale can differ from the main one's. A saved size is in the pixels of the scale it was saved at.
     UINT dpi = sys_dpi_for_window(app.hwnd);
-    if (dpi != app.dpi) {
-        float k = dpi / (float)app.dpi;
-        app_set_dpi(dpi);
-        w = rt_min(ww, f_iround(w * k));
-        h = rt_min(wh, f_iround(h * k));
-        SetWindowPos(app.hwnd, 0, rt_min(x, (int)work.right - w), rt_min(y, (int)work.bottom - h),
-                     w, h, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
+    int was = restored ? app.ini.get_int("window", "dpi", (int)dpi) : (int)app.dpi;
+    float k = dpi / (float)rt_clamp(was, 48, 960), least = dpi / 96.0f;
+    if (dpi != app.dpi) app_set_dpi(dpi);
+    int nw = rt_min(ww, rt_max(f_iround(MIN_W * least), f_iround(w * k)));
+    int nh = rt_min(wh, rt_max(f_iround(MIN_H * least), f_iround(h * k)));
+    if (nw != w || nh != h)
+        SetWindowPos(app.hwnd, 0, rt_min(x, (int)work.right - nw), rt_min(y, (int)work.bottom - nh), nw, nh,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
     RECT rc;
     GetClientRect(app.hwnd, &rc);
     make_backbuffer(rc.right, rc.bottom);
@@ -450,14 +485,14 @@ static void message_loop() {
             DispatchMessageW(&msg);
         }
         if (!app.running) break;
-        bool playing = q4_session_active(app.session);
+        bool playing = q4_session_active(app.session) || app.externalPlay || hub::h.test.process;
         double interval;
         if (app.minimized) interval = 0.25;
         else if (playing && !app.focused) interval = 0.2;      // the game is in front: stay out of its way
         else if (input) interval = 1.0 / 60;
         else if (ui.animating) interval = app.focused ? 1.0 / 60 : 1.0 / 30;
-        else if (!app.focused) interval = 1.0 / 20;
-        else interval = app.animations ? 1.0 / 30 : 0.25;
+        else if (!app.animations) interval = 0.25;
+        else interval = app.focused ? 1.0 / 30 : 1.0 / 20;
         // slow (XP-era) machines: spend at most about half the time drawing while
         // the user interacts, a quarter while idle; the rest stays with the system
         interval = rt_max(interval, frameCost * ((input || ui.animating) ? 2.0 : 4.0));
@@ -491,12 +526,18 @@ struct ShotOptions {
     int fps = 0;                 // simulated frames per second (default 60)
     Str script;                  // timed actions, see run_script_event
     bool cursor = false;         // draw a mouse pointer (always on when recording)
+    Str intel;                   // the row the side panel describes, by its preview id
 };
 
 // ---- scripted input for recordings: "F:action;F:action;..." where F is the
-// frame number and positions are in 96-DPI units (they scale with --scale):
+// frame number and positions are in 96-DPI units (they scale with --scale).
+// A position can also be a control by the name it has in the code, and how far
+// across and down it to point: @fix_all, @nav/4, @r_multiSamples/3:0.7:0.5.
+// Tabs are counted from 0 in the same way: @hub_tabs/2, @sections/3/1.
+// The run fails (exit code 4, see the log) when that control isn't there.
 //   move=x,y[,frames]   glide the pointer there (default 12 frames, eased)
 //   mouse=x,y           put the pointer there
+//   row=name            scroll to a row of the page: a setting, or an id like set_backups
 //   click[=frames]      hold the left button for this many frames (default 1)
 //   wheel=n             turn the mouse wheel n notches (positive = up)
 //   text=string type text into the focused field
@@ -511,7 +552,8 @@ struct ShotState {
     int releaseAt = -1;
     int rippleAt = -1000;
     float rippleX = 0, rippleY = 0;
-    bool cursor = false;
+    int rowAt = -1;
+    bool cursor = false, failed = false;
 };
 
 static void split_on(const Str& s, char sep, Vec<Str>& out) {
@@ -529,15 +571,16 @@ static void parse_script(const Str& s, Vec<ShotEvent>& out) {
     Vec<Str> parts;
     split_on(s, ';', parts);
     for (int i = 0; i < parts.n; i++) {
-        Str p = parts[i].trim();
+        Str p = parts[i];
         int colon = p.find_char(':');
         if (colon <= 0) continue;
         ShotEvent e;
         e.frame = p.sub(0, colon).to_int();
         Str rest = p.sub(colon + 1, p.len() - colon - 1);
         int eq = rest.find_char('=');
-        if (eq >= 0) { e.cmd = rest.sub(0, eq); e.arg = rest.sub(eq + 1, rest.len() - eq - 1); }
-        else e.cmd = rest;
+        if (eq >= 0) { e.cmd = rest.sub(0, eq).trim(); e.arg = rest.sub(eq + 1, rest.len() - eq - 1); }
+        else e.cmd = rest.trim();
+        if (!e.cmd.ieq("text")) e.arg = e.arg.trim();      // text can be a space
         out.push(e);
     }
 }
@@ -567,19 +610,63 @@ static void open_modal(const Str& m) {
     else if (m.ieq("newhardware")) app_demo_hardware(true, true);
 }
 
+// Where an event points. The rest of its arguments, if any, follow in a[0].
+static bool script_point(Vec<Str>& a, float& x, float& y) {
+    if (!a.n) return false;
+    if (a[0].starts_with("@")) {
+        Vec<Str> parts;
+        split_on(a[0].sub(1), ':', parts);
+        a.remove(0);
+        if (!parts.n) return false;
+        Vec<Str> name;
+        split_on(parts[0], '/', name);
+        if (!name.n) return false;
+        int n = name.n > 1 ? name[1].to_int() : 0;
+        u32 id = ui_id(name[0].c(), n), tab = 0;
+        if (name.n == 2) tab = ui_id2(ui_id(name[0].c()), n);
+        else if (name.n > 2) id = ui_id2(id, name[2].to_int());
+        for (int i = 0; i < ui.stops.n; i++) {
+            if (ui.stops[i].id != id && (!tab || ui.stops[i].id != tab)) continue;
+            const RectF& r = ui.stops[i].r;
+            x = r.x + r.w * (parts.n > 1 ? parts[1].to_float() : 0.5f);
+            y = r.y + r.h * (parts.n > 2 ? parts[2].to_float() : 0.5f);
+            return true;
+        }
+        return false;
+    }
+    if (a.n < 2) return false;
+    x = a[0].to_float() * app.s;
+    y = a[1].to_float() * app.s;
+    a.remove(0);
+    a.remove(0);
+    return true;
+}
+
 static void run_script_event(const ShotEvent& e, int f, ShotState& st) {
     Vec<Str> a;
     split_on(e.arg, ',', a);
-    float s = app.s;
-    if (e.cmd.ieq("move") && a.n >= 2) {
-        st.fromX = ui.in.mx; st.fromY = ui.in.my;
-        st.toX = a[0].to_float() * s; st.toY = a[1].to_float() * s;
-        if (st.fromX < 0) { st.fromX = st.toX; st.fromY = st.toY; }
+    if (e.cmd.ieq("move") || e.cmd.ieq("mouse")) {
+        float x = 0, y = 0;
+        if (!script_point(a, x, y)) {
+            log_write("script: nothing to point at for %s=%s in frame %d", e.cmd.c(), e.arg.c(), f);
+            st.failed = true;
+            return;
+        }
+        if (e.cmd.ieq("mouse")) {
+            ui.in.mx = x; ui.in.my = y;
+            st.glideLen = 0;
+            return;
+        }
+        st.fromX = ui.in.mx < 0 ? x : ui.in.mx;
+        st.fromY = ui.in.mx < 0 ? y : ui.in.my;
+        st.toX = x; st.toY = y;
         st.glideStart = f;
-        st.glideLen = a.n >= 3 ? rt_max(1, a[2].to_int()) : 12;
-    } else if (e.cmd.ieq("mouse") && a.n >= 2) {
-        ui.in.mx = a[0].to_float() * s; ui.in.my = a[1].to_float() * s;
-        st.glideLen = 0;
+        st.glideLen = a.n ? rt_max(1, a[0].to_int()) : 12;
+    } else if (e.cmd.ieq("row")) {
+        app.findRow = ui_id(e.arg.c());
+        app.findPending = true;
+        app.findUntil = ui.time + 0.2f;
+        st.rowAt = f;
     } else if (e.cmd.ieq("click")) {
         ui.in.down[0] = true; ui.in.pressed[0] = true;
         st.releaseAt = f + (a.n ? rt_clamp(a[0].to_int(), 1, 10000) : 1);
@@ -617,7 +704,7 @@ static void draw_pointer(const ShotState& st, int f) {
 }
 
 static int page_from_name(const Str& n) {
-    static const char* const names[P_COUNT] = { "home", "optimize", "display", "graphics", "audio", "controls", "gameplay", "mods", "launcher" };
+    static const char* const names[P_COUNT] = { "home", "hub", "optimize", "display", "graphics", "audio", "controls", "gameplay", "mods", "launcher" };
     for (int i = 0; i < P_COUNT; i++) if (n.ieq(names[i])) return i;
     return -1;
 }
@@ -635,9 +722,12 @@ static int run_screenshot(const ShotOptions& o) {
     app_start_art_sync();
     int pg = page_from_name(o.page);
     if (pg >= 0) app.page = pg;
+    if (pg == P_HUB) hub_enter();
     app.scroll[app.page] = o.scroll * app.s;
     if (!o.modal.empty()) open_modal(o.modal);
     if (o.demoReport) app_demo_report();
+    if (const Setting* st = q4_setting(o.intel.c())) app.intel = st;
+    else if (!o.intel.empty()) { app.intelTitle = o.intel; app.intelView = o.intel; }
     app.pageT = 1;
     app.modalT = 1;
     ui.in.mx = o.mx;
@@ -662,6 +752,11 @@ static int run_screenshot(const ShotOptions& o) {
         }
         app_update(dt);
         app_frame(dt);
+        if (st.rowAt == f && app.findPending) {
+            log_write("script: the page has no such row in frame %d", f);
+            st.failed = true;
+        }
+        if (st.failed) return 4;
         if (!o.record.empty()) {
             draw_pointer(st, f);
             frame.alloc(app.bw, app.bh);
@@ -693,6 +788,50 @@ static int run_screenshot(const ShotOptions& o) {
     return 0;
 }
 
+// dev: --scene <file.png> [WxH] [key=value;...] draws the scene of the setting
+// previews on its own, with the fields of SceneLook as keys.
+static int scene_cli(const Vec<Str>& args, int at) {
+    SceneLook k;
+    int w = 520, h = 292, bench = 0;
+    for (int i = at + 1; i < args.n; i++) {
+        int x = args[i].find_char('x');
+        if (x > 0 && args[i].find_char('=') < 0) { w = args[i].sub(0, x).to_int(); h = args[i].sub(x + 1).to_int(); continue; }
+        Vec<Str> parts;
+        split_on(args[i], ';', parts);
+        for (int j = 0; j < parts.n; j++) {
+            int eq = parts[j].find_char('=');
+            if (eq < 0) continue;
+            Str key = parts[j].sub(0, eq);
+            float v = parts[j].sub(eq + 1).to_float();
+            int n = f_iround(v);
+            if (key.ieq("bench")) bench = n;      // also time this many frames, into <file.png>.txt
+            struct { const char* name; int* i; float* f; bool* b; } to[] = {
+                { "shot", &k.shot, 0, 0 }, { "fov", 0, &k.fov, 0 }, { "samples", &k.samples, 0, 0 }, { "a2c", 0, 0, &k.alphaToCoverage },
+                { "aniso", &k.aniso, 0, 0 }, { "lodbias", 0, &k.lodBias, 0 }, { "texels", &k.texels, 0, 0 },
+                { "compressed", 0, 0, &k.compressed }, { "packed", 0, 0, &k.packedNormals }, { "shadows", 0, 0, &k.shadows },
+                { "specular", 0, 0, &k.specular }, { "bump", 0, 0, &k.bump }, { "ambient", 0, 0, &k.ambient }, { "flat", 0, &k.flatLight, 0 },
+                { "bolt", &k.bolt, 0, 0 }, { "flash", &k.flash, 0, 0 }, { "player", &k.player, 0, 0 }, { "sparks", 0, &k.sparks, 0 },
+                { "impacts", &k.impacts, 0, 0 }, { "decals", 0, 0, &k.decals }, { "brass", &k.brass, 0, 0 }, { "sky", 0, 0, &k.sky },
+                { "blacksky", 0, 0, &k.blackSky }, { "double", 0, 0, &k.doubleVision }, { "brightness", 0, &k.brightness, 0 },
+                { "gamma", 0, &k.gamma, 0 }, { "sharpness", 0, &k.sharpness, 0 }, { "tear", 0, 0, &k.tear } };
+            for (int t = 0; t < COUNTOF(to); t++) if (key.ieq(to[t].name)) {
+                if (to[t].i) *to[t].i = n;
+                if (to[t].f) *to[t].f = v;
+                if (to[t].b) *to[t].b = n != 0;
+            }
+        }
+    }
+    Image img;
+    if (w < 8 || h < 8 || w > 4096 || h > 4096 || !scene_render(k, w, h, img)) return 2;
+    if (bench > 0) {
+        double t0 = sys_time();
+        for (int i = 0; i < bench; i++) scene_render(k, w, h, img);
+        Str line = Str::fmt("%.2f ms\n", (sys_time() - t0) * 1000 / bench);
+        fs_write_text((args[at] + ".txt").c(), line);
+    }
+    return png_write(args[at].c(), img) ? 0 : 3;
+}
+
 // ============================================================ entry
 int app_main() {
     int argc = 0;
@@ -702,7 +841,7 @@ int app_main() {
     if (argv) LocalFree(argv);
 
     ShotOptions shot;
-    Str dataDir, selftestDir, badgeDir, testAI;
+    Str dataDir, selftestDir, badgeDir, testAI, testOnly;
     bool selftest = false;
     for (int i = 0; i < args.n; i++) {
         const Str& a = args[i];
@@ -731,20 +870,23 @@ int app_main() {
         else if (a.ieq("--fps") && more) shot.fps = args[++i].to_int();
         else if (a.ieq("--script") && more) shot.script = args[++i];
         else if (a.ieq("--cursor")) shot.cursor = true;
+        else if (a.ieq("--intel") && more) shot.intel = args[++i];
         else if (a.ieq("--backdrop") && more) {   // dev: the code-drawn background, before grading
             Image img;
             make_backdrop(img);
             return png_write(args[i + 1].c(), img) ? 0 : 2;
         }
+        else if (a.ieq("--scene") && more) return scene_cli(args, i + 1);
         else if (a.ieq("--data") && more) dataDir = args[++i];
         else if (a.ieq("--selftest")) { selftest = true; if (more && !args[i + 1].starts_with("--")) selftestDir = args[++i]; }
         else if (a.ieq("--test-esrgan") && more) testAI = args[++i];
+        else if (a.ieq("--only") && more) testOnly = args[++i];
         else if (a.ieq("--remaster") && more) return remaster_cli_main(args);
         else if (a.ieq("--badge") && more) badgeDir = args[++i];
     }
     if (shot.scale < 0.5f || shot.scale > 4) shot.scale = 1;
     if (!dataDir.empty()) q4r_set_data_dir(dataDir.c());
-    if (selftest) return selftest_main(selftestDir.c(), testAI.c());
+    if (selftest) return selftest_main(selftestDir.c(), testAI.c(), testOnly.c());
     if (!badgeDir.empty()) return badge_cli_main(badgeDir.c());
 
     TimePeriodFn tbegin = sys_fn<TimePeriodFn>("winmm.dll", "timeBeginPeriod");
@@ -766,14 +908,22 @@ int app_main() {
         // a second launcher instance just brings the first one forward
         HANDLE mutex = CreateMutexW(0, TRUE, L"Quake4Reborn.SingleInstance");
         if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-            HWND other = FindWindowW(WND_CLASS, 0);
-            if (other) {
-                if (IsIconic(other)) ShowWindow(other, SW_RESTORE);
-                SetForegroundWindow(other);
+            // Without a window it is still opening, or closing and finishing a task: then this one takes over.
+            HWND other = 0;
+            DWORD wait = WAIT_TIMEOUT;
+            for (int i = 0; i < 40 && wait == WAIT_TIMEOUT && !(other = FindWindowW(WND_CLASS, 0)); i++)
+                wait = WaitForSingleObject(mutex, 250);
+            if (other || wait == WAIT_TIMEOUT) {
+                if (!other) MessageBoxW(0, L"Quake 4 Reborn is still finishing its last task. Try again in a moment.",
+                                        L"Quake 4 Reborn", MB_OK | MB_ICONINFORMATION);
+                else {
+                    if (IsIconic(other)) ShowWindow(other, SW_RESTORE);
+                    SetForegroundWindow(other);
+                }
+                CloseHandle(mutex);
+                if (SUCCEEDED(ole)) OleUninitialize();
+                return 0;
             }
-            CloseHandle(mutex);
-            if (SUCCEEDED(ole)) OleUninitialize();
-            return 0;
         }
         app.ini.load(q4r_paths().ini.c());   // window placement (app_init_state reloads it)
         if (tbegin) tbegin(1);

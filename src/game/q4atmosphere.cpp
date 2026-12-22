@@ -50,7 +50,7 @@ bool light_scan(const Q4Install& game, const char* lang, Vec<LightMap>& maps, St
     for (int i = 0; i < archives.n; ++i) {
         if (stop && *stop) return false;
         Pk4 z;
-        if (!z.open(archives[i].c())) continue;
+        if (!z.open(archives[i].c()) || z.find("addon.conf") >= 0) continue;   // add-on paks load only for their own maps
         for (int j = 0; j < z.entries.n; ++j) {
             const Pk4::Entry& e = z.entries[j];
             if (!str_istarts(e.name.c(), "gfx/") && !str_istarts(e.name.c(), "gfx\\")) continue;

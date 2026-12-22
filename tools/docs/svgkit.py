@@ -5,6 +5,8 @@ machine and need no web fonts (GitHub shows README images with <img>, which
 cannot load fonts). All text of a run is collected first, converted in one
 Inkscape call, measured, and then placed.
 """
+import base64
+import io
 import os
 import re
 import subprocess
@@ -196,7 +198,8 @@ class TextBank:
         items = list(self.items.values())
         if not items:
             return
-        tmp = tempfile.mkdtemp(prefix="q4r_text_")
+        holder = tempfile.TemporaryDirectory(prefix="q4r_text_", ignore_cleanup_errors=True)   # until convert() returns
+        tmp = holder.name
         conf = os.path.join(tmp, "fonts.conf")
         with open(conf, "w", encoding="utf-8") as f:
             f.write('<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig>\n'
@@ -266,7 +269,21 @@ class Para:
         return "".join(parts), len(lines)
 
 
+# ------------------------------------------------------------------ pictures
+def jpeg(img, quality=90, subsampling=0):
+    """A Pillow image as a data: address."""
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=quality, subsampling=subsampling, optimize=True, progressive=True)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 # ------------------------------------------------------------------ shapes
+def stripes(x, y, color=C["accent"], size=1):
+    """The three slanted bars that mark a heading in the launcher."""
+    return (f'<path transform="translate({x} {y}) scale({size})" '
+            f'd="M0 16 9 0h7l-9 16z M13 16 22 0h7l-9 16z M26 16 35 0h7l-9 16z" fill="{color}"/>')
+
+
 def chamfer(x, y, w, h, cut, corners="tl br"):
     """Polygon points of a rectangle with 45-degree cuts (the launcher's panel shape)."""
     c = {k: (cut if k in corners.split() else 0) for k in ("tl", "tr", "br", "bl")}

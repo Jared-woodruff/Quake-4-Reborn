@@ -19,6 +19,11 @@ static DWORD WINAPI worker(void*) {
         w.error = "Check write access to the engine library.";
         return 1;
     }
+    // downloads a crash or a power cut left behind: one launcher and one job run at a time
+    Vec<Str> junk;
+    fs_list(w.root.c(), junk, false);
+    for (const Str& name : junk)
+        if (name.starts_with("download-")) fs_delete(join(w.root, name).c());
     bool engine = w.job == DOWNLOAD;
     Str dest =
         join(w.root, Str::fmt("download-%u-%u", GetCurrentProcessId(), GetTickCount()) + (engine ? ".zip" : ".json"));
@@ -60,6 +65,10 @@ static DWORD WINAPI worker(void*) {
 }
 void start(Job job) {
     if (!app_writes_allowed() || hub_busy()) return;
+    if (work.thread) {
+        notify("Still looking for launcher updates. Try again in a moment.", true);
+        return;
+    }
     if ((job == INSTALL || job == DOWNLOAD || job == OVERLAPS) && !ready()) return;
     Work& w = work;
     w.job = job;
@@ -80,12 +89,19 @@ void start(Job job) {
             return;
         }
         if (fs_dir_exists(w.target.c())) {
-            notify("That version is already present. Select Use installed.", true);
-            return;
+            if (oq_inspect(w.target.c()).ok()) {
+                notify("That version is already here. Press Use to switch to it.", true);
+                return;
+            }
+            // files are missing: set it aside and download a complete copy
+            if (!fs_move(w.target.c(), (w.target + Str::fmt("-damaged-%u", GetTickCount())).c())) {
+                notify("The engine folder is damaged and in use. Close openQ4 and try again.", true);
+                return;
+            }
         }
     }
     if (job == OVERLAPS) {
-        w.mod = h.selected < h.mods.n ? h.mods[h.selected].folder : Str();
+        w.mod = h.selected > 0 && h.selected <= h.mods.n ? h.mods[h.selected - 1].folder : Str();   // 0 is the campaign
         w.packs = app.packs;
     }
     w.thread = CreateThread(0, 0, worker, 0, 0, 0);
@@ -95,14 +111,14 @@ static void finish() {
     Work& w = work;
     CloseHandle(w.thread);
     w.thread = 0;
-    bool resume = h.wizardDownload && app.modal == MODAL_HUB && h.tab == WIZARD;
+    bool open = app.page == P_HUB && !app.modal, resume = h.wizardDownload && open && h.tab == WIZARD;
     h.wizardDownload = false;
     if (w.cancel) {
         notify("Download cancelled.", true);
         return;
     }
     if (!w.error.empty()) {
-        if (w.job != CHECK || app.modal == MODAL_HUB) notify(w.error, true);
+        if (w.job != CHECK || open) notify(w.error, true);
         return;
     }
     switch (w.job) {
@@ -110,7 +126,7 @@ static void finish() {
         if (resume)
             wizard();
         else
-            notify("SHA-256 verified. Select Use installed to switch engines.");
+            notify("openQ4 " + w.release.tag + " is downloaded and verified. Press Use to switch to it.");
         break;
     case RELEASES:
         h.feed = mv(w.feed);
@@ -118,24 +134,25 @@ static void finish() {
         notify("Windows x64 releases refreshed from GitHub.");
         break;
     case INSTALL:
-        h.offer = Bundle();
+        if (h.offer.source == w.bundle.source) h.offer = Bundle();   // not a ZIP dropped meanwhile
         refresh();
         if (h.tab == MODS)
             for (int i = 0; i < h.mods.n; i++)
-                if (h.mods[i].folder.ieq(w.bundle.folder.c())) h.selected = i;
+                if (h.mods[i].folder.ieq(w.bundle.folder.c())) h.selected = i + 1;
         notify(w.bundle.update ? "Updated. The previous folder is in Reborn-archive."
                                : "Mod installed and verified.");
         break;
     case CHECK:
         h.newTag = w.newTag;
         if (!h.newTag.empty())
-            notify("Reborn " + h.newTag + " available. Open Play Hub > Engines for release notes.");
-        else if (app.modal == MODAL_HUB)
+            notify("Reborn " + h.newTag + " is available. Play Hub > Engines has the link.");
+        else if (open)
             notify("Your launcher is up to date.");
         break;
     case OVERLAPS: {
         auto& o = w.overlap;
-        Str text = Str::fmt("%d shared paths%s", o.count, o.partial ? "  /  scan incomplete" : "");
+        Str text = w.mod + ":  " + (o.count ? Str::fmt("%d shared path%s", o.count, o.count == 1 ? "" : "s") : Str("no shared paths")) +
+                   (o.partial ? "  /  scan incomplete" : "");
         if (o.count) text += "   •   " + o.winner + " wins   /   " + o.path;
         notify(text, o.partial || o.count > 0);
         w.packs = PackLibrary();
@@ -144,6 +161,11 @@ static void finish() {
     default:
         break;
     }
+}
+// The game's tools get an 8.3 path when the folder has other characters, so a capture can lie under either.
+static bool ourCapture(const Str& path) {
+    return path_is_under(path.c(), location("capture").c()) ||
+           path_is_under(path.c(), join(path_for_ascii(data().c()), "capture").c());
 }
 void benchmark() {
     if (!ready()) return;
@@ -161,6 +183,7 @@ void benchmark() {
         s.values[i] = 1;
     h.pass = 0;
     // Keep the previous pair visible until both new passes are valid.
+    if (!h.pendingCapture.empty()) fs_delete(h.pendingCapture.c());   // from a run whose second pass failed
     h.pendingCapture.clear();
     h.pendingSample = Sample();
     if (!oq_benchmark(h.test, s, app.inst, data().c(), true)) notify(h.test.note, true);
@@ -191,6 +214,8 @@ static void pollBenchmark() {
             notify("The first capture is unavailable. Run both passes again.", true);
             return;
         }
+        for (const Str& old : h.captures)   // the pair this run replaces
+            if (!old.empty() && ourCapture(old)) fs_delete(old.c());
         h.captures[0] = mv(h.pendingCapture);
         h.samples[0] = h.pendingSample;
         h.captures[1] = t.capture;
@@ -263,7 +288,7 @@ void restoreBenchmark() {
     for (int i = 0; i < 2; i++) {
         Str key = i ? "current" : "classic";
         Str path = app.ini.get("benchmark", key.c());
-        if (!path.empty() && path_is_under(path.c(), location("capture").c()) && plain(path) && fs_exists(path.c())) {
+        if (!path.empty() && ourCapture(path) && plain(path) && fs_exists(path.c())) {
             files[i] = path;
             Sample& s = samples[i];
             s.average10 = app.ini.get_int(key.c(), "average");
@@ -280,6 +305,45 @@ void restoreBenchmark() {
 }
 } // namespace hub
 using namespace hub;
+bool hub_task(TaskInfo& t) {
+    t.page = P_HUB;
+    if (h.test.process) {
+        t.title = h.pass ? "Benchmark, second run" : "Benchmark, first run";
+        t.detail = h.pass ? "Your settings, played out of sight" : "Classic settings, played out of sight";
+        t.tab = BENCH;
+        t.cancelLabel = "Stop";
+        t.cancel = [] {
+            oq_test_poll(h.test, true);
+            notify("Benchmark stopped.");
+        };
+        return true;
+    }
+    if (!work.thread || (work.job == CHECK && app.page != P_HUB)) return false;
+    switch (work.job) {
+    case DOWNLOAD:
+        t.title = "Downloading openQ4 " + work.release.tag;
+        t.part = work.progress / 1000.0f;
+        t.detail = t.part < 1 ? "From GitHub. Its SHA-256 is checked before it is unpacked." : "Checking and unpacking";
+        t.tab = h.wizardDownload ? WIZARD : ENGINES;
+        t.cancel = [] { InterlockedExchange(&work.cancel, 1); };
+        break;
+    case INSTALL:
+        t.title = (work.bundle.update ? "Updating " : "Installing ") + work.bundle.title;
+        t.detail = "Copying and verifying its files";
+        t.tab = MODS;
+        break;
+    case OVERLAPS:
+        t.title = "Checking for conflicts";
+        t.detail = "Comparing " + work.mod + " with your packs";
+        t.tab = MODS;
+        break;
+    default:
+        t.title = "Asking GitHub";
+        t.detail = "Looking up the latest releases";
+        t.tab = ENGINES;
+    }
+    return true;
+}
 void hub_tick() {
     if (!app_writes_allowed()) return;
     if (!h.autoChecked) {
@@ -293,7 +357,7 @@ void hub_tick() {
         h.pending = false;
         if (app.esrganExe.empty())
             notify("Real-ESRGAN could not be installed. Check Mods.", true);
-        else if (app.modal == MODAL_HUB && h.tab == WIZARD)
+        else if (app.page == P_HUB && !app.modal && h.tab == WIZARD)
             wizard();
         else
             notify("Real-ESRGAN installed. Return to Remaster to start your build.");
@@ -310,5 +374,6 @@ void hub_shutdown() {
         CloseHandle(work.thread);
         work.thread = 0;
     }
+    picturesEnd();
     audio();
 }

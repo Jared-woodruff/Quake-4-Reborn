@@ -285,6 +285,14 @@ bool oq_command(const OqSettings& s, const Q4Install& retail, const char* dataDi
         err = "Keep Reborn's openQ4 profile separate from the game and engine folders.";
         return false;
     }
+    // openQ4 0.15.0 reads its arguments as UTF-8 but opens files through the ANSI
+    // code page, so only ASCII names the same folder in both.
+    base = path_for_ascii(base.c());
+    home = path_normalize(oq_home(path_for_ascii(fs_full_path(dataDir).c()).c()).c());
+    if (!path_is_ascii(base.c()) || !path_is_ascii(home.c())) {
+        err = "openQ4 can't open folders with accented or non-Latin letters. Keep Quake 4 and Reborn's data in plain folders.";
+        return false;
+    }
     // Avoid a terminal backslash escaping the closing quote for a drive root.
     if (base[base.len()-1] == '\\') base.p[base.len()-1] = '/';
     Str exe = path_join(dir.c(),OQ_CLIENT);
@@ -394,7 +402,7 @@ bool oq_test_start(OqTest& t, const OqSettings& s, const Q4Install& retail, cons
     t = OqTest();
     t.draft = s;
     t.requested = s.packs.active() ? s.packs.ids.n : 0;
-    t.data = path_join(dataDir,"checks");
+    t.data = path_join(path_for_ascii(dataDir).c(),"checks");
     t.log = path_join(oq_home(t.data.c()).c(),"baseoq4\\reborn-test.log");
     t.token = Str::fmt("Q4R_TEST_%u_%u",GetCurrentProcessId(),(unsigned)(sys_time()*1000));
     PROCESS_INFORMATION pi = {};
@@ -416,7 +424,7 @@ bool oq_benchmark(OqTest& t,const OqSettings& s,const Q4Install& retail,const ch
     t.draft=s;
     t.benchmark=true;
     t.requested=s.packs.active()?s.packs.ids.n:0;
-    t.data=path_join(dir,baseline?"capture\\original":"capture\\current");
+    t.data=path_join(path_for_ascii(dir).c(),baseline?"capture\\original":"capture\\current");
     Str base=path_join(oq_home(t.data.c()).c(),"baseoq4");
     t.log=path_join(base.c(),"reborn-test.log");
     t.token=Str::fmt("Q4R_SHOT_%u_%u",GetCurrentProcessId(),GetTickCount());
